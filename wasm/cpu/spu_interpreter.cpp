@@ -144,7 +144,91 @@ bool SpuInterpreter::WriteLsBe32(uint32_t ls_addr, uint32_t value) {
     return true;
 }
 
+bool SpuInterpreter::PushInMbox(uint32_t val) {
+    if (state_.in_mbox_count >= kSpuInMboxDepth) return false;
+    const uint32_t idx = (state_.in_mbox_head + state_.in_mbox_count) % kSpuInMboxDepth;
+    state_.in_mbox[idx] = val;
+    state_.in_mbox_count++;
+    state_.event_status |= (1u << 4); // SPU_IN_MBOX_EVENT
+    return true;
+}
+
+bool SpuInterpreter::PopOutMbox(uint32_t& out) {
+    if (state_.out_mbox_count == 0) return false;
+    out = state_.out_mbox;
+    state_.out_mbox_count = 0;
+    return true;
+}
+
+void SpuInterpreter::WriteSignal1(uint32_t val) {
+    state_.sig_notify1 = val;
+    state_.sig_notify1_pending = true;
+    state_.event_status |= (1u << 10);
+}
+
+void SpuInterpreter::WriteSignal2(uint32_t val) {
+    state_.sig_notify2 = val;
+    state_.sig_notify2_pending = true;
+    state_.event_status |= (1u << 9);
+}
+
+bool SpuInterpreter::ExecuteMfcListDma(const MfcCommand& cmd) {
+    const bool is_get = (cmd.cmd == MFC_GETL_CMD || cmd.cmd == MFC_GETLB_CMD || cmd.cmd == MFC_GETLF_CMD);
+    const bool is_put = (cmd.cmd == MFC_PUTL_CMD || cmd.cmd == MFC_PUTLB_CMD || cmd.cmd == MFC_PUTLF_CMD);
+    if (!main_mem_ || (!is_get && !is_put) || cmd.size == 0 || (cmd.size % 8u) != 0) {
+        state_.stop_reason = SpuStopReason::DmaFault;
+        return false;
+    }
+
+    // List resides in Local Store at cmd.ea_low (8-byte big-endian entries: {u32 ltsize, u32 eal}).
+    const uint32_t list_lsa = cmd.ea_low & kSpuLsMask;
+    if (list_lsa + cmd.size > kSpuLocalStoreSize || list_lsa + cmd.size < list_lsa) {
+        state_.stop_reason = SpuStopReason::DmaFault;
+        return false;
+    }
+
+    uint32_t cur_lsa = cmd.lsa & kSpuLsMask;
+    const uint32_t num_entries = cmd.size / 8u;
+    for (uint32_t i = 0; i < num_entries; ++i) {
+        const uint32_t entry_off = list_lsa + i * 8u;
+        const uint32_t size_and_stall = read_be32(local_store_.data() + entry_off);
+        const uint32_t eal = read_be32(local_store_.data() + entry_off + 4u);
+        const uint32_t xfer_size = size_and_stall & 0x7FFFu; // bits 17..31 (max 16 KiB)
+        if (xfer_size == 0 || xfer_size > 16384u) {
+            state_.stop_reason = SpuStopReason::DmaFault;
+            return false;
+        }
+        if (cur_lsa + xfer_size > kSpuLocalStoreSize || cur_lsa + xfer_size < cur_lsa) {
+            state_.stop_reason = SpuStopReason::DmaFault;
+            return false;
+        }
+        if (eal + xfer_size > main_mem_size_ || eal + xfer_size < eal) {
+            state_.stop_reason = SpuStopReason::DmaFault;
+            return false;
+        }
+
+        if (is_get) {
+            std::memcpy(local_store_.data() + cur_lsa, main_mem_ + eal, xfer_size);
+        } else {
+            std::memcpy(main_mem_ + eal, local_store_.data() + cur_lsa, xfer_size);
+        }
+        // Per Cell BE spec, LSA advances by max(16, xfer_size) aligned to 16 bytes
+        cur_lsa = (cur_lsa + ((xfer_size + 15u) & ~15u)) & kSpuLsMask;
+        state_.dma_bytes_transferred += xfer_size;
+        state_.dma_list_entries++;
+    }
+
+    state_.mfc_tag_status |= (1u << (cmd.tag & 31u));
+    state_.dma_transfers++;
+    return true;
+}
+
 bool SpuInterpreter::ExecuteMfcDma(const MfcCommand& cmd) {
+    if (cmd.cmd == MFC_GETL_CMD || cmd.cmd == MFC_GETLB_CMD || cmd.cmd == MFC_GETLF_CMD ||
+        cmd.cmd == MFC_PUTL_CMD || cmd.cmd == MFC_PUTLB_CMD || cmd.cmd == MFC_PUTLF_CMD) {
+        return ExecuteMfcListDma(cmd);
+    }
+
     if (!main_mem_ || cmd.size == 0) {
         state_.stop_reason = SpuStopReason::DmaFault;
         return false;
@@ -535,8 +619,15 @@ bool SpuInterpreter::Step() {
             }
             case 0x00Fu: { // RCHCNT
                 uint32_t cnt = 0;
-                if (ra == 24u) cnt = state_.mfc_tag_status ? 1u : 0u;
-                else if (ra == 0u) cnt = state_.event_status ? 1u : 0u;
+                switch (ra) {
+                    case 0u:  cnt = state_.event_status ? 1u : 0u; break;
+                    case 3u:  cnt = state_.sig_notify1_pending ? 1u : 0u; break;
+                    case 4u:  cnt = state_.sig_notify2_pending ? 1u : 0u; break;
+                    case 24u: cnt = state_.mfc_tag_status ? 1u : 0u; break;
+                    case 28u: cnt = (state_.out_mbox_count < kSpuOutMboxDepth) ? 1u : 0u; break; // free slots
+                    case 29u: cnt = state_.in_mbox_count; break;
+                    default:  cnt = 0; break;
+                }
                 state_.gpr[rt] = V128{};
                 state_.gpr[rt].u32[0] = cnt;
                 break;
@@ -544,8 +635,25 @@ bool SpuInterpreter::Step() {
             case 0x00Du: { // RDCH
                 uint32_t val = 0;
                 switch (ra) {
+                    case 0u:  val = state_.event_status; break;
+                    case 3u:
+                        val = state_.sig_notify1;
+                        state_.sig_notify1 = 0;
+                        state_.sig_notify1_pending = false;
+                        break;
+                    case 4u:
+                        val = state_.sig_notify2;
+                        state_.sig_notify2 = 0;
+                        state_.sig_notify2_pending = false;
+                        break;
                     case 24u: val = state_.mfc_tag_status; break;
-                    case 0u:  val = state_.event_status;   break;
+                    case 29u: // SPU_RdInMbox
+                        if (state_.in_mbox_count > 0) {
+                            val = state_.in_mbox[state_.in_mbox_head];
+                            state_.in_mbox_head = (state_.in_mbox_head + 1u) % kSpuInMboxDepth;
+                            state_.in_mbox_count--;
+                        }
+                        break;
                     default:  val = 0; break;
                 }
                 state_.gpr[rt] = V128{};
@@ -555,6 +663,7 @@ bool SpuInterpreter::Step() {
             case 0x10Du: { // WRCH
                 const uint32_t val = state_.gpr[rt].u32[0];
                 switch (ra) {
+                    case 1u:  state_.event_mask = val; break;
                     case 2u:  state_.event_status &= ~val; break; // SPU_WrEventAck
                     case 16u: state_.mfc_lsa = val; break;
                     case 17u: state_.mfc_ea_high = val; break;
@@ -567,7 +676,10 @@ bool SpuInterpreter::Step() {
                         break;
                     }
                     case 22u: state_.mfc_tag_mask = val; break;
-                    case 1u:  state_.event_mask = val; break;
+                    case 28u: // SPU_WrOutMbox
+                        state_.out_mbox = val;
+                        state_.out_mbox_count = 1u;
+                        break;
                     default: break;
                 }
                 break;

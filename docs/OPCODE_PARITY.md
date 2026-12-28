@@ -29,8 +29,8 @@ Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` 
 | Vector / Shuffle | `SELB`/`SHUFB`, `GBB`/`GBH`, `SHLQBY`/`SHLQBYI`/`ROTQBY`/`ROTQBYI` | SPU quadword permute & shift handlers | Yes | No | Partial | `ROTQMBY`/`ROTQMBII`/`ROTQBII`/`SHLQBII` bit-level shifts pending. |
 | Branch | `BR`/`BRA`/`BRSL`/`BRASL`/`BI`/`BRZ`/`BRNZ`/`BRHZ`/`BRHNZ`/`BISL`/`IRET` (core) | SPU branch handlers | Yes | No | Partial | Hint-for-branch (`HBR*`) and interrupt-safe variants pending. |
 | Load / Store | `LQD`/`STQD`/`LQX`/`STQX` (256 KiB LS masked & 16B aligned) | SPU Local Store handlers | Yes | No | Yes | Verified via `test_spu_interpreter()` & `test_phase12_spu_thread_groups_and_mfc()`. |
-| Channel | `RDCH`/`WRCH`/`RCHCNT` (MFC staging channels `16–22`, `event_mask`) | SPU channel handlers | Yes | No | Partial | `SPU_RdEventStat`, `SPU_WrOutMbox`, `SPU_RdInMbox`, `SPU_RdSigNotify*` mailbox/signal integration pending. |
-| DMA / MFC | `MFC_GET_CMD` (`0x40`), `MFC_PUT_CMD` (`0x20`) direct & via `WRCH MFC_Cmd` with strict EA/LS bounds checks | MFC DMA handlers | Yes | No | Yes | List DMA (`GETL`/`PUTL`), barrier/fence variants, atomic `GETLLAR`/`PUTLLC` pending. |
+| Channel | `RDCH`/`WRCH`/`RCHCNT` (MFC staging `16–22`, `event_mask`, `SPU_RdSigNotify1`/`2` `3–4`, `SPU_WrOutMbox` `28`, `SPU_RdInMbox` `29`) | SPU channel handlers | Yes | No | Yes | Mailbox FIFO depth=4 (in) / 1 (out), full/empty checks & signal delivery verified in `test_phase13_full_runtime_integration()`. |
+| DMA / MFC | `MFC_GET_CMD` (`0x40`), `MFC_PUT_CMD` (`0x20`), `MFC_GETL_CMD` (`0x44–0x46`), `MFC_PUTL_CMD` (`0x24–0x26`) w/ strict EA/LS bounds checks | MFC DMA handlers | Yes | No | Yes | Barrier/fence ordering semantics and atomic `GETLLAR`/`PUTLLC` pending. |
 | Control | `STOP` (records `stop_code` as thread exit status) | SPU control handlers | Yes | No | Yes | Verified across 2 concurrent SPU threads (`0x11`, `0x22`). |
 
 ## Browser E2E Status

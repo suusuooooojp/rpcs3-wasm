@@ -24,15 +24,26 @@ struct PrxRelocationStats {
     std::vector<uint32_t> unsupported_types;
 };
 
+enum class PrxModuleState : uint32_t {
+    Unloaded = 0,
+    Loaded = 1,
+    Initialized = 2,
+    Finalized = 3
+};
+
 struct PrxModule {
     uint32_t handle = 0;
     uint32_t load_base = 0;
     uint32_t mapped_size = 0;
     uint16_t elf_type = 0;
     bool loaded = false;
+    PrxModuleState state = PrxModuleState::Unloaded;
+    uint32_t init_entry = 0;
+    uint32_t fini_entry = 0;
     std::string name;
     std::vector<PrxSectionInfo> sections;
     std::vector<std::string> exported_symbols;
+    std::unordered_map<std::string, uint32_t> export_addresses;
     std::vector<std::string> unresolved_symbols;
     PrxRelocationStats relocs;
 };
@@ -76,6 +87,9 @@ class PrxLoader {
 public:
     PrxLoadResult LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t load_base,
                              const uint8_t* data, size_t size, const std::string& name = "");
+    bool ResolveExport(uint32_t handle, const std::string& symbol_name, uint32_t& out_addr) const;
+    bool InitializeModule(uint32_t handle);
+    bool FinalizeModule(uint32_t handle);
     bool UnloadModule(uint32_t handle, uint8_t* mem, uint32_t mem_size);
     const PrxModule* GetModule(uint32_t handle) const;
     size_t LoadedModuleCount() const { return modules_.size(); }

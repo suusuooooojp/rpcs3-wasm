@@ -12,8 +12,26 @@ inline constexpr uint32_t kSpuLocalStoreSize = 256u * 1024u;
 inline constexpr uint32_t kSpuLsMask = kSpuLocalStoreSize - 1u;
 
 // MFC DMA Command codes matching Cell BE / RPCS3 MFC.h
-inline constexpr uint32_t MFC_PUT_CMD = 0x20u;
-inline constexpr uint32_t MFC_GET_CMD = 0x40u;
+inline constexpr uint32_t MFC_PUT_CMD   = 0x20u;
+inline constexpr uint32_t MFC_PUTL_CMD  = 0x24u;
+inline constexpr uint32_t MFC_PUTLB_CMD = 0x25u;
+inline constexpr uint32_t MFC_PUTLF_CMD = 0x26u;
+inline constexpr uint32_t MFC_GET_CMD   = 0x40u;
+inline constexpr uint32_t MFC_GETL_CMD  = 0x44u;
+inline constexpr uint32_t MFC_GETLB_CMD = 0x45u;
+inline constexpr uint32_t MFC_GETLF_CMD = 0x46u;
+
+// SPU channel IDs matching upstream rpcs3/Emu/Cell/SPUThread.h
+inline constexpr uint32_t SPU_RdEventStat  = 0u;
+inline constexpr uint32_t SPU_WrEventMask  = 1u;
+inline constexpr uint32_t SPU_WrEventAck   = 2u;
+inline constexpr uint32_t SPU_RdSigNotify1 = 3u;
+inline constexpr uint32_t SPU_RdSigNotify2 = 4u;
+inline constexpr uint32_t SPU_WrOutMbox    = 28u;
+inline constexpr uint32_t SPU_RdInMbox     = 29u;
+
+inline constexpr uint32_t kSpuInMboxDepth  = 4u;
+inline constexpr uint32_t kSpuOutMboxDepth = 1u;
 
 enum class SpuStopReason : uint32_t {
     None = 0,
@@ -50,9 +68,23 @@ struct SpuState {
     uint32_t event_status = 0;
     uint32_t event_mask = 0;
 
+    // Mailboxes (Cell BE depths: 4 inbound, 1 outbound)
+    uint32_t in_mbox[kSpuInMboxDepth] = {};
+    uint32_t in_mbox_head = 0;
+    uint32_t in_mbox_count = 0;
+    uint32_t out_mbox = 0;
+    uint32_t out_mbox_count = 0;
+
+    // Signal notification channels
+    uint32_t sig_notify1 = 0;
+    uint32_t sig_notify2 = 0;
+    bool sig_notify1_pending = false;
+    bool sig_notify2_pending = false;
+
     uint64_t executed_instructions = 0;
     uint64_t dma_transfers = 0;
     uint64_t dma_bytes_transferred = 0;
+    uint64_t dma_list_entries = 0;
 };
 
 class SpuInterpreter {
@@ -67,8 +99,17 @@ public:
     bool ReadLsBe32(uint32_t ls_addr, uint32_t& out) const;
     bool WriteLsBe32(uint32_t ls_addr, uint32_t value);
 
-    // Direct MFC DMA transfer helper (also triggered via WRCH MFC_Cmd).
+    // PPU-side mailbox & signal helpers
+    bool PushInMbox(uint32_t val);
+    bool PopOutMbox(uint32_t& out);
+    uint32_t InMboxCount() const { return state_.in_mbox_count; }
+    uint32_t OutMboxCount() const { return state_.out_mbox_count; }
+    void WriteSignal1(uint32_t val);
+    void WriteSignal2(uint32_t val);
+
+    // Direct MFC DMA & List DMA transfer helpers (also triggered via WRCH MFC_Cmd).
     bool ExecuteMfcDma(const MfcCommand& cmd);
+    bool ExecuteMfcListDma(const MfcCommand& cmd);
 
     bool Step();
     uint64_t Run(uint64_t max_instructions);

@@ -1127,6 +1127,186 @@ static void test_phase12_spu_thread_groups_and_mfc() {
           "P12 sys_spu_thread_group_destroy cleans up group & threads");
 }
 
+static void test_phase13_full_runtime_integration() {
+    // 1. Initialize core subsystems (PPU mem, LV2, RSX, Audio, PRX, HLE)
+    PpuInterpreter ppu(2u * 1024u * 1024u);
+    Lv2Bridge lv2;
+    rsx::RsxWebGpuBackend rsx;
+    rsx::RsxCapabilityReport caps;
+    caps.webgpu_available = false; // CPU/command-processor integration without browser GPU
+    rsx.Initialize(caps);
+    AudioBridge audio;
+    audio.SetOutputSampleRate(48000);
+    PrxLoader prx_loader;
+    HleModuleRegistry hle;
+
+    uint8_t* mem = ppu.MemoryData();
+    const uint32_t mem_sz = ppu.MemorySize();
+
+    // 2. Build minimal unencrypted PPC64 PRX with PT_LOAD, .shstrtab, .strtab, .symtab (module_start, module_stop)
+    std::vector<uint8_t> prx(0x300, 0);
+    prx[0] = 0x7F; prx[1] = 'E'; prx[2] = 'L'; prx[3] = 'F';
+    prx[4] = 2; prx[5] = 2; prx[6] = 1; // 64-bit MSB v1
+    write_be16(prx.data() + 16, 0xFFA4u); // ET_SCE_PPURELOCATABLEEXEC
+    write_be16(prx.data() + 18, 21u);     // EM_PPC64
+    write_be32(prx.data() + 20, 1u);
+    write_be64(prx.data() + 32, 64u);     // e_phoff
+    write_be64(prx.data() + 40, 128u);    // e_shoff
+    write_be16(prx.data() + 54, 56u);     // e_phentsize
+    write_be16(prx.data() + 56, 1u);      // e_phnum
+    write_be16(prx.data() + 58, 64u);     // e_shentsize
+    write_be16(prx.data() + 60, 3u);      // e_shnum (NULL, .symtab, .strtab)
+    write_be16(prx.data() + 62, 0u);
+
+    // PT_LOAD segment at file offset 0x200, size 0x40, vaddr 0
+    write_be32(prx.data() + 64 + 0, 1u);
+    write_be64(prx.data() + 64 + 8, 0x200u);
+    write_be64(prx.data() + 64 + 32, 0x40u);
+    write_be64(prx.data() + 64 + 40, 0x40u);
+    write_be32(mem + 0x0, 0); // clear destination
+    write_be32(prx.data() + 0x200, 0x60000000u); // PPC NOP
+
+    // SHDR[1]: .symtab (type=2, offset=0x240, size=48 (2 syms), sh_link=2)
+    write_be32(prx.data() + 128 + 64 + 4, 2u);
+    write_be64(prx.data() + 128 + 64 + 24, 0x240u);
+    write_be64(prx.data() + 128 + 64 + 32, 48u);
+    write_be32(prx.data() + 128 + 64 + 40, 2u);
+
+    // SHDR[2]: .strtab (type=3, offset=0x280, size=32)
+    write_be32(prx.data() + 128 + 128 + 4, 3u);
+    write_be64(prx.data() + 128 + 128 + 24, 0x280u);
+    write_be64(prx.data() + 128 + 128 + 32, 32u);
+    std::memcpy(prx.data() + 0x281, "module_start", 12);
+    std::memcpy(prx.data() + 0x28E, "module_stop", 11);
+
+    // sym[0]: module_start (STB_GLOBAL=1, shndx=1, value=0x0)
+    write_be32(prx.data() + 0x240 + 0, 1u);
+    prx[0x240 + 4] = (1u << 4);
+    write_be16(prx.data() + 0x240 + 6, 1u);
+    write_be64(prx.data() + 0x240 + 8, 0x0u);
+    // sym[1]: module_stop (STB_GLOBAL=1, shndx=1, value=0x10)
+    write_be32(prx.data() + 0x240 + 24 + 0, 14u);
+    prx[0x240 + 24 + 4] = (1u << 4);
+    write_be16(prx.data() + 0x240 + 24 + 6, 1u);
+    write_be64(prx.data() + 0x240 + 24 + 8, 0x10u);
+
+    auto prx_res = prx_loader.LoadModule(mem, mem_sz, 0x120000u, prx.data(), prx.size(), "int_test.prx");
+    CHECK(prx_res.success, "P13 PRX load succeeded");
+    uint32_t start_addr = 0, stop_addr = 0;
+    CHECK(prx_loader.ResolveExport(prx_res.handle, "module_start", start_addr) && start_addr == 0x120000u,
+          "P13 PRX export module_start resolved to 0x120000");
+    CHECK(prx_loader.ResolveExport(prx_res.handle, "module_stop", stop_addr) && stop_addr == 0x120010u,
+          "P13 PRX export module_stop resolved to 0x120010");
+    CHECK(prx_loader.GetModule(prx_res.handle)->state == PrxModuleState::Loaded,
+          "P13 PRX initial state == Loaded");
+    CHECK(prx_loader.InitializeModule(prx_res.handle) &&
+          prx_loader.GetModule(prx_res.handle)->state == PrxModuleState::Initialized,
+          "P13 PRX transition Loaded -> Initialized");
+    CHECK(!prx_loader.InitializeModule(prx_res.handle), "P13 double InitializeModule rejected");
+
+    // 3. HLE NID resolution & invocation
+    hle.RegisterFunction("cellTest", 0x12345678u, "add_pair",
+                         [](uint64_t a, uint64_t b, uint64_t, uint64_t) -> int64_t { return static_cast<int64_t>(a + b); });
+    bool resolved = false;
+    CHECK(hle.Invoke("cellTest", 0x12345678u, 19, 23, 0, 0, resolved) == 42 && resolved,
+          "P13 HLE NID invoke returned 42");
+
+    // 4. SPU Mailbox + Signal Channels + List DMA (GETL/PUTL)
+    PpuState s;
+    s.gpr[3] = 0x3000; s.gpr[4] = 1; s.gpr[5] = 100;
+    CHECK(lv2.HandleSyscall(s, mem, mem_sz, 170) == 0, "P13 SPU group created");
+    const uint32_t gid = read_be32(mem + 0x3000);
+    s.gpr[3] = 0x3004; s.gpr[4] = gid; s.gpr[5] = 0; s.gpr[6] = 0; s.gpr[7] = 0; s.gpr[8] = 0;
+    CHECK(lv2.HandleSyscall(s, mem, mem_sz, 172) == 0, "P13 SPU thread initialized");
+    const uint32_t spu_tid = read_be32(mem + 0x3004);
+    SpuInterpreter* spu = lv2.GetSpuInterpreter(spu_tid);
+    CHECK(spu != nullptr, "P13 got SpuInterpreter pointer");
+
+    // Mailbox FIFO depth=4 & full check
+    CHECK(spu->PushInMbox(100u) && spu->PushInMbox(200u) && spu->PushInMbox(300u) && spu->PushInMbox(400u),
+          "P13 pushed 4 values to SPU inbound mailbox");
+    CHECK(!spu->PushInMbox(500u), "P13 inbound mailbox rejects 5th entry (full)");
+    spu->WriteSignal1(0xA5A5u);
+
+    // Encode SPU program:
+    //   RDCH r4, SPU_RdInMbox (29)   -> reads 100
+    //   AI   r4, r4, 5               -> 105
+    //   WRCH SPU_WrOutMbox (28), r4  -> sends 105 to PPU
+    //   RDCH r5, SPU_RdSigNotify1(3) -> reads 0xA5A5
+    //   STQD r5, 0x100(r0)           -> stores 0xA5A5 to LS 0x100
+    //   STOP 0x33
+    auto spu_rdch = [](uint32_t rt, uint32_t ch) -> uint32_t {
+        return (0x00Du << 21) | ((ch & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    auto spu_wrch = [](uint32_t ch, uint32_t rt) -> uint32_t {
+        return (0x10Du << 21) | ((ch & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    auto spu_ai = [](uint32_t rt, uint32_t ra, int32_t i10) -> uint32_t {
+        return (0x1Cu << 24) | ((static_cast<uint32_t>(i10) & 0x3FFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    auto spu_stqd = [](uint32_t rt, uint32_t ra, int32_t byte_off) -> uint32_t {
+        return (0x24u << 24) | ((static_cast<uint32_t>(byte_off >> 4) & 0x3FFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    spu->WriteLsBe32(0x00, spu_rdch(4, SPU_RdInMbox));
+    spu->WriteLsBe32(0x04, spu_ai(4, 4, 5));
+    spu->WriteLsBe32(0x08, spu_wrch(SPU_WrOutMbox, 4));
+    spu->WriteLsBe32(0x0C, spu_rdch(5, SPU_RdSigNotify1));
+    spu->WriteLsBe32(0x10, spu_stqd(5, 0, 0x100));
+    spu->WriteLsBe32(0x14, 0x33u); // STOP 0x33
+
+    s.gpr[3] = gid;
+    CHECK(lv2.HandleSyscall(s, mem, mem_sz, 173) == 0, "P13 SPU group start");
+    s.gpr[3] = gid; s.gpr[4] = 0x3010; s.gpr[5] = 0x3014;
+    CHECK(lv2.HandleSyscall(s, mem, mem_sz, 178) == 0, "P13 SPU group join");
+    uint32_t out_mb = 0, ls_sig = 0;
+    CHECK(spu->PopOutMbox(out_mb) && out_mb == 105u, "P13 SPU outbound mailbox received 105");
+    spu->ReadLsBe32(0x100, ls_sig);
+    CHECK(ls_sig == 0xA5A5u, "P13 SPU signal notify1 delivered 0xA5A5");
+
+    // 5. List DMA (MFC_GETL_CMD scatter/gather 2 entries + MFC_PUTL_CMD + invalid entry rejection)
+    write_be32(mem + 0x4000, 0x11112222u);
+    write_be32(mem + 0x4100, 0x33334444u);
+    // DMA List at LS 0x800: entry0={size=16, ea=0x4000}, entry1={size=16, ea=0x4100}
+    spu->WriteLsBe32(0x800, 16u); spu->WriteLsBe32(0x804, 0x4000u);
+    spu->WriteLsBe32(0x808, 16u); spu->WriteLsBe32(0x80C, 0x4100u);
+    MfcCommand getl{0x400u, 0x800u, 0u, 16u, 2u, MFC_GETL_CMD};
+    CHECK(spu->ExecuteMfcDma(getl), "P13 MFC_GETL_CMD succeeded");
+    uint32_t g0 = 0, g1 = 0;
+    spu->ReadLsBe32(0x400u, g0); spu->ReadLsBe32(0x410u, g1);
+    CHECK(g0 == 0x11112222u && g1 == 0x33334444u, "P13 MFC_GETL gathered both entries accurately");
+    CHECK(spu->State().dma_list_entries == 2, "P13 dma_list_entries == 2");
+
+    // PUTL back to 0x4200 / 0x4300
+    spu->WriteLsBe32(0x810, 16u); spu->WriteLsBe32(0x814, 0x4200u);
+    spu->WriteLsBe32(0x818, 16u); spu->WriteLsBe32(0x81C, 0x4300u);
+    MfcCommand putl{0x400u, 0x810u, 0u, 16u, 3u, MFC_PUTL_CMD};
+    CHECK(spu->ExecuteMfcDma(putl) && read_be32(mem + 0x4200) == 0x11112222u && read_be32(mem + 0x4300) == 0x33334444u,
+          "P13 MFC_PUTL scattered both entries to main memory");
+
+    // Invalid zero-size list entry rejected
+    spu->WriteLsBe32(0x820, 0u); spu->WriteLsBe32(0x824, 0x4000u);
+    MfcCommand bad_list{0x400u, 0x820u, 0u, 8u, 4u, MFC_GETL_CMD};
+    CHECK(!spu->ExecuteMfcDma(bad_list), "P13 MFC_GETL rejects zero-size list entry");
+
+    // 6. RSX command submission & Audio PCM generation
+    rsx.Commands().ProcessMethod(0x1D90u, 0xFF00FF00u);
+    rsx.Commands().ProcessMethod(0x1814u, (2u << 24) | 0u);
+    CHECK(rsx.RecordedDraws().size() == 1 && rsx.Commands().DrawsIssued() == 1, "P13 RSX draw recorded");
+    CHECK(audio.PushTestTone(440.0f, 128, 0.25f) == 128, "P13 Audio 440Hz PCM pushed");
+    float pcm[256] = {};
+    CHECK(audio.PullFrames(pcm, 128) == 128, "P13 Audio 128 stereo frames pulled");
+
+    // 7. Module Finalize, Unload & Full Reset
+    CHECK(prx_loader.FinalizeModule(prx_res.handle) &&
+          prx_loader.GetModule(prx_res.handle)->state == PrxModuleState::Finalized,
+          "P13 PRX transition Initialized -> Finalized");
+    CHECK(prx_loader.UnloadModule(prx_res.handle, mem, mem_sz) && prx_loader.LoadedModuleCount() == 0,
+          "P13 PRX unloaded cleanly");
+    s.gpr[3] = gid;
+    CHECK(lv2.HandleSyscall(s, mem, mem_sz, 171) == 0 && lv2.ActiveSpuWorkerCount() == 0,
+          "P13 SPU group destroyed with zero leaked workers");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1151,6 +1331,7 @@ int main() {
     test_phase9_guest_ppu_threads_and_shared_mem();
     test_phase10_prx_hle_and_spu_groups();
     test_phase12_spu_thread_groups_and_mfc();
+    test_phase13_full_runtime_integration();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

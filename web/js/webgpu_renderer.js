@@ -126,7 +126,7 @@ export class WebGpuRenderer {
         const depthTest = Boolean(state.depthTest);
         const depthWrite = state.depthWrite !== false;
         const blendEnable = Boolean(state.blendEnable);
-        const key = `${depthTest ? 1 : 0}_${depthWrite ? 1 : 0}_${blendEnable ? 1 : 0}`;
+        const key = `${depthTest ? 1 : 0}_${depthWrite ? 1 : 0}_${blendEnable ? 1 : 0}_${state.stencilTest ? 1 : 0}_${state.topology || 'triangle-list'}_${state.cullMode || 'none'}_${state.frontFace || 'ccw'}_${state.depthCompare || 'less'}_${state.colorWriteMask ?? 'all'}`;
         this.pipelineCache = this.pipelineCache || new Map();
         if (this.pipelineCache.has(key)) {
             return { ok: true, pipeline: this.pipelineCache.get(key) };
@@ -156,16 +156,35 @@ export class WebGpuRenderer {
                 fragment: {
                     module: this.fsModule,
                     entryPoint: 'fs_main',
-                    targets: [target]
+                    targets: [{
+                        ...target,
+                        writeMask: state.colorWriteMask ?? GPUColorWrite.ALL
+                    }]
                 },
-                primitive: { topology: 'triangle-list' }
+                primitive: {
+                    topology: state.topology || 'triangle-list',
+                    cullMode: state.cullMode || 'none',
+                    frontFace: state.frontFace || 'ccw'
+                }
             };
-            if (depthTest) {
+            if (depthTest || state.stencilTest) {
                 desc.depthStencil = {
                     format: 'depth24plus-stencil8',
-                    depthWriteEnabled: depthWrite,
-                    depthCompare: 'less'
+                    depthWriteEnabled: depthTest ? depthWrite : false,
+                    depthCompare: depthTest ? (state.depthCompare || 'less') : 'always'
                 };
+                if (state.stencilTest) {
+                    const stencilFace = {
+                        compare: state.stencilCompare || 'always',
+                        failOp: state.stencilFailOp || 'keep',
+                        depthFailOp: state.stencilDepthFailOp || 'keep',
+                        passOp: state.stencilPassOp || 'replace'
+                    };
+                    desc.depthStencil.stencilFront = stencilFace;
+                    desc.depthStencil.stencilBack = stencilFace;
+                    desc.depthStencil.stencilReadMask = state.stencilReadMask ?? 0xFF;
+                    desc.depthStencil.stencilWriteMask = state.stencilWriteMask ?? 0xFF;
+                }
             }
             const pipeline = this.device.createRenderPipeline(desc);
             this.pipelineCache.set(key, pipeline);
@@ -194,6 +213,36 @@ export class WebGpuRenderer {
                 { binding: 1, resource: sampler }
             ]
         });
+    }
+
+    createUniformBuffer(dataOrByteSize) {
+        if (!this.device) return null;
+        const isNumber = typeof dataOrByteSize === 'number';
+        const rawLen = isNumber ? dataOrByteSize : dataOrByteSize.byteLength;
+        const size = Math.max(256, (rawLen + 255) & ~255); // WebGPU 256-byte uniform alignment
+        const buf = this.device.createBuffer({
+            size,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        });
+        if (!isNumber && rawLen > 0) {
+            const bytes = dataOrByteSize instanceof Uint8Array
+                ? dataOrByteSize
+                : new Uint8Array(dataOrByteSize.buffer, dataOrByteSize.byteOffset, dataOrByteSize.byteLength);
+            this.device.queue.writeBuffer(buf, 0, bytes);
+        }
+        this.trackedBuffers = (this.trackedBuffers || []);
+        this.trackedBuffers.push({ buf, size });
+        this.estimatedGpuBytes = (this.estimatedGpuBytes || 0) + size;
+        return buf;
+    }
+
+    updateUniformBuffer(buf, data, offset = 0) {
+        if (!this.device || !buf || !data) return false;
+        const bytes = data instanceof Uint8Array
+            ? data
+            : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        this.device.queue.writeBuffer(buf, offset, bytes);
+        return true;
     }
 
     createVertexBuffer(data) {
@@ -284,7 +333,7 @@ export class WebGpuRenderer {
         const encoder = this.device.createCommandEncoder();
         const tex = this.context.getCurrentTexture();
         const view = tex.createView();
-        const needsDepth = draws.some((d) => d.depthTest);
+        const needsDepth = draws.some((d) => d.depthTest || d.stencilTest);
         const passDesc = {
             colorAttachments: [{
                 view,

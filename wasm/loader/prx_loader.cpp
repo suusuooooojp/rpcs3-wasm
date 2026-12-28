@@ -207,10 +207,20 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
                     const std::string sname = read_strtab(sym_str, sym_str_sz, st_name);
                     if (sname.empty()) continue;
                     const uint8_t bind = st_info >> 4;
+                    const uint64_t st_value = read_be64(sym + 8);
                     if (st_shndx == 0 && bind != 0) {
                         mod.unresolved_symbols.push_back(sname);
                     } else if (bind == 1 || bind == 2) {
                         mod.exported_symbols.push_back(sname);
+                        const uint64_t resolved = static_cast<uint64_t>(load_base) + st_value;
+                        if (resolved < mem_size) {
+                            mod.export_addresses[sname] = static_cast<uint32_t>(resolved);
+                            if (sname == "module_start" || sname == "_start") {
+                                mod.init_entry = static_cast<uint32_t>(resolved);
+                            } else if (sname == "module_stop" || sname == "_fini") {
+                                mod.fini_entry = static_cast<uint32_t>(resolved);
+                            }
+                        }
                     }
                 }
             }
@@ -294,12 +304,36 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
     mod.mapped_size = max_end;
     mod.handle = next_handle_++;
     mod.loaded = true;
+    mod.state = PrxModuleState::Loaded;
     modules_[mod.handle] = mod;
 
     res.success = true;
     res.handle = mod.handle;
     res.module = mod;
     return res;
+}
+
+bool PrxLoader::ResolveExport(uint32_t handle, const std::string& symbol_name, uint32_t& out_addr) const {
+    auto it = modules_.find(handle);
+    if (it == modules_.end()) return false;
+    auto eit = it->second.export_addresses.find(symbol_name);
+    if (eit == it->second.export_addresses.end()) return false;
+    out_addr = eit->second;
+    return true;
+}
+
+bool PrxLoader::InitializeModule(uint32_t handle) {
+    auto it = modules_.find(handle);
+    if (it == modules_.end() || it->second.state != PrxModuleState::Loaded) return false;
+    it->second.state = PrxModuleState::Initialized;
+    return true;
+}
+
+bool PrxLoader::FinalizeModule(uint32_t handle) {
+    auto it = modules_.find(handle);
+    if (it == modules_.end() || it->second.state != PrxModuleState::Initialized) return false;
+    it->second.state = PrxModuleState::Finalized;
+    return true;
 }
 
 bool PrxLoader::UnloadModule(uint32_t handle, uint8_t* mem, uint32_t mem_size) {

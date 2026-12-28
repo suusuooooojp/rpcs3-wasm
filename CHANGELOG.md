@@ -1,6 +1,22 @@
 # Changelog
 
-## [0.12.0-wasm] — 2026-12-28
+## [0.13.0-wasm] — 2026-12-28
+### Added
+- **SPU Mailbox, Signal Channels & List DMA (`wasm/cpu/spu_interpreter.{h,cpp}`)**:
+  - Verified exact upstream constants in `rpcs3/Emu/Cell/SPUThread.h` and `MFC.h`: `SPU_RdSigNotify1` (`3`), `SPU_RdSigNotify2` (`4`), `SPU_WrOutMbox` (`28`), `SPU_RdInMbox` (`29`), `MFC_PUTL_CMD`/`PUTLB`/`PUTLF` (`0x24–0x26`), `MFC_GETL_CMD`/`GETLB`/`GETLF` (`0x44–0x46`).
+  - Added Cell BE inbound FIFO mailbox (depth 4), outbound mailbox (depth 1), signal notification channels 1 & 2, and PPU-side helpers (`PushInMbox`, `PopOutMbox`, `InMboxCount`, `OutMboxCount`, `WriteSignal1`, `WriteSignal2`), wired into `RCHCNT`, `RDCH`, and `WRCH`.
+  - Implemented `ExecuteMfcListDma()` parsing big-endian 8-byte list entries `{ltsize, eal}`, advancing LSA aligned to 16 bytes, rejecting zero-size/out-of-bounds entries with `SpuStopReason::DmaFault`, and setting tag status only on real completion.
+- **PRX Lifecycle & Export Address Resolution (`wasm/loader/prx_loader.{h,cpp}`)**:
+  - Added `PrxModuleState` (`Unloaded` → `Loaded` → `Initialized` → `Finalized`), `export_addresses` (`load_base + st_value` bounds-checked against guest memory), `init_entry`/`fini_entry` tracking (`module_start`/`_start`, `module_stop`/`_fini`), `ResolveExport()`, `InitializeModule()`, and `FinalizeModule()`.
+- **RSX WebGPU State Parity (`web/js/webgpu_renderer.js`)**:
+  - Added 256-byte aligned `createUniformBuffer()` and `updateUniformBuffer()`.
+  - Extended `getOrCreatePipeline()` cache key and descriptor with `topology`, `cullMode`, `frontFace`, `depthCompare`, `stencilTest`/`stencilCompare`/ops/masks, and `colorWriteMask`.
+  - Updated `renderDraws()` to attach `depth24plus-stencil8` for stencil-only draws and call `pass.setStencilReference()`.
+- **Full Runtime Integration Test (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase13_full_runtime_integration()` verifying PRX load/export/init → HLE NID call → SPU mailbox/signal/List DMA (`GETL`/`PUTL` + invalid entry fault) → SPU group start/join → RSX draw record → Audio 440Hz PCM → PRX finalize/unload → zero leaked workers.
+  - Expanded to **284 ST / 291 PT C++ assertions** and **51 JS assertions**.
+
+## [0.12.0-wasm] — 2026-12-28 (`3f9c458`)
 ### Added
 - **SPU Thread Group Runtime Integration (`wasm/lv2/lv2_bridge.{h,cpp}`)**:
   - Added `Lv2SpuThread` owning an independent `SpuInterpreter` (256 KiB Local Store + 128 GPRs + MFC channel state) per thread, attached to shared PPU guest memory.
