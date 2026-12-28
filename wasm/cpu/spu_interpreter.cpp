@@ -449,6 +449,73 @@ bool SpuInterpreter::Step() {
                 for (int i = 0; i < 4; ++i) state_.gpr[rt].f32[i] = 1.0f / __builtin_sqrtf(state_.gpr[ra].f32[i] < 0.0f ? -state_.gpr[ra].f32[i] : state_.gpr[ra].f32[i]);
                 break;
             }
+            case 0x053u: { // ABSDB (byte absolute difference)
+                for (int i = 0; i < 16; ++i) {
+                    const int a = state_.gpr[ra].u8[i];
+                    const int b = state_.gpr[rb].u8[i];
+                    state_.gpr[rt].u8[i] = static_cast<uint8_t>(a > b ? (a - b) : (b - a));
+                }
+                break;
+            }
+            case 0x0D3u: { // AVGB (average bytes)
+                for (int i = 0; i < 16; ++i) {
+                    state_.gpr[rt].u8[i] = static_cast<uint8_t>((static_cast<uint32_t>(state_.gpr[ra].u8[i]) + static_cast<uint32_t>(state_.gpr[rb].u8[i]) + 1u) >> 1);
+                }
+                break;
+            }
+            case 0x1B1u: { // GBH (gather bits from halfwords)
+                uint32_t res = 0;
+                for (int i = 0; i < 8; ++i) res |= ((state_.gpr[ra].u16[i] & 1u) << i);
+                state_.gpr[rt] = V128{};
+                state_.gpr[rt].u32[0] = res;
+                break;
+            }
+            case 0x1B2u: { // GBB (gather bits from bytes)
+                uint32_t res = 0;
+                for (int i = 0; i < 16; ++i) res |= ((state_.gpr[ra].u8[i] & 1u) << i);
+                state_.gpr[rt] = V128{};
+                state_.gpr[rt].u32[0] = res;
+                break;
+            }
+            case 0x250u: { // CGTB (compare greater than signed byte)
+                for (int i = 0; i < 16; ++i) {
+                    state_.gpr[rt].u8[i] = static_cast<int8_t>(state_.gpr[ra].u8[i]) > static_cast<int8_t>(state_.gpr[rb].u8[i]) ? 0xFFu : 0x00u;
+                }
+                break;
+            }
+            case 0x2D0u: { // CLGTB (compare logical greater than unsigned byte)
+                for (int i = 0; i < 16; ++i) {
+                    state_.gpr[rt].u8[i] = state_.gpr[ra].u8[i] > state_.gpr[rb].u8[i] ? 0xFFu : 0x00u;
+                }
+                break;
+            }
+            case 0x3D0u: { // CEQB (compare equal byte)
+                for (int i = 0; i < 16; ++i) {
+                    state_.gpr[rt].u8[i] = state_.gpr[ra].u8[i] == state_.gpr[rb].u8[i] ? 0xFFu : 0x00u;
+                }
+                break;
+            }
+            case 0x2B4u: { // CNTB (count ones in bytes)
+                for (int i = 0; i < 16; ++i) {
+                    state_.gpr[rt].u8[i] = static_cast<uint8_t>(__builtin_popcount(state_.gpr[ra].u8[i]));
+                }
+                break;
+            }
+            case 0x3B8u: { // FESD (float extend single to double, even lanes -> double pairs)
+                const double d0 = static_cast<double>(state_.gpr[ra].f32[1]);
+                const double d1 = static_cast<double>(state_.gpr[ra].f32[3]);
+                state_.gpr[rt].f64[0] = d0;
+                state_.gpr[rt].f64[1] = d1;
+                break;
+            }
+            case 0x3B9u: { // FRDS (float round double to single, double pairs -> even lanes)
+                const float f0 = static_cast<float>(state_.gpr[ra].f64[0]);
+                const float f1 = static_cast<float>(state_.gpr[ra].f64[1]);
+                state_.gpr[rt] = V128{};
+                state_.gpr[rt].f32[1] = f0;
+                state_.gpr[rt].f32[3] = f1;
+                break;
+            }
             case 0x2C4u: spu_add_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FA
             case 0x2C5u: spu_sub_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FS
             case 0x2C6u: spu_mul_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FM

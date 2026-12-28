@@ -873,6 +873,7 @@ bool PpuInterpreter::ExecOpcode59(const PpuDecodedInsn& insn) {
         case 20u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] - state_.fpr[insn.rb]); return true; // FSUBS
         case 21u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] + state_.fpr[insn.rb]); return true; // FADDS
         case 22u: state_.fpr[insn.rd] = static_cast<float>(std::sqrt(state_.fpr[insn.rb])); return true; // FSQRTS
+        case 24u: state_.fpr[insn.rd] = static_cast<float>(1.0 / state_.fpr[insn.rb]); return true; // FRES
         case 25u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] * state_.fpr[insn.rc]); return true; // FMULS
         case 28u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] * state_.fpr[insn.rc] - state_.fpr[insn.rb]); return true; // FMSUBS
         case 29u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] * state_.fpr[insn.rc] + state_.fpr[insn.rb]); return true; // FMADDS
@@ -898,6 +899,12 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
             state_.fpr[insn.rd] = static_cast<double>(static_cast<float>(state_.fpr[insn.rb]));
             return true;
         }
+        case 14u: { // FCTIW (round to nearest even / current mode -> default nearbyint)
+            const int32_t iv = static_cast<int32_t>(std::nearbyint(state_.fpr[insn.rb]));
+            uint64_t bits = static_cast<uint32_t>(iv);
+            std::memcpy(&state_.fpr[insn.rd], &bits, sizeof(bits));
+            return true;
+        }
         case 15u: { // FCTIWZ
             const int32_t iv = static_cast<int32_t>(std::trunc(state_.fpr[insn.rb]));
             uint64_t bits = static_cast<uint32_t>(iv);
@@ -920,6 +927,27 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
             state_.fpr[insn.rd] = std::fabs(state_.fpr[insn.rb]);
             return true;
         }
+        case 583u: { // MFFS
+            uint64_t bits = static_cast<uint64_t>(state_.fpscr);
+            std::memcpy(&state_.fpr[insn.rd], &bits, sizeof(bits));
+            return true;
+        }
+        case 711u: { // MTFSF
+            const uint32_t fm = (insn.raw >> 17) & 0xFFu;
+            uint64_t bits = 0;
+            std::memcpy(&bits, &state_.fpr[insn.rb], sizeof(bits));
+            uint32_t mask = 0;
+            for (int i = 0; i < 8; ++i) {
+                if (fm & (1u << i)) mask |= (0xFu << (i * 4));
+            }
+            state_.fpscr = (state_.fpscr & ~mask) | (static_cast<uint32_t>(bits) & mask);
+            return true;
+        }
+        case 814u: { // FCTID
+            const int64_t iv = static_cast<int64_t>(std::nearbyint(state_.fpr[insn.rb]));
+            std::memcpy(&state_.fpr[insn.rd], &iv, sizeof(iv));
+            return true;
+        }
         case 815u: { // FCTIDZ
             const int64_t iv = static_cast<int64_t>(std::trunc(state_.fpr[insn.rb]));
             std::memcpy(&state_.fpr[insn.rd], &iv, sizeof(iv));
@@ -940,7 +968,9 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
         case 21u: state_.fpr[insn.rd] = state_.fpr[insn.ra] + state_.fpr[insn.rb]; return true; // FADD
         case 22u: state_.fpr[insn.rd] = std::sqrt(state_.fpr[insn.rb]); return true; // FSQRT
         case 23u: state_.fpr[insn.rd] = (state_.fpr[insn.ra] >= 0.0) ? state_.fpr[insn.rc] : state_.fpr[insn.rb]; return true; // FSEL
+        case 24u: state_.fpr[insn.rd] = 1.0 / state_.fpr[insn.rb]; return true; // FRE
         case 25u: state_.fpr[insn.rd] = state_.fpr[insn.ra] * state_.fpr[insn.rc]; return true; // FMUL
+        case 26u: state_.fpr[insn.rd] = 1.0 / std::sqrt(state_.fpr[insn.rb]); return true; // FRSQRTE
         case 28u: state_.fpr[insn.rd] = std::fma(state_.fpr[insn.ra], state_.fpr[insn.rc], -state_.fpr[insn.rb]); return true; // FMSUB
         case 29u: state_.fpr[insn.rd] = std::fma(state_.fpr[insn.ra], state_.fpr[insn.rc], state_.fpr[insn.rb]); return true; // FMADD
         case 30u: state_.fpr[insn.rd] = -std::fma(state_.fpr[insn.ra], state_.fpr[insn.rc], -state_.fpr[insn.rb]); return true; // FNMSUB

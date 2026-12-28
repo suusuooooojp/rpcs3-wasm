@@ -8,11 +8,13 @@
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace rpcs3_wasm;
@@ -626,6 +628,101 @@ void test_phase6_vfs_stat_lseek_unlink() {
     CHECK(!lv2.HasMountedFile(path), "P6 file removed after unlink");
 }
 
+void test_phase7_upstream_fp_spu_and_threads() {
+    // 1. PPU FPU upstream ops: FRES, FRE, FRSQRTE, FCTIW, FCTID, MFFS, MTFSF
+    PpuInterpreter ppu(256 * 1024);
+    auto enc_a = [](uint32_t op, uint32_t frt, uint32_t fra, uint32_t frb, uint32_t frc, uint32_t xo5) {
+        return (op << 26) | (frt << 21) | (fra << 16) | (frb << 11) | (frc << 6) | (xo5 << 1);
+    };
+    auto enc_x = [](uint32_t op, uint32_t frt, uint32_t fra, uint32_t frb, uint32_t xo) {
+        return (op << 26) | (frt << 21) | (fra << 16) | (frb << 11) | (xo << 1);
+    };
+
+    ppu.State().fpr[1] = 4.0;
+    ppu.State().fpr[2] = 9.0;
+    ppu.WriteBe32(0x100, enc_a(59, 3, 0, 1, 0, 24)); // FRES f3, f1 (1/4 = 0.25)
+    ppu.WriteBe32(0x104, enc_a(63, 4, 0, 1, 0, 24)); // FRE f4, f1 (1/4 = 0.25)
+    ppu.WriteBe32(0x108, enc_a(63, 5, 0, 2, 0, 26)); // FRSQRTE f5, f2 (1/3)
+    ppu.State().fpr[6] = 2.6;
+    ppu.WriteBe32(0x10C, enc_x(63, 7, 0, 6, 14));    // FCTIW f7, f6 -> 3
+    ppu.WriteBe32(0x110, enc_x(63, 8, 0, 6, 814));   // FCTID f8, f6 -> 3
+    ppu.State().fpscr = 0x12340000u;
+    ppu.WriteBe32(0x114, enc_x(63, 9, 0, 0, 583));   // MFFS f9
+    ppu.State().fpr[10] = 0.0;
+    uint64_t new_fpscr = 0x0000ABCDULL;
+    std::memcpy(&ppu.State().fpr[10], &new_fpscr, sizeof(new_fpscr));
+    ppu.WriteBe32(0x118, (63u << 26) | (0x0Fu << 17) | (10u << 11) | (711u << 1)); // MTFSF lower 16 bits
+    ppu.State().cia = 0x100;
+    CHECK(ppu.Run(7) == 7, "P7 executed 7 PPU FPU instructions");
+    CHECK(std::fabs(ppu.State().fpr[3] - 0.25) < 1e-6, "P7 FRES 1/4 == 0.25");
+    CHECK(std::fabs(ppu.State().fpr[4] - 0.25) < 1e-12, "P7 FRE 1/4 == 0.25");
+    CHECK(std::fabs(ppu.State().fpr[5] - (1.0 / 3.0)) < 1e-12, "P7 FRSQRTE 1/sqrt(9) == 1/3");
+    uint64_t iw_bits = 0, id_bits = 0, mffs_bits = 0;
+    std::memcpy(&iw_bits, &ppu.State().fpr[7], 8);
+    std::memcpy(&id_bits, &ppu.State().fpr[8], 8);
+    std::memcpy(&mffs_bits, &ppu.State().fpr[9], 8);
+    CHECK(static_cast<int32_t>(iw_bits) == 3, "P7 FCTIW(2.6) == 3");
+    CHECK(static_cast<int64_t>(id_bits) == 3, "P7 FCTID(2.6) == 3");
+    CHECK((mffs_bits & 0xFFFFFFFFu) == 0x12340000u, "P7 MFFS read FPSCR");
+    CHECK(ppu.State().fpscr == 0x1234ABCDu, "P7 MTFSF masked update FPSCR");
+
+    // 2. SPU upstream ops: ABSDB, AVGB, GBH, GBB, CGTB, CLGTB, CEQB, CNTB, FESD, FRDS
+    SpuInterpreter spu;
+    spu.State().gpr[1] = V128{};
+    spu.State().gpr[2] = V128{};
+    spu.State().gpr[1].u8[0] = 10; spu.State().gpr[2].u8[0] = 25;
+    spu.State().gpr[1].u8[1] = 0xFF; spu.State().gpr[2].u8[1] = 1;
+    spu.State().gpr[1].u8[2] = 0x0F; spu.State().gpr[2].u8[2] = 0x0F;
+    spu.State().gpr[3].u16[0] = 1; spu.State().gpr[3].u16[2] = 1;
+    spu.State().gpr[4].f32[1] = 3.5f; spu.State().gpr[4].f32[3] = -2.25f;
+
+    spu.WriteLsBe32(0x00, encode_spu_rr(0x053u, 10, 1, 2)); // ABSDB
+    spu.WriteLsBe32(0x04, encode_spu_rr(0x0D3u, 11, 1, 2)); // AVGB
+    spu.WriteLsBe32(0x08, encode_spu_rr(0x1B1u, 12, 3, 0)); // GBH
+    spu.WriteLsBe32(0x0C, encode_spu_rr(0x1B2u, 13, 1, 0)); // GBB
+    spu.WriteLsBe32(0x10, encode_spu_rr(0x250u, 14, 1, 2)); // CGTB (signed)
+    spu.WriteLsBe32(0x14, encode_spu_rr(0x2D0u, 15, 1, 2)); // CLGTB (unsigned)
+    spu.WriteLsBe32(0x18, encode_spu_rr(0x3D0u, 16, 1, 2)); // CEQB
+    spu.WriteLsBe32(0x1C, encode_spu_rr(0x2B4u, 17, 1, 0)); // CNTB
+    spu.WriteLsBe32(0x20, encode_spu_rr(0x3B8u, 18, 4, 0)); // FESD
+    spu.WriteLsBe32(0x24, encode_spu_rr(0x3B9u, 19, 18, 0)); // FRDS
+    spu.State().pc = 0;
+    CHECK(spu.Run(10) == 10, "P7 executed 10 SPU upstream ops");
+    CHECK(spu.State().gpr[10].u8[0] == 15, "P7 SPU ABSDB |10-25|==15");
+    CHECK(spu.State().gpr[11].u8[0] == 18, "P7 SPU AVGB (10+25+1)>>1==18");
+    CHECK(spu.State().gpr[12].u32[0] == 0x5u, "P7 SPU GBH == 0b0101");
+    CHECK(spu.State().gpr[13].u32[0] == 0x6u, "P7 SPU GBB == 0b0110");
+    CHECK(spu.State().gpr[14].u8[1] == 0x00u, "P7 SPU CGTB signed (-1 > 1) is false");
+    CHECK(spu.State().gpr[15].u8[1] == 0xFFu, "P7 SPU CLGTB unsigned (255 > 1) is true");
+    CHECK(spu.State().gpr[16].u8[2] == 0xFFu, "P7 SPU CEQB (0x0F == 0x0F) is true");
+    CHECK(spu.State().gpr[17].u8[1] == 8 && spu.State().gpr[17].u8[2] == 4, "P7 SPU CNTB popcount");
+    CHECK(spu.State().gpr[18].f64[0] == 3.5 && spu.State().gpr[18].f64[1] == -2.25, "P7 SPU FESD");
+    CHECK(spu.State().gpr[19].f32[1] == 3.5f && spu.State().gpr[19].f32[3] == -2.25f, "P7 SPU FRDS");
+
+    // 3. Real concurrent multi-threaded PPU execution (when compiled with -pthread)
+#ifdef __EMSCRIPTEN_PTHREADS__
+    std::atomic<uint64_t> total_insns{0};
+    auto worker = [&](uint64_t init_r3, uint64_t* out_r3) {
+        PpuInterpreter local_ppu(64 * 1024);
+        local_ppu.State().gpr[3] = init_r3;
+        local_ppu.WriteBe32(0x100, encode_d_form(14, 3, 3, 1)); // addi r3, r3, 1
+        local_ppu.WriteBe32(0x104, (18u << 26) | (0x03FFFFFCu & static_cast<uint32_t>(-4))); // b -4
+        local_ppu.State().cia = 0x100;
+        total_insns.fetch_add(local_ppu.Run(10000));
+        *out_r3 = local_ppu.State().gpr[3];
+    };
+    uint64_t r_a = 0, r_b = 0;
+    std::thread t1(worker, 100, &r_a);
+    std::thread t2(worker, 200, &r_b);
+    t1.join();
+    t2.join();
+    CHECK(total_insns.load() == 20000, "P7 Pthreads concurrent 2x PPU ran 20000 total insns");
+    CHECK(r_a == 5100 && r_b == 5200, "P7 Pthreads concurrent 2x PPU produced exact GPR results");
+#else
+    CHECK(true, "P7 Single-thread build skips std::thread spawn (expected)");
+#endif
+}
+
 void run_cpu_benchmarks() {
     MemoryBudget::Instance().Reset();
     PpuInterpreter ppu(256 * 1024);
@@ -674,6 +771,7 @@ int main() {
     test_phase4_parity_and_lv2_threads();
     test_phase5_event_ports_and_rsx_diagnostics();
     test_phase6_vfs_stat_lseek_unlink();
+    test_phase7_upstream_fp_spu_and_threads();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -132,7 +132,90 @@ export class WebGpuRenderer {
         }
     }
 
+    createVertexBuffer(data) {
+        if (!this.device) return null;
+        const bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        const size = (bytes.byteLength + 3) & ~3;
+        const buf = this.device.createBuffer({
+            size,
+            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST
+        });
+        this.device.queue.writeBuffer(buf, 0, bytes);
+        this.trackedBuffers = (this.trackedBuffers || []);
+        this.trackedBuffers.push({ buf, size });
+        this.estimatedGpuBytes = (this.estimatedGpuBytes || 0) + size;
+        return buf;
+    }
+
+    createIndexBuffer(data) {
+        if (!this.device) return null;
+        const bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        const size = (bytes.byteLength + 3) & ~3;
+        const buf = this.device.createBuffer({
+            size,
+            usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST
+        });
+        this.device.queue.writeBuffer(buf, 0, bytes);
+        this.trackedBuffers = (this.trackedBuffers || []);
+        this.trackedBuffers.push({ buf, size });
+        this.estimatedGpuBytes = (this.estimatedGpuBytes || 0) + size;
+        return buf;
+    }
+
+    createRgbaTexture(width, height, rgbaBytes) {
+        if (!this.device) return null;
+        const tex = this.device.createTexture({
+            size: { width, height, depthOrArrayLayers: 1 },
+            format: 'rgba8unorm',
+            usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+        });
+        if (rgbaBytes) {
+            this.device.queue.writeTexture(
+                { texture: tex },
+                rgbaBytes,
+                { bytesPerRow: width * 4 },
+                { width, height, depthOrArrayLayers: 1 }
+            );
+        }
+        const size = width * height * 4;
+        this.trackedTextures = (this.trackedTextures || []);
+        this.trackedTextures.push({ tex, size });
+        this.estimatedGpuBytes = (this.estimatedGpuBytes || 0) + size;
+        return tex;
+    }
+
+    ensureDepthTexture(width, height) {
+        if (!this.device) return null;
+        if (this.depthTexture && this.depthWidth === width && this.depthHeight === height) {
+            return this.depthTexture;
+        }
+        if (this.depthTexture) {
+            this.depthTexture.destroy();
+            this.estimatedGpuBytes = Math.max(0, (this.estimatedGpuBytes || 0) - this.depthWidth * this.depthHeight * 4);
+        }
+        this.depthTexture = this.device.createTexture({
+            size: { width, height, depthOrArrayLayers: 1 },
+            format: 'depth24plus-stencil8',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT
+        });
+        this.depthWidth = width;
+        this.depthHeight = height;
+        this.estimatedGpuBytes = (this.estimatedGpuBytes || 0) + width * height * 4;
+        return this.depthTexture;
+    }
+
+    getEstimatedGpuBytes() {
+        return this.estimatedGpuBytes || 0;
+    }
+
     renderFrame(vertexBuffer = null, vertexCount = 0, clear = { r: 0.06, g: 0.09, b: 0.14, a: 1.0 }) {
+        return this.renderDraws(
+            vertexBuffer && vertexCount > 0 ? [{ vertexBuffer, vertexCount }] : [],
+            clear
+        );
+    }
+
+    renderDraws(draws = [], clear = { r: 0.06, g: 0.09, b: 0.14, a: 1.0 }) {
         if (!this.device || !this.context) return false;
         const encoder = this.device.createCommandEncoder();
         const view = this.context.getCurrentTexture().createView();
@@ -144,13 +227,36 @@ export class WebGpuRenderer {
                 storeOp: 'store'
             }]
         });
-        if (this.pipeline && vertexBuffer && vertexCount > 0) {
+        if (this.pipeline) {
             pass.setPipeline(this.pipeline);
-            pass.setVertexBuffer(0, vertexBuffer);
-            pass.draw(vertexCount);
+            for (const d of draws) {
+                if (d.viewport) {
+                    pass.setViewport(d.viewport.x, d.viewport.y, d.viewport.width, d.viewport.height, 0, 1);
+                }
+                if (d.scissor) {
+                    pass.setScissorRect(d.scissor.x, d.scissor.y, d.scissor.width, d.scissor.height);
+                }
+                if (d.vertexBuffer) pass.setVertexBuffer(0, d.vertexBuffer);
+                if (d.indexBuffer && d.indexCount > 0) {
+                    pass.setIndexBuffer(d.indexBuffer, d.indexFormat || 'uint16');
+                    pass.drawIndexed(d.indexCount, d.instanceCount || 1, d.firstIndex || 0, 0, 0);
+                } else if (d.vertexCount > 0) {
+                    pass.draw(d.vertexCount, d.instanceCount || 1, d.firstVertex || 0, 0);
+                }
+            }
         }
         pass.end();
         this.device.queue.submit([encoder.finish()]);
         return true;
+    }
+
+    destroy() {
+        for (const item of (this.trackedBuffers || [])) item.buf.destroy();
+        for (const item of (this.trackedTextures || [])) item.tex.destroy();
+        if (this.depthTexture) this.depthTexture.destroy();
+        this.trackedBuffers = [];
+        this.trackedTextures = [];
+        this.depthTexture = null;
+        this.estimatedGpuBytes = 0;
     }
 }

@@ -79,7 +79,7 @@ async function main() {
         const commit = mod.UTF8ToString(mod._rpcs3_wasm_get_upstream_commit());
         check(commit === '127867be7ace3eb40b2bdc0ac0b2e75bfedce18b', 'WASM pinned upstream commit matches');
         const ver = mod.UTF8ToString(mod._rpcs3_wasm_get_version());
-        check(ver === '0.6.0-wasm', 'WASM version is 0.6.0-wasm');
+        check(ver === '0.7.0-wasm', 'WASM version is 0.7.0-wasm');
         // Verify RSX command submit & diagnostic counters
         mod._rpcs3_wasm_rsx_submit_cmd(0x1814, (2 << 24) | 0); // NV4097_DRAW_ARRAYS count=3
         check(Number(mod._rpcs3_wasm_rsx_get_draws_issued()) >= 1, 'WASM RSX DRAW_ARRAYS increments draw counter');

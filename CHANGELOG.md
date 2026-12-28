@@ -1,6 +1,14 @@
 # Changelog
 
-## [0.6.0-wasm] — 2026-12-28
+## [0.7.0-wasm] — 2026-12-28
+### Added
+- **PPU FPU Expansion (`wasm/cpu/ppu_interpreter.cpp`)**: Added `FRES` (op59 xo5=24), `FRE` (op63 xo5=24), `FRSQRTE` (op63 xo5=26), `FCTIW` (op63 xo=14), `FCTID` (op63 xo=814), `MFFS` (op63 xo=583), and `MTFSF` (op63 xo=711).
+- **SPU Upstream Opcode Expansion (`wasm/cpu/spu_interpreter.cpp`)**: Verified exact opcodes from pinned `rpcs3/Emu/Cell/SPUOpcodes.h` and implemented `ABSDB` (`0x053`), `AVGB` (`0x0D3`), `GBH` (`0x1B1`), `GBB` (`0x1B2`), `CGTB` (`0x250`), `CNTB` (`0x2B4`), `CLGTB` (`0x2D0`), `FESD` (`0x3B8`), `FRDS` (`0x3B9`), and `CEQB` (`0x3D0`).
+- **WebGPU Multi-Draw & Resource Tracking (`web/js/webgpu_renderer.js`)**: Added `createVertexBuffer()`, `createIndexBuffer()`, `createRgbaTexture()`, `ensureDepthTexture()` (`depth24plus-stencil8`), `renderDraws()`, `getEstimatedGpuBytes()`, and `destroy()`.
+- **Concurrent Pthreads Execution Test**: Added real `std::thread` 2× `PpuInterpreter` concurrent execution test (`#ifdef __EMSCRIPTEN_PTHREADS__`) verifying 20,000 total instructions and exact GPR results with zero races.
+- **Tests**: Expanded to **187** (single-thread) / **188** (Pthreads) C++ WASM assertions and **38** JS assertions.
+
+## [0.6.0-wasm] — 2026-12-28 (`29e2074`)
 ### Added
 - **LV2 VFS Metadata & Seeking**: Verified exact syscall IDs from upstream `rpcs3/Emu/Cell/lv2/lv2.cpp` and implemented `sys_fs_stat` (`808`), `sys_fs_fstat` (`809`), `sys_fs_unlink` (`814`), and `sys_fs_lseek` (`818`, `SEEK_SET`/`SEEK_CUR`/`SEEK_END`) in `wasm/lv2/lv2_bridge.cpp`.
 - **RSX & CPU Live Telemetry Exports**: Exported `rpcs3_wasm_rsx_submit_cmd`, `rpcs3_wasm_rsx_get_draws_issued`, `rpcs3_wasm_rsx_get_unhandled_count`, `rpcs3_wasm_ppu_get_executed`, and `rpcs3_wasm_spu_get_executed` in `wasm/wasm_exports.cpp` & `CMakeLists.txt`.

@@ -1,7 +1,7 @@
 # Test & Benchmark Results
 
 Date: 2026-12-28  
-Version: `0.6.0-wasm`  
+Version: `0.7.0-wasm`  
 Upstream RPCS3 Commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`  
 Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chrome headless
 
@@ -9,19 +9,19 @@ Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chro
 
 | Suite | Mode | Result | Evidence |
 | --- | --- | --- | --- |
-| C++ WASM Unit Tests | Single-Thread + SIMD128 | **167 passed, 0 failed** | `node build-wasm/rpcs3_wasm_tests.js` |
-| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **167 passed, 0 failed** | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
+| C++ WASM Unit Tests | Single-Thread + SIMD128 | **187 passed, 0 failed** | `node build-wasm/rpcs3_wasm_tests.js` |
+| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **188 passed, 0 failed** (incl. real 2-thread `std::thread` PPU execution) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
 | JS Runtime & WASM Load Tests | Node.js ESM | **38 passed, 0 failed** | `node tests/js/browser_runtime.test.mjs` |
-| Headless Chrome Serve & COOP/COEP | Chrome + `scripts/serve.sh` | **HTTP 200 OK (all HTML/CSS/JS/PNG/SVG)** | `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` |
+| Headless Chrome Serve & COOP/COEP | Chrome + `scripts/serve.sh` | **HTTP 200 OK (all 12 assets)** | `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` |
 
 ## CPU Interpreter Benchmarks (WASM `-O3 -msimd128`, 1,000,000 instructions)
 
 | Interpreter | Mode | Elapsed (ms) | Throughput (MIPS) | Decode Cache Hits |
 | --- | --- | --- | --- | --- |
-| PPU Interpreter | Single-Thread + SIMD128 | 40.91 ms | **24.44 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Single-Thread + SIMD128 | 31.95 ms | **31.29 MIPS** | N/A |
-| PPU Interpreter | Pthreads + SIMD128 (10 cores) | 39.00 ms | **25.64 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Pthreads + SIMD128 (10 cores) | 32.21 ms | **31.05 MIPS** | N/A |
+| PPU Interpreter | Single-Thread + SIMD128 | 39.08 ms | **25.59 MIPS** | 999,998 / 1,000,000 |
+| SPU Interpreter | Single-Thread + SIMD128 | 31.67 ms | **31.57 MIPS** | N/A |
+| PPU Interpreter | Pthreads + SIMD128 (10 cores) | 36.71 ms | **27.24 MIPS** | 999,998 / 1,000,000 |
+| SPU Interpreter | Pthreads + SIMD128 (10 cores) | 29.72 ms | **33.64 MIPS** | N/A |
 
 *Benchmark program: tight 2-instruction loop (`addi`/`b` for PPU, `a`/`br` for SPU).*
 
