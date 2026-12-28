@@ -125,8 +125,12 @@ function startLoop() {
         host.stepFrame(pad);
         const tty = host.getTty();
         if (tty) el('tty-pane').textContent = tty;
+        if (audio.workletNode) {
+            const samples = host.pullAudioFrames(512);
+            if (samples) audio.pushSamples(samples);
+        }
         if (renderer.capabilities.available) {
-            renderer.renderClear(0.06, 0.09, 0.14, 1.0);
+            renderer.renderFrame();
         }
         rafId = requestAnimationFrame(tick);
     };
@@ -204,6 +208,10 @@ async function boot() {
     for (const w of gpuCaps.warnings) log(`RSX WebGPU: ${w}`, 'warn');
 
     const audioInfo = await audio.init();
+    if (audioInfo.available) {
+        const wl = await audio.enableWorklet();
+        if (!wl.ok) log(`AudioWorklet fallback: ${wl.reason}`, 'warn');
+    }
     el('status-audio').textContent = audio.state;
     log(`Audio: ${audio.state}`, audioInfo.available ? 'ok' : 'warn');
 
@@ -211,6 +219,11 @@ async function boot() {
 
     const wasmInfo = await host.load(gpuCaps.available);
     if (wasmInfo.loaded) {
+        if (audioInfo.available) host.setAudioSampleRate(audioInfo.sampleRate);
+        if (gpuCaps.available) {
+            const pr = renderer.initPipeline(host.getDefaultVertexWgsl(), host.getDefaultFragmentWgsl());
+            log(`WebGPU pipeline: ${pr.ok ? 'ready' : pr.error}`, pr.ok ? 'ok' : 'warn');
+        }
         el('status-text').textContent = 'Ready';
         el('status-simd').textContent = wasmInfo.runtimeFlags.simd128 ? 'ON' : 'OFF';
         el('status-threads').textContent = wasmInfo.runtimeFlags.pthreads
@@ -260,6 +273,10 @@ el('file-picker').addEventListener('change', async (e) => {
     games = await storage.listFiles();
     renderGames();
     log(`Mounted user file into ${storage.backend}: ${file.name} (${formatMB(file.size)})`, 'ok');
+
+    if (host.initialized) {
+        host.mountVfsFile(`/dev_hdd0/${file.name}`, bytes);
+    }
 
     if (isElf && host.initialized) {
         host.clearTty();

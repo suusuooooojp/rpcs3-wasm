@@ -1,6 +1,13 @@
 # Changelog
 
-## [0.3.0-wasm] — 2026-12-28
+## [0.4.0-wasm] — 2026-12-28
+### Added
+- **LV2 Threads & Event Queues**: Added `Lv2Thread`, `Lv2Event`, `Lv2EventQueue`, `SYS_PPU_THREAD_CREATE`/`JOIN`/`DETACH`/`GET_ID` (41, 44, 45, 52), and `SYS_EVENT_QUEUE_CREATE`/`DESTROY`/`RECEIVE`/`TRYRECEIVE` (128–131) in `wasm/lv2/lv2_bridge.{h,cpp}`.
+- **VFS Mounting Export**: Exported `rpcs3_wasm_mount_vfs_file` and `HEAPF32` in `wasm/wasm_exports.cpp` & `CMakeLists.txt`; added `mountVfsFile(vfsPath, uint8Bytes)` and `pullAudioFrames(frames)` in `web/js/emulator_host.js`; mounted uploaded files into `/dev_hdd0/<name>` in `web/js/app.js`.
+- **WebGPU Live Pipeline & Audio Pump**: Added `initPipeline(vsWgsl, fsWgsl)` and `renderFrame(...)` to `web/js/webgpu_renderer.js`; enabled `AudioWorklet` + `setAudioSampleRate`, initialized the pipeline, and pumped audio frames & `renderFrame()` inside `app.js` `tick()`.
+- **Tests**: Added `test_phase4_parity_and_lv2_threads()` in `tests/cpp/test_suite.cpp` and `_rpcs3_wasm_mount_vfs_file` check in `tests/js/browser_runtime.test.mjs`. Expanded to **138 C++ WASM assertions** (single-thread & Pthreads) and **33 JS assertions**.
+
+## [0.3.0-wasm] — 2026-12-28 (`61b23f2`)
 ### Added
 - **ELF64 Browser Hookup**: Exported `rpcs3_wasm_load_elf`, `rpcs3_wasm_get_last_error`, `rpcs3_wasm_get_tty`, `rpcs3_wasm_clear_tty`, `rpcs3_wasm_set_audio_sample_rate`, and `rpcs3_wasm_pull_audio` (`_malloc`/`_free`/`HEAPU8`). Wired `.elf`/`.self` loading directly into `web/js/app.js` with live TTY dock output and explicit SELF rejection diagnostics.
 - **LV2 Kernel**: Added condition variables (`sys_cond_create`/`destroy`/`wait`/`signal`/`signal_all` 105–109) and in-memory VFS file syscalls (`sys_fs_open`/`read`/`write`/`close` 801–804).

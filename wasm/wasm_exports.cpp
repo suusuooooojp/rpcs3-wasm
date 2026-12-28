@@ -233,10 +233,21 @@ WASM_EXPORT uint32_t rpcs3_wasm_pull_audio(float* out_stereo, uint32_t frames) {
     return inst.audio->PullFrames(out_stereo, frames);
 }
 
+WASM_EXPORT int rpcs3_wasm_mount_vfs_file(const char* path, const uint8_t* data, uint32_t size) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !path) return -1;
+    std::vector<uint8_t> buf;
+    if (data && size > 0) {
+        buf.assign(data, data + size);
+    }
+    inst.lv2->MountFile(std::string(path), buf);
+    return 0;
+}
+
 WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
     return "127867be7ace3eb40b2bdc0ac0b2e75bfedce18b";
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.3.0-wasm";
+    return "0.4.0-wasm";
 }

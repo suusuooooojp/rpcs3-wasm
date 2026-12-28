@@ -25,6 +25,27 @@ struct Lv2Cond {
     uint32_t signal_count = 0;
 };
 
+struct Lv2Thread {
+    uint64_t id = 0;
+    uint64_t entry = 0;
+    uint64_t arg = 0;
+    bool joinable = true;
+    bool exited = false;
+    uint64_t exit_status = 0;
+};
+
+struct Lv2Event {
+    uint64_t source = 0;
+    uint64_t data1 = 0;
+    uint64_t data2 = 0;
+    uint64_t data3 = 0;
+};
+
+struct Lv2EventQueue {
+    uint32_t size = 16;
+    std::vector<Lv2Event> events;
+};
+
 struct Lv2OpenFile {
     std::string path;
     uint32_t flags = 0;
@@ -55,12 +76,15 @@ private:
     int32_t exit_code_ = 0;
     uint64_t syscall_count_ = 0;
     uint32_t next_id_ = 1;
+    uint64_t next_thread_id_ = 2;
     uint32_t next_fd_ = 3;
     uint32_t bump_alloc_ptr_ = 0x00200000u;
 
     std::unordered_map<uint32_t, Lv2Mutex> mutexes_;
     std::unordered_map<uint32_t, Lv2Semaphore> semaphores_;
     std::unordered_map<uint32_t, Lv2Cond> conds_;
+    std::unordered_map<uint64_t, Lv2Thread> threads_;
+    std::unordered_map<uint32_t, Lv2EventQueue> event_queues_;
     std::unordered_map<uint32_t, uint32_t> allocations_;
     std::unordered_map<std::string, std::vector<uint8_t>> vfs_files_;
     std::unordered_map<uint32_t, Lv2OpenFile> open_fds_;

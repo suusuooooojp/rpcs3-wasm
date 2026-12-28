@@ -96,4 +96,61 @@ export class WebGpuRenderer {
             return { ok: false, error: String(err) };
         }
     }
+
+    initPipeline(vsWgsl, fsWgsl) {
+        if (!this.device) return { ok: false, error: 'WebGPU device not initialized' };
+        const vs = this.compileWgslModule(vsWgsl);
+        const fs = this.compileWgslModule(fsWgsl);
+        if (!vs.ok || !fs.ok) {
+            return { ok: false, error: vs.error || fs.error };
+        }
+        try {
+            this.pipeline = this.device.createRenderPipeline({
+                layout: 'auto',
+                vertex: {
+                    module: vs.module,
+                    entryPoint: 'vs_main',
+                    buffers: [{
+                        arrayStride: 48, // 3 * vec4<f32>
+                        attributes: [
+                            { shaderLocation: 0, offset: 0, format: 'float32x4' },
+                            { shaderLocation: 1, offset: 16, format: 'float32x4' },
+                            { shaderLocation: 2, offset: 32, format: 'float32x4' }
+                        ]
+                    }]
+                },
+                fragment: {
+                    module: fs.module,
+                    entryPoint: 'fs_main',
+                    targets: [{ format: this.format }]
+                },
+                primitive: { topology: 'triangle-list' }
+            });
+            return { ok: true };
+        } catch (err) {
+            return { ok: false, error: String(err) };
+        }
+    }
+
+    renderFrame(vertexBuffer = null, vertexCount = 0, clear = { r: 0.06, g: 0.09, b: 0.14, a: 1.0 }) {
+        if (!this.device || !this.context) return false;
+        const encoder = this.device.createCommandEncoder();
+        const view = this.context.getCurrentTexture().createView();
+        const pass = encoder.beginRenderPass({
+            colorAttachments: [{
+                view,
+                clearValue: clear,
+                loadOp: 'clear',
+                storeOp: 'store'
+            }]
+        });
+        if (this.pipeline && vertexBuffer && vertexCount > 0) {
+            pass.setPipeline(this.pipeline);
+            pass.setVertexBuffer(0, vertexBuffer);
+            pass.draw(vertexCount);
+        }
+        pass.end();
+        this.device.queue.submit([encoder.finish()]);
+        return true;
+    }
 }

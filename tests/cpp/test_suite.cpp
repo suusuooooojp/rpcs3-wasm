@@ -467,6 +467,68 @@ void test_phase2_ppu_spu_elf_lv2() {
     CHECK(cf_res.wgsl.find("pow(max(") != std::string::npos, "WGSL contains LIT");
 }
 
+void test_phase4_parity_and_lv2_threads() {
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+    PpuState s;
+    Lv2Bridge lv2;
+
+    // 1. LV2 PPU thread lifecycle: create, join, detach
+    s.gpr[3] = 0x300; // out tid ptr
+    s.gpr[4] = 0x10000; // entry
+    s.gpr[5] = 0x42; // arg
+    s.gpr[8] = 1; // joinable
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 52) == 0, "sys_ppu_thread_create joinable");
+    const uint64_t tid1 = read_be64(mem.data() + 0x300);
+    CHECK(tid1 >= 2, "sys_ppu_thread_create returned valid tid");
+
+    s.gpr[3] = tid1;
+    s.gpr[4] = 0x308; // out status ptr
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 44) == 0, "sys_ppu_thread_join");
+    CHECK(read_be64(mem.data() + 0x308) == 0, "sys_ppu_thread_join status 0");
+
+    // Second thread detached -> join should fail with CELL_EINVAL
+    s.gpr[3] = 0x300; s.gpr[4] = 0x20000; s.gpr[5] = 0; s.gpr[8] = 1;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 52) == 0, "sys_ppu_thread_create #2");
+    const uint64_t tid2 = read_be64(mem.data() + 0x300);
+    s.gpr[3] = tid2;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 45) == 0, "sys_ppu_thread_detach");
+    s.gpr[3] = tid2; s.gpr[4] = 0x308;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 44) != 0, "join detached thread fails");
+
+    // 2. LV2 Event queue lifecycle: create, tryreceive empty (EBUSY), receive empty (EBUSY), destroy
+    s.gpr[3] = 0x320; // out eq id
+    s.gpr[6] = 16;    // size
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 128) == 0, "sys_event_queue_create");
+    const uint32_t eq_id = read_be32(mem.data() + 0x320);
+    CHECK(eq_id != 0, "sys_event_queue_create returned non-zero id");
+    s.gpr[3] = eq_id;
+    s.gpr[4] = 0x340;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 131) != 0, "sys_event_queue_tryreceive empty returns error");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 130) != 0, "sys_event_queue_receive empty returns error");
+    s.gpr[3] = eq_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 129) == 0, "sys_event_queue_destroy");
+
+    // 3. LV2 MountFile & read back through sys_fs_open/read/close
+    const char* mpath = "/dev_hdd0/boot.bin";
+    const std::vector<uint8_t> mdata = {0x7F, 'E', 'L', 'F', 0x02, 0x02, 0x01, 0x66};
+    lv2.MountFile(mpath, mdata);
+    CHECK(lv2.HasMountedFile(mpath), "Lv2Bridge::MountFile registered file");
+    std::memcpy(mem.data() + 0x400, mpath, std::strlen(mpath) + 1);
+    s.gpr[3] = 0x400; s.gpr[4] = 0; s.gpr[5] = 0x440;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 801) == 0, "sys_fs_open mounted file");
+    const uint32_t fd = read_be32(mem.data() + 0x440);
+    s.gpr[3] = fd; s.gpr[4] = 0x480; s.gpr[5] = mdata.size(); s.gpr[6] = 0x448;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 802) == 0, "sys_fs_read mounted file");
+    CHECK(read_be64(mem.data() + 0x448) == mdata.size(), "sys_fs_read mounted byte count matches");
+    CHECK(std::memcmp(mem.data() + 0x480, mdata.data(), mdata.size()) == 0, "sys_fs_read mounted content matches");
+    s.gpr[3] = fd;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 804) == 0, "sys_fs_close mounted fd");
+
+    // 4. Invalid event queue size rejected
+    s.gpr[3] = 0x320; s.gpr[6] = 0;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 128) != 0, "sys_event_queue_create size=0 rejected");
+}
+
 void run_cpu_benchmarks() {
     MemoryBudget::Instance().Reset();
     PpuInterpreter ppu(256 * 1024);
@@ -512,6 +574,7 @@ int main() {
     test_rsx_webgpu_backend();
     test_audio_input_lv2();
     test_phase2_ppu_spu_elf_lv2();
+    test_phase4_parity_and_lv2_threads();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

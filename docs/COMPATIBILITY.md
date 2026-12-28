@@ -9,16 +9,16 @@ Status vocabulary: `Implemented`, `Partially Implemented`, `Not Implemented`, `T
 | Emscripten Build (Single-Thread + SIMD128) | Implemented / Tested | Clean build (`rpcs3_wasm.wasm` ~252+ KB). |
 | Emscripten Build (Pthreads + SIMD128) | Implemented / Tested | Verified on 10 cores in Node.js; COOP/COEP headers verified. |
 | 2.3 GB Memory Budget Manager | Implemented / Tested | Hard cap `2,300,000,000` B, 80% warning, 90% LRU eviction, **95% throttle**, 100% safe stop. Callback lifecycle bug fixed. |
-| PPU Interpreter (PowerPC 64-bit) | Partially Implemented / Tested | Core ALU, CR logical ops, 64-bit rotates, LL/SC atomics, FPU, VMX SIMD128, decode cache (24.8–25.8 MIPS). Not yet Native Parity Verified against full `PPUInterpreter.cpp`. |
-| SPU Interpreter (Cell SPU) | Partially Implemented / Tested | 256 KB LS, RRR ops (`FMA`/`FMS`/`FNMS`/`SELB`/`SHUFB`), compares, shifts/rotates, bitwise, multiply, float est., `RCHCNT`, `MFC_GET`/`MFC_PUT` DMA (31.9–33.1 MIPS). Full upstream parity pending. |
-| ELF64 PowerPC64 Loader | Partially Implemented / Tested | `PT_LOAD` mapping, OPD entry/TOC resolution, explicit encrypted `SELF` rejection. Browser upload hookup pending. |
-| LV2 Kernel Syscalls | Partially Implemented / Tested | Process (`getpid`, `exit`, `get_sdk_version`), mutex, semaphore, memory (`allocate`/`free`/`get_user_memory_size`), timers/timebase (`79.8 MHz`), TTY. `sys_fs_*` and `sys_ppu_thread_create` pending. |
+| PPU Interpreter (PowerPC 64-bit) | Partially Implemented / Tested | Core ALU, CR logical ops, 64-bit rotates, LL/SC atomics, FPU, VMX SIMD128, decode cache (25.02–25.98 MIPS). Not yet Native Parity Verified against full `PPUInterpreter.cpp`. |
+| SPU Interpreter (Cell SPU) | Partially Implemented / Tested | 256 KB LS, RRR ops (`FMA`/`FMS`/`FNMS`/`SELB`/`SHUFB`), compares, shifts/rotates, bitwise, multiply, float est., `RCHCNT`, `MFC_GET`/`MFC_PUT` DMA (34.51–35.45 MIPS). Full upstream parity pending. |
+| ELF64 PowerPC64 Loader | Partially Implemented / Tested | `PT_LOAD` mapping, OPD entry/TOC resolution, explicit encrypted `SELF` rejection (`-2`). Exported via `rpcs3_wasm_load_elf` and wired into `web/js/app.js` file picker + TTY dock. |
+| LV2 Kernel Syscalls | Partially Implemented / Tested | Process (`getpid`, `exit`, `get_sdk_version`), PPU threads (`create`/`join`/`detach`/`get_id` bookkeeping), event queues (`create`/`destroy`/`receive`/`tryreceive`), mutex, semaphore, cond vars (`105–109`), memory (`allocate`/`free`/`get_user_memory_size`), timers/timebase (`79.8 MHz`), TTY, in-memory VFS (`sys_fs_open`/`read`/`write`/`close` `801–804`). Real Pthreads guest execution pending. |
 | RSX Command Processor (NV4097) | Partially Implemented / Tested | Viewport, scissor, clear, `DRAW_ARRAYS`, `DRAW_INDEX_ARRAY`, semaphores, reports. |
-| RSX → WGSL Shader Translator | Partially Implemented / Tested | Translates core VP/FP ops, swizzles, writemasks, saturate, `TEX`/`TXP`, caching; explicitly errors on unsupported opcodes. Control flow pending. |
-| RSX Pipeline/Texture/Buffer/RT/Sync/Query | Implemented / Tested | Lazy texture upload, BC fallback flag, 256 B uniform alignment, MSAA clamp warnings. |
-| Web Audio API & AudioWorklet | Partially Implemented / Tested | C++ ring buffer + SRC tested; `audio_worklet_processor.js` added; live AudioWorklet streaming hookup pending. |
+| RSX → WGSL Shader Translator | Partially Implemented / Tested | Translates core VP/FP ops, swizzles, writemasks, saturate, `TEX`/`TXP`, `DPH`/`DST`/`SSG`/`LIT`, `IF`/`ELSE`/`ENDIF` structural control flow, caching; explicitly errors on unsupported opcodes. |
+| RSX Pipeline/Texture/Buffer/RT/Sync/Query | Partially Implemented / Tested | Lazy texture upload, BC fallback flag, 256 B uniform alignment, MSAA clamp warnings; `initPipeline()`/`renderFrame()` wired into `app.js`. Full draw-list translation to WebGPU passes pending. |
+| Web Audio API & AudioWorklet | Implemented / Tested | C++ ring buffer + SRC tested; `AudioWorkletProcessor` enabled and pumped via `pullAudioFrames()` in `app.js` `tick()`. |
 | Gamepad API / Keyboard Bridge | Implemented / Tested | DualShock 3 mapping, rumble detection, keyboard fallback. |
-| OPFS / IndexedDB VFS | Implemented / Tested | Saves/lists user-supplied files with automatic fallback. |
+| OPFS / IndexedDB VFS | Partially Implemented / Tested | Saves/lists user-supplied files with automatic fallback; uploaded files mounted into `/dev_hdd0/<name>` via `rpcs3_wasm_mount_vfs_file`. Auto-hydration on boot pending. |
 | RPCS3 Desktop UI Reproduction | Implemented / Browser Verified | Authentic upstream `rpcs3/Icons/`, Qt Fusion dark layout, COOP/COEP HTTP 200 verified in headless Chrome. |
 | Native RPCS3 Parity Verification | Not Implemented | Planned for next phase once full upstream opcode vectors are extracted. |
 | Full Commercial PS3 Game Booting | Not Implemented | Do not claim Full Port completion until all items above are complete and verified. |

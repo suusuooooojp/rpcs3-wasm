@@ -144,6 +144,37 @@ export class EmulatorHost {
         if (this.initialized) this.module._rpcs3_wasm_set_audio_sample_rate(rate >>> 0);
     }
 
+    pullAudioFrames(frames = 256) {
+        if (!this.initialized || !this.module._malloc || !this.module.HEAPF32) return null;
+        const bytes = frames * 2 * 4;
+        const ptr = this.module._malloc(bytes);
+        const produced = this.module._rpcs3_wasm_pull_audio(ptr, frames);
+        let copy = null;
+        if (produced > 0) {
+            const start = ptr >> 2;
+            copy = this.module.HEAPF32.slice(start, start + produced * 2);
+        }
+        this.module._free(ptr);
+        return copy;
+    }
+
+    mountVfsFile(vfsPath, uint8Bytes) {
+        if (!this.initialized || !this.module._malloc || !this.module._free) return false;
+        const enc = new TextEncoder();
+        const pathBytes = enc.encode(vfsPath + '\0');
+        const pathPtr = this.module._malloc(pathBytes.byteLength);
+        this.module.HEAPU8.set(pathBytes, pathPtr);
+        let dataPtr = 0;
+        if (uint8Bytes && uint8Bytes.byteLength > 0) {
+            dataPtr = this.module._malloc(uint8Bytes.byteLength);
+            this.module.HEAPU8.set(uint8Bytes, dataPtr);
+        }
+        const rc = this.module._rpcs3_wasm_mount_vfs_file(pathPtr, dataPtr, uint8Bytes ? uint8Bytes.byteLength : 0);
+        if (dataPtr) this.module._free(dataPtr);
+        this.module._free(pathPtr);
+        return rc === 0;
+    }
+
     reset() {
         if (this.initialized) this.module._rpcs3_wasm_reset();
     }

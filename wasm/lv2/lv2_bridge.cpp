@@ -21,7 +21,11 @@ constexpr int64_t CELL_EBADF  = static_cast<int64_t>(0x8001002ALL);
 constexpr uint64_t SYS_PROCESS_GETPID            = 1;
 constexpr uint64_t SYS_PROCESS_EXIT              = 3;
 constexpr uint64_t SYS_PROCESS_GET_SDK_VERSION   = 25;
+constexpr uint64_t SYS_PPU_THREAD_GET_ID         = 41;
 constexpr uint64_t SYS_PPU_THREAD_YIELD          = 43;
+constexpr uint64_t SYS_PPU_THREAD_JOIN           = 44;
+constexpr uint64_t SYS_PPU_THREAD_DETACH         = 45;
+constexpr uint64_t SYS_PPU_THREAD_CREATE         = 52;
 constexpr uint64_t SYS_SEMAPHORE_CREATE          = 90;
 constexpr uint64_t SYS_SEMAPHORE_DESTROY         = 91;
 constexpr uint64_t SYS_SEMAPHORE_WAIT            = 92;
@@ -37,6 +41,10 @@ constexpr uint64_t SYS_COND_DESTROY              = 106;
 constexpr uint64_t SYS_COND_WAIT                 = 107;
 constexpr uint64_t SYS_COND_SIGNAL               = 108;
 constexpr uint64_t SYS_COND_SIGNAL_ALL           = 109;
+constexpr uint64_t SYS_EVENT_QUEUE_CREATE        = 128;
+constexpr uint64_t SYS_EVENT_QUEUE_DESTROY       = 129;
+constexpr uint64_t SYS_EVENT_QUEUE_RECEIVE       = 130;
+constexpr uint64_t SYS_EVENT_QUEUE_TRYRECEIVE    = 131;
 constexpr uint64_t SYS_TIMER_USLEEP              = 141;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
@@ -69,11 +77,14 @@ void Lv2Bridge::Reset() {
     exit_code_ = 0;
     syscall_count_ = 0;
     next_id_ = 1;
+    next_thread_id_ = 2;
     next_fd_ = 3;
     bump_alloc_ptr_ = 0x00200000u;
     mutexes_.clear();
     semaphores_.clear();
     conds_.clear();
+    threads_.clear();
+    event_queues_.clear();
     allocations_.clear();
     open_fds_.clear();
     unimplemented_.clear();
@@ -105,6 +116,41 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             if (mem && out_addr + 4 <= mem_size) {
                 write_be32(mem + out_addr, 0x00491000u); // SDK 4.91
             }
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_GET_ID: {
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            if (mem && out_addr + 8 <= mem_size) write_be64(mem + out_addr, 1ULL);
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_CREATE: {
+            const uint32_t out_id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t entry = ppu.gpr[4];
+            const uint64_t arg = ppu.gpr[5];
+            const uint64_t flags = ppu.gpr[8];
+            const uint64_t tid = next_thread_id_++;
+            threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0};
+            if (mem && out_id_addr + 8 <= mem_size) write_be64(mem + out_id_addr, tid);
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_JOIN: {
+            const uint64_t tid = ppu.gpr[3];
+            const uint32_t status_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            auto it = threads_.find(tid);
+            if (it == threads_.end()) return CELL_EINVAL;
+            if (!it->second.joinable) return CELL_EINVAL;
+            if (mem && status_addr + 8 <= mem_size) write_be64(mem + status_addr, it->second.exit_status);
+            threads_.erase(it);
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_DETACH: {
+            auto it = threads_.find(ppu.gpr[3]);
+            if (it == threads_.end()) return CELL_EINVAL;
+            it->second.joinable = false;
             return CELL_OK;
         }
 
@@ -249,6 +295,36 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
             if (it == conds_.end()) return CELL_EINVAL;
             it->second.signal_count++;
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_QUEUE_CREATE: {
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t qsize = static_cast<uint32_t>(ppu.gpr[6]);
+            if (qsize == 0 || qsize > 127) return CELL_EINVAL;
+            const uint32_t id = next_id_++;
+            event_queues_[id] = Lv2EventQueue{qsize, {}};
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_QUEUE_DESTROY:
+            return event_queues_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+
+        case SYS_EVENT_QUEUE_RECEIVE:
+        case SYS_EVENT_QUEUE_TRYRECEIVE: {
+            auto it = event_queues_.find(static_cast<uint32_t>(ppu.gpr[3]));
+            if (it == event_queues_.end()) return CELL_EINVAL;
+            if (it->second.events.empty()) return CELL_EBUSY; // ETIMEDOUT/EBUSY when empty in non-blocking step mode
+            const Lv2Event ev = it->second.events.front();
+            it->second.events.erase(it->second.events.begin());
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            if (mem && out_addr + 32 <= mem_size) {
+                write_be64(mem + out_addr, ev.source);
+                write_be64(mem + out_addr + 8, ev.data1);
+                write_be64(mem + out_addr + 16, ev.data2);
+                write_be64(mem + out_addr + 24, ev.data3);
+            }
             return CELL_OK;
         }
 

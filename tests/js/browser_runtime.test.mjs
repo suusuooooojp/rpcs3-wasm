@@ -77,7 +77,14 @@ async function main() {
         const commit = mod.UTF8ToString(mod._rpcs3_wasm_get_upstream_commit());
         check(commit === '127867be7ace3eb40b2bdc0ac0b2e75bfedce18b', 'WASM pinned upstream commit matches');
         const ver = mod.UTF8ToString(mod._rpcs3_wasm_get_version());
-        check(ver === '0.3.0-wasm', 'WASM version is 0.3.0-wasm');
+        check(ver === '0.4.0-wasm', 'WASM version is 0.4.0-wasm');
+        // Verify VFS file mount export
+        const pathBytes = new TextEncoder().encode('/dev_hdd0/smoke.bin\0');
+        const pPtr = mod._malloc(pathBytes.byteLength);
+        mod.HEAPU8.set(pathBytes, pPtr);
+        const mountRc = mod._rpcs3_wasm_mount_vfs_file(pPtr, 0, 0);
+        mod._free(pPtr);
+        check(mountRc === 0, 'WASM _rpcs3_wasm_mount_vfs_file returns 0');
         // Verify SELF magic rejection via real JS->WASM malloc/HEAPU8/free path
         const selfBytes = new Uint8Array(128);
         selfBytes[0] = 0x53; selfBytes[1] = 0x43; selfBytes[2] = 0x45; selfBytes[3] = 0x00;
