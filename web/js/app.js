@@ -239,6 +239,18 @@ async function boot() {
 
     memMonitor.start(updateMemoryUi, 1000);
     games = await storage.listFiles();
+    if (wasmInfo.loaded && games.length > 0) {
+        let hydrated = 0;
+        for (const g of games) {
+            const bytes = await storage.readFile(g.name);
+            if (bytes && host.mountVfsFile(`/dev_hdd0/${g.name}`, bytes)) {
+                hydrated++;
+            }
+        }
+        if (hydrated > 0) {
+            log(`Hydrated ${hydrated} persisted file(s) into LV2 /dev_hdd0/.`, 'ok');
+        }
+    }
     renderGames();
 }
 

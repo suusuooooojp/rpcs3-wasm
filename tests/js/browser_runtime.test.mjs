@@ -41,6 +41,8 @@ async function main() {
     await sm.saveFile('homebrew.elf', new Uint8Array([0x7F, 0x45, 0x4C, 0x46]));
     const files = await sm.listFiles();
     check(files.length === 1 && files[0].name === 'homebrew.elf', 'StorageManager save & list');
+    const readBack = await sm.readFile('homebrew.elf');
+    check(readBack && readBack.length === 4 && readBack[0] === 0x7F && readBack[1] === 0x45, 'StorageManager readFile round-trip');
     await sm.clearAll();
     check((await sm.listFiles()).length === 0, 'StorageManager clearAll');
 
@@ -77,7 +79,7 @@ async function main() {
         const commit = mod.UTF8ToString(mod._rpcs3_wasm_get_upstream_commit());
         check(commit === '127867be7ace3eb40b2bdc0ac0b2e75bfedce18b', 'WASM pinned upstream commit matches');
         const ver = mod.UTF8ToString(mod._rpcs3_wasm_get_version());
-        check(ver === '0.4.0-wasm', 'WASM version is 0.4.0-wasm');
+        check(ver === '0.5.0-wasm', 'WASM version is 0.5.0-wasm');
         // Verify VFS file mount export
         const pathBytes = new TextEncoder().encode('/dev_hdd0/smoke.bin\0');
         const pPtr = mod._malloc(pathBytes.byteLength);

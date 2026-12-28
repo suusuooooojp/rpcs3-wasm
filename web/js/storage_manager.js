@@ -97,6 +97,34 @@ export class StorageManager {
         return Array.from(this.memoryFiles.values());
     }
 
+    async readFile(name) {
+        if (this.opfsRoot) {
+            try {
+                const handle = await this.opfsRoot.getFileHandle(name);
+                const file = await handle.getFile();
+                return new Uint8Array(await file.arrayBuffer());
+            } catch {
+                // fall through to IndexedDB / memory
+            }
+        }
+        if (this.db) {
+            const rec = await new Promise((resolve, reject) => {
+                const tx = this.db.transaction(STORE_FILES, 'readonly');
+                const req = tx.objectStore(STORE_FILES).get(name);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+            if (rec?.bytes) {
+                return rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
+            }
+        }
+        const mem = this.memoryFiles.get(name);
+        if (mem?.bytes) {
+            return mem.bytes instanceof Uint8Array ? mem.bytes : new Uint8Array(mem.bytes);
+        }
+        return null;
+    }
+
     async clearAll() {
         this.memoryFiles.clear();
         if (this.db) {

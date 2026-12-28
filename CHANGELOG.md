@@ -1,6 +1,13 @@
 # Changelog
 
-## [0.4.0-wasm] — 2026-12-28
+## [0.5.0-wasm] — 2026-12-28
+### Added
+- **LV2 Event Ports & Queue Drain**: Added `Lv2EventPort`, `Lv2Bridge::PushEvent()`, `SYS_EVENT_QUEUE_DRAIN` (`133`), `SYS_EVENT_PORT_CONNECT_LOCAL` (`134`), `SYS_EVENT_PORT_CREATE` (`138`), `SYS_EVENT_PORT_DESTROY` (`139`), and `SYS_EVENT_PORT_SEND` (`140`).
+- **RSX NV4097 Diagnostics**: Added `RsxCommandProcessor::UnhandledMethods()` to deduplicate and record unknown NV4097 methods instead of ignoring them silently, and explicitly recognized surface, depth/stencil, blend, clear rect, and shader state registers.
+- **OPFS / IndexedDB Boot Hydration**: Added `StorageManager.readFile(name)` and hydrated persisted files automatically into `/dev_hdd0/<name>` via `host.mountVfsFile()` on boot in `web/js/app.js`.
+- **Tests**: Expanded to **153 C++ WASM assertions** (single-thread & Pthreads) and **34 JS assertions**.
+
+## [0.4.0-wasm] — 2026-12-28 (`2218c2a`)
 ### Added
 - **LV2 Threads & Event Queues**: Added `Lv2Thread`, `Lv2Event`, `Lv2EventQueue`, `SYS_PPU_THREAD_CREATE`/`JOIN`/`DETACH`/`GET_ID` (41, 44, 45, 52), and `SYS_EVENT_QUEUE_CREATE`/`DESTROY`/`RECEIVE`/`TRYRECEIVE` (128–131) in `wasm/lv2/lv2_bridge.{h,cpp}`.
 - **VFS Mounting Export**: Exported `rpcs3_wasm_mount_vfs_file` and `HEAPF32` in `wasm/wasm_exports.cpp` & `CMakeLists.txt`; added `mountVfsFile(vfsPath, uint8Bytes)` and `pullAudioFrames(frames)` in `web/js/emulator_host.js`; mounted uploaded files into `/dev_hdd0/<name>` in `web/js/app.js`.

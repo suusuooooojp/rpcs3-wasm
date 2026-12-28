@@ -46,6 +46,12 @@ struct Lv2EventQueue {
     std::vector<Lv2Event> events;
 };
 
+struct Lv2EventPort {
+    uint32_t id = 0;
+    uint32_t connected_queue_id = 0;
+    uint64_t name = 0;
+};
+
 struct Lv2OpenFile {
     std::string path;
     uint32_t flags = 0;
@@ -63,6 +69,9 @@ public:
     // Register a file inside the in-memory VFS backing sys_fs_open/read/write.
     void MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data);
     bool HasMountedFile(const std::string& vfs_path) const;
+
+    // Push an event directly into an event queue (used by event ports and tests).
+    bool PushEvent(uint32_t eq_id, const Lv2Event& ev);
 
     int64_t HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num);
 
@@ -85,6 +94,7 @@ private:
     std::unordered_map<uint32_t, Lv2Cond> conds_;
     std::unordered_map<uint64_t, Lv2Thread> threads_;
     std::unordered_map<uint32_t, Lv2EventQueue> event_queues_;
+    std::unordered_map<uint32_t, Lv2EventPort> event_ports_;
     std::unordered_map<uint32_t, uint32_t> allocations_;
     std::unordered_map<std::string, std::vector<uint8_t>> vfs_files_;
     std::unordered_map<uint32_t, Lv2OpenFile> open_fds_;

@@ -45,6 +45,11 @@ constexpr uint64_t SYS_EVENT_QUEUE_CREATE        = 128;
 constexpr uint64_t SYS_EVENT_QUEUE_DESTROY       = 129;
 constexpr uint64_t SYS_EVENT_QUEUE_RECEIVE       = 130;
 constexpr uint64_t SYS_EVENT_QUEUE_TRYRECEIVE    = 131;
+constexpr uint64_t SYS_EVENT_QUEUE_DRAIN         = 133;
+constexpr uint64_t SYS_EVENT_PORT_CONNECT_LOCAL  = 134;
+constexpr uint64_t SYS_EVENT_PORT_CREATE         = 138;
+constexpr uint64_t SYS_EVENT_PORT_DESTROY        = 139;
+constexpr uint64_t SYS_EVENT_PORT_SEND           = 140;
 constexpr uint64_t SYS_TIMER_USLEEP              = 141;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
@@ -85,6 +90,7 @@ void Lv2Bridge::Reset() {
     conds_.clear();
     threads_.clear();
     event_queues_.clear();
+    event_ports_.clear();
     allocations_.clear();
     open_fds_.clear();
     unimplemented_.clear();
@@ -96,6 +102,14 @@ void Lv2Bridge::MountFile(const std::string& vfs_path, const std::vector<uint8_t
 
 bool Lv2Bridge::HasMountedFile(const std::string& vfs_path) const {
     return vfs_files_.find(vfs_path) != vfs_files_.end();
+}
+
+bool Lv2Bridge::PushEvent(uint32_t eq_id, const Lv2Event& ev) {
+    auto it = event_queues_.find(eq_id);
+    if (it == event_queues_.end()) return false;
+    if (it->second.events.size() >= it->second.size) return false;
+    it->second.events.push_back(ev);
+    return true;
 }
 
 int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num) {
@@ -326,6 +340,42 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
                 write_be64(mem + out_addr + 24, ev.data3);
             }
             return CELL_OK;
+        }
+
+        case SYS_EVENT_QUEUE_DRAIN: {
+            auto it = event_queues_.find(static_cast<uint32_t>(ppu.gpr[3]));
+            if (it == event_queues_.end()) return CELL_EINVAL;
+            it->second.events.clear();
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_PORT_CREATE: {
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t name = ppu.gpr[5];
+            const uint32_t pid = next_id_++;
+            event_ports_[pid] = Lv2EventPort{pid, 0, name};
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, pid);
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_PORT_DESTROY:
+            return event_ports_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+
+        case SYS_EVENT_PORT_CONNECT_LOCAL: {
+            const uint32_t port_id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t eq_id = static_cast<uint32_t>(ppu.gpr[4]);
+            auto pit = event_ports_.find(port_id);
+            if (pit == event_ports_.end() || event_queues_.find(eq_id) == event_queues_.end()) return CELL_EINVAL;
+            pit->second.connected_queue_id = eq_id;
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_PORT_SEND: {
+            const uint32_t port_id = static_cast<uint32_t>(ppu.gpr[3]);
+            auto pit = event_ports_.find(port_id);
+            if (pit == event_ports_.end() || pit->second.connected_queue_id == 0) return CELL_EINVAL;
+            Lv2Event ev{pit->second.name, ppu.gpr[4], ppu.gpr[5], ppu.gpr[6]};
+            return PushEvent(pit->second.connected_queue_id, ev) ? CELL_OK : CELL_EBUSY;
         }
 
         case SYS_FS_OPEN: {

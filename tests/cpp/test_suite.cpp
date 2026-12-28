@@ -529,6 +529,55 @@ void test_phase4_parity_and_lv2_threads() {
     CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 128) != 0, "sys_event_queue_create size=0 rejected");
 }
 
+void test_phase5_event_ports_and_rsx_diagnostics() {
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+    PpuState s;
+    Lv2Bridge lv2;
+
+    // 1. Event queue + event port create/connect/send/receive/drain/destroy
+    s.gpr[3] = 0x500; s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 128) == 0, "P5 sys_event_queue_create");
+    const uint32_t eq_id = read_be32(mem.data() + 0x500);
+
+    s.gpr[3] = 0x504; s.gpr[5] = 0xCAFEBABE11223344ULL;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 138) == 0, "P5 sys_event_port_create");
+    const uint32_t port_id = read_be32(mem.data() + 0x504);
+
+    s.gpr[3] = port_id; s.gpr[4] = eq_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 134) == 0, "P5 sys_event_port_connect_local");
+
+    s.gpr[3] = port_id; s.gpr[4] = 0x11; s.gpr[5] = 0x22; s.gpr[6] = 0x33;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 140) == 0, "P5 sys_event_port_send");
+
+    s.gpr[3] = eq_id; s.gpr[4] = 0x520;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 130) == 0, "P5 sys_event_queue_receive");
+    CHECK(read_be64(mem.data() + 0x520) == 0xCAFEBABE11223344ULL, "P5 event source matches port name");
+    CHECK(read_be64(mem.data() + 0x528) == 0x11 && read_be64(mem.data() + 0x530) == 0x22 && read_be64(mem.data() + 0x538) == 0x33, "P5 event payload matches");
+
+    // Push two events and drain
+    CHECK(lv2.PushEvent(eq_id, Lv2Event{1, 2, 3, 4}), "P5 PushEvent #1");
+    CHECK(lv2.PushEvent(eq_id, Lv2Event{5, 6, 7, 8}), "P5 PushEvent #2");
+    s.gpr[3] = eq_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 133) == 0, "P5 sys_event_queue_drain");
+    s.gpr[3] = eq_id; s.gpr[4] = 0x520;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 131) != 0, "P5 queue empty after drain");
+
+    s.gpr[3] = port_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 139) == 0, "P5 sys_event_port_destroy");
+    s.gpr[3] = eq_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 129) == 0, "P5 sys_event_queue_destroy");
+
+    // 2. RSX Command Processor records unhandled NV4097 methods instead of ignoring silently
+    RsxCommandProcessor cp;
+    cp.ProcessMethod(NV4097_SET_DEPTH_TEST_ENABLE, 1);
+    cp.ProcessMethod(NV4097_SET_BLEND_ENABLE, 1);
+    cp.ProcessMethod(NV4097_SET_SURFACE_FORMAT, 0x108);
+    CHECK(cp.UnhandledMethods().empty(), "P5 recognized NV4097 state methods not flagged unhandled");
+    cp.ProcessMethod(0x1FF0u, 0x1234u);
+    cp.ProcessMethod(0x1FF0u, 0x5678u); // duplicate should deduplicate
+    CHECK(cp.UnhandledMethods().size() == 1 && cp.UnhandledMethods()[0] == 0x1FF0u, "P5 unknown NV4097 method recorded once");
+}
+
 void run_cpu_benchmarks() {
     MemoryBudget::Instance().Reset();
     PpuInterpreter ppu(256 * 1024);
@@ -575,6 +624,7 @@ int main() {
     test_audio_input_lv2();
     test_phase2_ppu_spu_elf_lv2();
     test_phase4_parity_and_lv2_threads();
+    test_phase5_event_ports_and_rsx_diagnostics();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

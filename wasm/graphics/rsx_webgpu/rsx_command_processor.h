@@ -32,9 +32,11 @@ public:
     RsxPrimitive ActivePrimitive() const { return active_primitive_; }
     uint64_t CommandsProcessed() const { return commands_processed_; }
     uint64_t DrawsIssued() const { return draws_issued_; }
+    const std::vector<uint32_t>& UnhandledMethods() const { return unhandled_methods_; }
 
 private:
     std::unordered_map<uint32_t, uint32_t> regs_;
+    std::vector<uint32_t> unhandled_methods_;
     RsxRect viewport_;
     RsxRect scissor_;
     RsxClearState clear_state_;

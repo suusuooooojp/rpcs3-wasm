@@ -4,6 +4,7 @@ namespace rpcs3_wasm::rsx {
 
 void RsxCommandProcessor::Reset() {
     regs_.clear();
+    unhandled_methods_.clear();
     viewport_ = RsxRect{};
     scissor_ = RsxRect{};
     clear_state_ = RsxClearState{};
@@ -24,6 +25,25 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
 
     switch (method) {
         case NV4097_NO_OPERATION:
+        case NV4097_SET_SURFACE_CLIP_HORIZ:
+        case NV4097_SET_SURFACE_CLIP_VERT:
+        case NV4097_SET_SURFACE_FORMAT:
+        case NV4097_SET_SURFACE_COLOR_AOFFSET:
+        case NV4097_SET_SURFACE_ZETA_OFFSET:
+        case NV4097_SET_BLEND_ENABLE:
+        case NV4097_SET_BLEND_FUNC_SFACTOR:
+        case NV4097_SET_BLEND_FUNC_DFACTOR:
+        case NV4097_SET_BLEND_EQUATION:
+        case NV4097_SET_DEPTH_TEST_ENABLE:
+        case NV4097_SET_DEPTH_FUNC:
+        case NV4097_SET_DEPTH_MASK:
+        case NV4097_SET_STENCIL_TEST_ENABLE:
+        case NV4097_SET_CLEAR_RECT_HORIZONTAL:
+        case NV4097_SET_CLEAR_RECT_VERTICAL:
+        case NV4097_SET_SHADER_PROGRAM:
+        case NV4097_SET_TRANSFORM_PROGRAM_LOAD:
+        case NV4097_SET_TRANSFORM_CONSTANT_LOAD:
+        case NV4097_CLEAR_REPORT_VALUE:
             break;
         case NV4097_SET_VIEWPORT_HORIZONTAL:
             viewport_.x = static_cast<uint16_t>(arg & 0xFFFFu);
@@ -108,8 +128,14 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
         case NV4097_GET_REPORT:
             if (on_report_) on_report_(arg & 0xFFFFFFu, (arg >> 24) & 0xFFu);
             break;
-        default:
+        default: {
+            bool seen = false;
+            for (uint32_t m : unhandled_methods_) {
+                if (m == method) { seen = true; break; }
+            }
+            if (!seen) unhandled_methods_.push_back(method);
             break;
+        }
     }
 }
 
