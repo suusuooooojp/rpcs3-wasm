@@ -1,6 +1,18 @@
 # Changelog
 
-## [0.9.0-wasm] — 2026-12-28
+## [0.10.0-wasm] — 2026-12-28
+### Added
+- **Unencrypted PRX / ELF64 Relocatable Loader & HLE Registry (`wasm/loader/prx_loader.{h,cpp}`)**:
+  - Supports unencrypted big-endian PPC64 `ET_SCE_PPURELOCATABLEEXEC` (`0xFFA4`), `ET_DYN`, and `ET_REL` modules with `PT_LOAD` mapping, section/symtab/strtab parsing, and `SHT_RELA` relocations (`R_PPC64_RELATIVE`, `R_PPC64_ADDR64`, `R_PPC64_ADDR32`, `R_PPC64_REL32`, `R_PPC64_ADDR16_LO/HI/HA`).
+  - Added `UnloadModule()` and explicit encrypted `SPRX`/`SELF` (`SCE\0`) rejection without DRM bypass.
+  - Added NID-based `HleModuleRegistry` with unresolved-import logging (no fake NID stubs).
+- **LV2 SPU Thread Group Syscalls (`wasm/lv2/lv2_bridge.{h,cpp}`)**:
+  - Added `Lv2SpuThreadGroup`, `spu_mu_`, and exact upstream syscall handlers verified in `rpcs3/Emu/Cell/lv2/lv2.cpp`: `SYS_SPU_THREAD_GROUP_CREATE` (`170`), `DESTROY` (`171`), `START` (`173`), and `JOIN` (`178`).
+- **WebGPU Device Loss Handling (`web/js/webgpu_renderer.js`)**:
+  - Added `device.lost` promise handler to mark renderer unavailable, log a warning, and invoke `destroy()`.
+- **Tests**: Added `test_phase10_prx_hle_and_spu_groups()` covering PRX loading, relocations, unloading, encrypted `SPRX`/`SELF` rejection, `HleModuleRegistry`, and LV2 SPU thread group lifecycle. Expanded to **233** (single-thread) / **240** (Pthreads) C++ WASM assertions and **47** JS assertions.
+
+## [0.9.0-wasm] — 2026-12-28 (`deaaca7`)
 ### Added
 - **Real Guest PPU Thread Execution (`sys_ppu_thread_start` `53` / `sys_ppu_thread_join` `44`)**:
   - Added `PpuInterpreter::AttachExternalMemory(ptr, size)` for zero-copy shared guest memory across guest threads (preserving the 2.3 GB budget).

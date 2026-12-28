@@ -61,6 +61,15 @@ struct Lv2EventPort {
     uint64_t name = 0;
 };
 
+struct Lv2SpuThreadGroup {
+    uint32_t id = 0;
+    uint32_t num_threads = 0;
+    int32_t priority = 100;
+    bool started = false;
+    bool terminated = false;
+    uint32_t exit_status = 0;
+};
+
 struct Lv2OpenFile {
     std::string path;
     uint32_t flags = 0;
@@ -114,6 +123,9 @@ private:
     std::unordered_map<uint64_t, Lv2Thread> threads_;
     std::unordered_map<uint64_t, std::thread> guest_workers_;
     GuestThreadRunner guest_runner_;
+
+    mutable std::mutex spu_mu_;
+    std::unordered_map<uint32_t, Lv2SpuThreadGroup> spu_groups_;
 
     mutable std::mutex sync_mu_;
     std::condition_variable sync_cv_;

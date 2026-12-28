@@ -60,6 +60,10 @@ constexpr uint64_t SYS_TIMER_USLEEP              = 141;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
 constexpr uint64_t SYS_TIME_GET_TIMEBASE_FREQ    = 147;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_CREATE   = 170;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_DESTROY  = 171;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_START    = 173;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_JOIN     = 178;
 constexpr uint64_t SYS_MEMORY_ALLOCATE           = 348;
 constexpr uint64_t SYS_MEMORY_FREE               = 349;
 constexpr uint64_t SYS_MEMORY_GET_USER_MEM_SIZE  = 352;
@@ -151,6 +155,10 @@ void Lv2Bridge::Reset() {
     {
         std::lock_guard<std::mutex> lock(threads_mu_);
         threads_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(spu_mu_);
+        spu_groups_.clear();
     }
     {
         std::lock_guard<std::mutex> lock(sync_mu_);
@@ -780,6 +788,51 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
 
         case SYS_TIME_GET_TIMEBASE_FREQ:
             return static_cast<int64_t>(kPs3TimebaseFrequencyHz);
+
+        case SYS_SPU_THREAD_GROUP_CREATE: {
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t num = static_cast<uint32_t>(ppu.gpr[4]);
+            const int32_t prio = static_cast<int32_t>(ppu.gpr[5]);
+            if (num == 0 || num > 6) return CELL_EINVAL;
+            const uint32_t gid = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                spu_groups_[gid] = Lv2SpuThreadGroup{gid, num, prio, false, false, 0};
+            }
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, gid);
+            return CELL_OK;
+        }
+
+        case SYS_SPU_THREAD_GROUP_DESTROY: {
+            std::lock_guard<std::mutex> lock(spu_mu_);
+            return spu_groups_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+        }
+
+        case SYS_SPU_THREAD_GROUP_START: {
+            std::lock_guard<std::mutex> lock(spu_mu_);
+            auto it = spu_groups_.find(static_cast<uint32_t>(ppu.gpr[3]));
+            if (it == spu_groups_.end()) return CELL_EINVAL;
+            if (it->second.started) return CELL_EBUSY;
+            it->second.started = true;
+            return CELL_OK;
+        }
+
+        case SYS_SPU_THREAD_GROUP_JOIN: {
+            const uint32_t gid = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t cause_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t status_addr = static_cast<uint32_t>(ppu.gpr[5]);
+            uint32_t status = 0;
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                auto it = spu_groups_.find(gid);
+                if (it == spu_groups_.end()) return CELL_EINVAL;
+                it->second.terminated = true;
+                status = it->second.exit_status;
+            }
+            if (mem && cause_addr + 4 <= mem_size) write_be32(mem + cause_addr, 1u); // GROUP_EXIT
+            if (mem && status_addr + 4 <= mem_size) write_be32(mem + status_addr, status);
+            return CELL_OK;
+        }
 
         case SYS_MEMORY_ALLOCATE: {
             const uint32_t size = static_cast<uint32_t>(ppu.gpr[3]);

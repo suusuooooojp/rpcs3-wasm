@@ -4,6 +4,7 @@
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
 #include "loader/elf_loader.h"
+#include "loader/prx_loader.h"
 #include "lv2/lv2_bridge.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
@@ -934,6 +935,86 @@ void test_phase9_guest_ppu_threads_and_shared_mem() {
     CHECK(lv2.ActiveGuestThreadCount() == 0, "P9 all guest thread workers cleaned up");
 }
 
+void test_phase10_prx_hle_and_spu_groups() {
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+
+    // 1. PRX Loader rejects encrypted SPRX/SELF explicitly
+    PrxLoader loader;
+    std::vector<uint8_t> fake_self(128, 0);
+    fake_self[0] = 'S'; fake_self[1] = 'C'; fake_self[2] = 'E'; fake_self[3] = 0;
+    auto self_res = loader.LoadModule(mem.data(), static_cast<uint32_t>(mem.size()), 0x100000,
+                                      fake_self.data(), fake_self.size(), "test.sprx");
+    CHECK(!self_res.success && self_res.is_encrypted_self, "P10 PrxLoader rejects encrypted SPRX/SELF");
+
+    // 2. Construct minimal valid unencrypted big-endian ELF64 PRX (ET_SCE_PPURELOCATABLEEXEC = 0xFFA4)
+    //    with 1 PT_LOAD segment (4 bytes) and 1 SHT_RELA (R_PPC64_RELATIVE) relocating load_base + 0x1234.
+    std::vector<uint8_t> prx(512, 0);
+    prx[0] = 0x7F; prx[1] = 'E'; prx[2] = 'L'; prx[3] = 'F';
+    prx[4] = 2; prx[5] = 2; prx[6] = 1; // ELF64 big-endian
+    write_be16(prx.data() + 16, 0xFFA4u); // ET_SCE_PPURELOCATABLEEXEC
+    write_be16(prx.data() + 18, 21u);     // EM_PPC64
+    write_be32(prx.data() + 20, 1u);
+    write_be64(prx.data() + 32, 64u);     // e_phoff
+    write_be64(prx.data() + 40, 128u);    // e_shoff
+    write_be16(prx.data() + 52, 64u);     // e_ehsize
+    write_be16(prx.data() + 54, 56u);     // e_phentsize
+    write_be16(prx.data() + 56, 1u);      // e_phnum
+    write_be16(prx.data() + 58, 64u);     // e_shentsize
+    write_be16(prx.data() + 60, 2u);      // e_shnum (NULL + RELA)
+    write_be16(prx.data() + 62, 0u);
+
+    // Program header: PT_LOAD @ file 0x140 -> vaddr 0, filesz=16, memsz=16
+    write_be32(prx.data() + 64 + 0, 1u);
+    write_be64(prx.data() + 64 + 8, 0x140u);
+    write_be64(prx.data() + 64 + 16, 0u);
+    write_be64(prx.data() + 64 + 32, 16u);
+    write_be64(prx.data() + 64 + 40, 16u);
+
+    // Section header #1: SHT_RELA @ file 0x180, size=24
+    write_be32(prx.data() + 128 + 64 + 4, 4u);    // SHT_RELA
+    write_be64(prx.data() + 128 + 64 + 24, 0x180u);
+    write_be64(prx.data() + 128 + 64 + 32, 24u);
+
+    // Rela entry: r_offset=0, r_type=R_PPC64_RELATIVE (22), r_addend=0x1234
+    write_be64(prx.data() + 0x180 + 0, 0u);
+    write_be64(prx.data() + 0x180 + 8, 22u);
+    write_be64(prx.data() + 0x180 + 16, 0x1234u);
+
+    auto load_res = loader.LoadModule(mem.data(), static_cast<uint32_t>(mem.size()), 0x100000,
+                                      prx.data(), prx.size(), "homebrew.prx");
+    CHECK(load_res.success && load_res.handle == 1, "P10 PrxLoader loaded unencrypted PRX");
+    CHECK(load_res.module.relocs.applied == 1, "P10 R_PPC64_RELATIVE relocation applied");
+    CHECK(read_be64(mem.data() + 0x100000) == 0x101234ULL, "P10 relocated 64-bit value matches load_base + addend");
+    CHECK(loader.UnloadModule(load_res.handle, mem.data(), static_cast<uint32_t>(mem.size())), "P10 UnloadModule succeeded");
+    CHECK(read_be64(mem.data() + 0x100000) == 0ULL && loader.LoadedModuleCount() == 0, "P10 UnloadModule zeroed mapped bytes");
+
+    // 3. HLE NID Registry resolution & unresolved diagnostic log
+    HleModuleRegistry hle;
+    hle.RegisterFunction("sysPrxForUser", 0xAABBCCDDu, "test_fn",
+                         [](uint64_t a, uint64_t b, uint64_t, uint64_t) -> int64_t { return static_cast<int64_t>(a + b); });
+    bool resolved = false;
+    CHECK(hle.Invoke("sysPrxForUser", 0xAABBCCDDu, 10, 32, 0, 0, resolved) == 42 && resolved, "P10 HLE NID invoke resolved");
+    CHECK(hle.Invoke("sysPrxForUser", 0xDEADBEEFu, 0, 0, 0, 0, resolved) != 0 && !resolved, "P10 HLE missing NID returns error");
+    CHECK(hle.UnresolvedLog().size() == 1, "P10 unresolved NID recorded in diagnostic log");
+
+    // 4. LV2 SPU Thread Group create/start/join/destroy (170, 173, 178, 171)
+    Lv2Bridge lv2;
+    PpuState s;
+    s.gpr[3] = 0xA00; s.gpr[4] = 2; s.gpr[5] = 100;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 170) == 0, "P10 sys_spu_thread_group_create");
+    const uint32_t gid = read_be32(mem.data() + 0xA00);
+    s.gpr[3] = gid;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 173) == 0, "P10 sys_spu_thread_group_start");
+    s.gpr[3] = gid; s.gpr[4] = 0xA04; s.gpr[5] = 0xA08;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 178) == 0, "P10 sys_spu_thread_group_join");
+    CHECK(read_be32(mem.data() + 0xA04) == 1u, "P10 SPU group join cause == GROUP_EXIT");
+    s.gpr[3] = gid;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 171) == 0, "P10 sys_spu_thread_group_destroy");
+    // Invalid SPU group size (> 6) rejected
+    s.gpr[3] = 0xA00; s.gpr[4] = 9; s.gpr[5] = 100;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 170) != 0, "P10 invalid SPU group size rejected");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -956,6 +1037,7 @@ int main() {
     test_phase7b_lv2_deadlock_prio_and_rsx_bridge();
     test_phase8_lv2_blocking_sync_and_audio_tone();
     test_phase9_guest_ppu_threads_and_shared_mem();
+    test_phase10_prx_hle_and_spu_groups();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

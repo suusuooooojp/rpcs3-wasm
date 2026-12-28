@@ -1,0 +1,325 @@
+#include "loader/prx_loader.h"
+#include "loader/elf_loader.h"
+#include "platform/platform_runtime.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+
+namespace rpcs3_wasm {
+
+namespace {
+constexpr uint8_t  ELFCLASS64  = 2u;
+constexpr uint8_t  ELFDATA2MSB = 2u;
+constexpr uint16_t EM_PPC64    = 21u;
+constexpr uint16_t ET_REL      = 1u;
+constexpr uint16_t ET_DYN      = 3u;
+constexpr uint16_t ET_SCE_PPURELOCATABLEEXEC = 0xFFA4u;
+
+constexpr uint32_t PT_LOAD     = 1u;
+constexpr uint32_t SHT_RELA    = 4u;
+constexpr uint32_t SHT_SYMTAB  = 2u;
+
+// Standard PowerPC64 ELF relocation types (matches RPCS3 Loader/ELF.h)
+constexpr uint32_t R_PPC64_ADDR32    = 1u;
+constexpr uint32_t R_PPC64_ADDR16_LO = 4u;
+constexpr uint32_t R_PPC64_ADDR16_HI = 5u;
+constexpr uint32_t R_PPC64_ADDR16_HA = 6u;
+constexpr uint32_t R_PPC64_REL32     = 26u;
+constexpr uint32_t R_PPC64_ADDR64    = 38u;
+constexpr uint32_t R_PPC64_RELATIVE  = 22u;
+
+std::string read_strtab(const uint8_t* strtab, size_t strtab_size, uint32_t off) {
+    if (!strtab || off >= strtab_size) return {};
+    std::string out;
+    for (size_t i = off; i < strtab_size && out.size() < 256; ++i) {
+        if (strtab[i] == 0) break;
+        out.push_back(static_cast<char>(strtab[i]));
+    }
+    return out;
+}
+} // namespace
+
+std::string HleModuleRegistry::MakeKey(const std::string& mod, uint32_t nid) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), ":%08X", nid);
+    return mod + buf;
+}
+
+void HleModuleRegistry::RegisterFunction(const std::string& module_name, uint32_t nid,
+                                         const std::string& symbol_name, HleFn fn) {
+    entries_[MakeKey(module_name, nid)] = Entry{symbol_name, std::move(fn)};
+}
+
+bool HleModuleRegistry::HasFunction(const std::string& module_name, uint32_t nid) const {
+    return entries_.find(MakeKey(module_name, nid)) != entries_.end();
+}
+
+int64_t HleModuleRegistry::Invoke(const std::string& module_name, uint32_t nid,
+                                  uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6,
+                                  bool& resolved) {
+    const std::string key = MakeKey(module_name, nid);
+    auto it = entries_.find(key);
+    if (it == entries_.end() || !it->second.fn) {
+        resolved = false;
+        if (std::find(unresolved_log_.begin(), unresolved_log_.end(), key) == unresolved_log_.end()) {
+            unresolved_log_.push_back(key);
+        }
+        return static_cast<int64_t>(0x80010003LL); // CELL_ENOSYS
+    }
+    resolved = true;
+    return it->second.fn(r3, r4, r5, r6);
+}
+
+void HleModuleRegistry::Clear() {
+    entries_.clear();
+    unresolved_log_.clear();
+}
+
+PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t load_base,
+                                    const uint8_t* data, size_t size, const std::string& name) {
+    PrxLoadResult res;
+    if (!mem || !data || size < 64) {
+        res.error = "Invalid PRX input buffer or size (< 64 bytes).";
+        return res;
+    }
+
+    if (Elf64Loader::IsSelfMagic(data, size)) {
+        res.is_encrypted_self = true;
+        res.error = "Encrypted SPRX/SELF detected (SCE\\0). DRM/decryption bypass is intentionally not implemented.";
+        return res;
+    }
+
+    if (data[0] != 0x7F || data[1] != 'E' || data[2] != 'L' || data[3] != 'F') {
+        res.error = "Invalid PRX ELF magic header.";
+        return res;
+    }
+    if (data[4] != ELFCLASS64 || data[5] != ELFDATA2MSB) {
+        res.error = "Unsupported PRX ELF format (expected ELF64 big-endian).";
+        return res;
+    }
+
+    const uint16_t e_type = read_be16(data + 16);
+    if (e_type != ET_SCE_PPURELOCATABLEEXEC && e_type != ET_DYN && e_type != ET_REL) {
+        res.error = "Unsupported ELF type for PRX loader (expected ET_SCE_PPURELOCATABLEEXEC / ET_DYN / ET_REL).";
+        return res;
+    }
+
+    const uint16_t e_machine = read_be16(data + 18);
+    if (e_machine != EM_PPC64) {
+        res.error = "Unsupported PRX machine architecture (expected EM_PPC64 = 21).";
+        return res;
+    }
+
+    const uint64_t e_phoff = read_be64(data + 32);
+    const uint64_t e_shoff = read_be64(data + 40);
+    const uint16_t e_phentsize = read_be16(data + 54);
+    const uint16_t e_phnum = read_be16(data + 56);
+    const uint16_t e_shentsize = read_be16(data + 58);
+    const uint16_t e_shnum = read_be16(data + 60);
+    const uint16_t e_shstrndx = read_be16(data + 62);
+
+    PrxModule mod;
+    mod.load_base = load_base;
+    mod.elf_type = e_type;
+    mod.name = name;
+
+    uint32_t max_end = 0;
+
+    // 1. Map PT_LOAD segments at load_base + p_vaddr
+    if (e_phnum > 0 && e_phentsize >= 56 && e_phoff + static_cast<uint64_t>(e_phnum) * e_phentsize <= size) {
+        for (uint16_t i = 0; i < e_phnum; ++i) {
+            const uint8_t* ph = data + e_phoff + static_cast<size_t>(i) * e_phentsize;
+            const uint32_t p_type = read_be32(ph + 0);
+            if (p_type != PT_LOAD) continue;
+            const uint64_t p_offset = read_be64(ph + 8);
+            const uint64_t p_vaddr = read_be64(ph + 16);
+            const uint64_t p_filesz = read_be64(ph + 32);
+            const uint64_t p_memsz = read_be64(ph + 40);
+
+            if (p_offset + p_filesz > size) {
+                res.error = "PRX PT_LOAD segment exceeds file size.";
+                return res;
+            }
+            const uint64_t target = static_cast<uint64_t>(load_base) + p_vaddr;
+            if (target + p_memsz > mem_size || target + p_memsz < target) {
+                res.error = "PRX PT_LOAD segment exceeds guest memory bounds.";
+                return res;
+            }
+            if (p_filesz > 0) {
+                std::memcpy(mem + target, data + p_offset, static_cast<size_t>(p_filesz));
+            }
+            if (p_memsz > p_filesz) {
+                std::memset(mem + target + p_filesz, 0, static_cast<size_t>(p_memsz - p_filesz));
+            }
+            max_end = std::max(max_end, static_cast<uint32_t>(p_vaddr + p_memsz));
+        }
+    }
+
+    // 2. Parse Section Headers
+    const uint8_t* shstrtab = nullptr;
+    size_t shstrtab_size = 0;
+    const bool has_sections = (e_shnum > 0 && e_shentsize >= 64 &&
+                               e_shoff + static_cast<uint64_t>(e_shnum) * e_shentsize <= size);
+    if (has_sections) {
+        if (e_shstrndx < e_shnum) {
+            const uint8_t* sh = data + e_shoff + static_cast<size_t>(e_shstrndx) * e_shentsize;
+            const uint64_t off = read_be64(sh + 24);
+            const uint64_t sz = read_be64(sh + 32);
+            if (off + sz <= size) {
+                shstrtab = data + off;
+                shstrtab_size = static_cast<size_t>(sz);
+            }
+        }
+
+        for (uint16_t i = 0; i < e_shnum; ++i) {
+            const uint8_t* sh = data + e_shoff + static_cast<size_t>(i) * e_shentsize;
+            PrxSectionInfo sec;
+            const uint32_t sh_name = read_be32(sh + 0);
+            sec.name = read_strtab(shstrtab, shstrtab_size, sh_name);
+            sec.type = read_be32(sh + 4);
+            sec.flags = read_be64(sh + 8);
+            sec.addr = read_be64(sh + 16);
+            sec.offset = read_be64(sh + 24);
+            sec.size = read_be64(sh + 32);
+            sec.align = read_be64(sh + 48);
+            mod.sections.push_back(sec);
+
+            if (sec.type == SHT_SYMTAB && sec.offset + sec.size <= size) {
+                const uint32_t str_idx = read_be32(sh + 40); // sh_link
+                const uint8_t* sym_str = nullptr;
+                size_t sym_str_sz = 0;
+                if (str_idx < e_shnum) {
+                    const uint8_t* ssh = data + e_shoff + static_cast<size_t>(str_idx) * e_shentsize;
+                    const uint64_t soff = read_be64(ssh + 24);
+                    const uint64_t ssz = read_be64(ssh + 32);
+                    if (soff + ssz <= size) {
+                        sym_str = data + soff;
+                        sym_str_sz = static_cast<size_t>(ssz);
+                    }
+                }
+                for (uint64_t off = 0; off + 24 <= sec.size; off += 24) {
+                    const uint8_t* sym = data + sec.offset + off;
+                    const uint32_t st_name = read_be32(sym + 0);
+                    const uint8_t st_info = sym[4];
+                    const uint16_t st_shndx = read_be16(sym + 6);
+                    if (st_name == 0) continue;
+                    const std::string sname = read_strtab(sym_str, sym_str_sz, st_name);
+                    if (sname.empty()) continue;
+                    const uint8_t bind = st_info >> 4;
+                    if (st_shndx == 0 && bind != 0) {
+                        mod.unresolved_symbols.push_back(sname);
+                    } else if (bind == 1 || bind == 2) {
+                        mod.exported_symbols.push_back(sname);
+                    }
+                }
+            }
+        }
+
+        // 3. Apply SHT_RELA relocations against mapped guest memory
+        for (const auto& sec : mod.sections) {
+            if (sec.type != SHT_RELA || sec.offset + sec.size > size) continue;
+            for (uint64_t off = 0; off + 24 <= sec.size; off += 24) {
+                const uint8_t* rela = data + sec.offset + off;
+                const uint64_t r_offset = read_be64(rela + 0);
+                const uint64_t r_info = read_be64(rela + 8);
+                const int64_t r_addend = static_cast<int64_t>(read_be64(rela + 16));
+                const uint32_t r_type = static_cast<uint32_t>(r_info & 0xFFFFFFFFULL);
+                const uint64_t patch_addr = static_cast<uint64_t>(load_base) + r_offset;
+                if (patch_addr >= mem_size) continue;
+
+                switch (r_type) {
+                    case R_PPC64_RELATIVE:
+                    case R_PPC64_ADDR64: {
+                        if (patch_addr + 8 <= mem_size) {
+                            const uint64_t val = static_cast<uint64_t>(load_base) + static_cast<uint64_t>(r_addend);
+                            write_be64(mem + patch_addr, val);
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR32: {
+                        if (patch_addr + 4 <= mem_size) {
+                            const uint32_t val = static_cast<uint32_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be32(mem + patch_addr, val);
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_REL32: {
+                        if (patch_addr + 4 <= mem_size) {
+                            const int64_t val = (static_cast<int64_t>(load_base) + r_addend) - static_cast<int64_t>(patch_addr);
+                            write_be32(mem + patch_addr, static_cast<uint32_t>(val));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR16_LO: {
+                        if (patch_addr + 2 <= mem_size) {
+                            const uint32_t val = static_cast<uint32_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be16(mem + patch_addr, static_cast<uint16_t>(val & 0xFFFFu));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR16_HI: {
+                        if (patch_addr + 2 <= mem_size) {
+                            const uint32_t val = static_cast<uint32_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be16(mem + patch_addr, static_cast<uint16_t>((val >> 16) & 0xFFFFu));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR16_HA: {
+                        if (patch_addr + 2 <= mem_size) {
+                            const uint32_t val = static_cast<uint32_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be16(mem + patch_addr, static_cast<uint16_t>(((val + 0x8000u) >> 16) & 0xFFFFu));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    default: {
+                        mod.relocs.unsupported++;
+                        if (std::find(mod.relocs.unsupported_types.begin(),
+                                      mod.relocs.unsupported_types.end(), r_type) == mod.relocs.unsupported_types.end()) {
+                            mod.relocs.unsupported_types.push_back(r_type);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    mod.mapped_size = max_end;
+    mod.handle = next_handle_++;
+    mod.loaded = true;
+    modules_[mod.handle] = mod;
+
+    res.success = true;
+    res.handle = mod.handle;
+    res.module = mod;
+    return res;
+}
+
+bool PrxLoader::UnloadModule(uint32_t handle, uint8_t* mem, uint32_t mem_size) {
+    auto it = modules_.find(handle);
+    if (it == modules_.end()) return false;
+    if (mem && it->second.mapped_size > 0 &&
+        static_cast<uint64_t>(it->second.load_base) + it->second.mapped_size <= mem_size) {
+        std::memset(mem + it->second.load_base, 0, it->second.mapped_size);
+    }
+    modules_.erase(it);
+    return true;
+}
+
+const PrxModule* PrxLoader::GetModule(uint32_t handle) const {
+    auto it = modules_.find(handle);
+    return it == modules_.end() ? nullptr : &it->second;
+}
+
+void PrxLoader::Clear() {
+    modules_.clear();
+}
+
+} // namespace rpcs3_wasm

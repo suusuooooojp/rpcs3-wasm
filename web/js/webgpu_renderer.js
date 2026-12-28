@@ -47,6 +47,13 @@ export class WebGpuRenderer {
 
             this.device = await this.adapter.requestDevice({ requiredFeatures });
             this.capabilities.available = true;
+            if (this.device.lost) {
+                this.device.lost.then((info) => {
+                    this.capabilities.available = false;
+                    this.capabilities.warnings.push(`WebGPU device lost: ${info?.message || info?.reason || 'unknown'}`);
+                    this.destroy();
+                });
+            }
 
             if (this.canvas && this.canvas.getContext) {
                 this.context = this.canvas.getContext('webgpu');

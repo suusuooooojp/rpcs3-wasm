@@ -1,0 +1,89 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace rpcs3_wasm {
+
+struct PrxSectionInfo {
+    std::string name;
+    uint32_t type = 0;
+    uint64_t flags = 0;
+    uint64_t addr = 0;
+    uint64_t offset = 0;
+    uint64_t size = 0;
+    uint64_t align = 0;
+};
+
+struct PrxRelocationStats {
+    uint32_t applied = 0;
+    uint32_t unsupported = 0;
+    std::vector<uint32_t> unsupported_types;
+};
+
+struct PrxModule {
+    uint32_t handle = 0;
+    uint32_t load_base = 0;
+    uint32_t mapped_size = 0;
+    uint16_t elf_type = 0;
+    bool loaded = false;
+    std::string name;
+    std::vector<PrxSectionInfo> sections;
+    std::vector<std::string> exported_symbols;
+    std::vector<std::string> unresolved_symbols;
+    PrxRelocationStats relocs;
+};
+
+struct PrxLoadResult {
+    bool success = false;
+    bool is_encrypted_self = false;
+    uint32_t handle = 0;
+    PrxModule module;
+    std::string error;
+};
+
+// HLE NID-based function registry (matching RPCS3's module/NID resolution model).
+// Does not fabricate fake NIDs; unresolved imports are recorded for diagnostics.
+class HleModuleRegistry {
+public:
+    using HleFn = std::function<int64_t(uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6)>;
+
+    void RegisterFunction(const std::string& module_name, uint32_t nid, const std::string& symbol_name, HleFn fn);
+    bool HasFunction(const std::string& module_name, uint32_t nid) const;
+    int64_t Invoke(const std::string& module_name, uint32_t nid,
+                   uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6, bool& resolved);
+    void Clear();
+
+    size_t RegisteredCount() const { return entries_.size(); }
+    const std::vector<std::string>& UnresolvedLog() const { return unresolved_log_; }
+
+private:
+    struct Entry {
+        std::string name;
+        HleFn fn;
+    };
+    static std::string MakeKey(const std::string& mod, uint32_t nid);
+    std::unordered_map<std::string, Entry> entries_;
+    std::vector<std::string> unresolved_log_;
+};
+
+// Unencrypted big-endian ELF64/PRX loader (EM_PPC64 = 21).
+// Encrypted SPRX/SELF ("SCE\0") files are explicitly rejected without DRM bypass.
+class PrxLoader {
+public:
+    PrxLoadResult LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t load_base,
+                             const uint8_t* data, size_t size, const std::string& name = "");
+    bool UnloadModule(uint32_t handle, uint8_t* mem, uint32_t mem_size);
+    const PrxModule* GetModule(uint32_t handle) const;
+    size_t LoadedModuleCount() const { return modules_.size(); }
+    void Clear();
+
+private:
+    uint32_t next_handle_ = 1;
+    std::unordered_map<uint32_t, PrxModule> modules_;
+};
+
+} // namespace rpcs3_wasm

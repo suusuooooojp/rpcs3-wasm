@@ -27,6 +27,7 @@ set(RPCS3_WASM_CORE_SOURCES
     wasm/audio/audio_bridge.cpp
     wasm/input/input_bridge.cpp
     wasm/loader/elf_loader.cpp
+    wasm/loader/prx_loader.cpp
     wasm/lv2/lv2_bridge.cpp
 )
 
