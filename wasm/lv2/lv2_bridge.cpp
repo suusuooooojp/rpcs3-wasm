@@ -106,7 +106,41 @@ uint64_t Lv2Bridge::CurrentThreadId() {
     return g_current_lv2_tid;
 }
 
+Lv2Bridge::~Lv2Bridge() {
+    std::unordered_map<uint64_t, std::thread> workers;
+    {
+        std::lock_guard<std::mutex> lock(threads_mu_);
+        exited_.store(true);
+        workers.swap(guest_workers_);
+    }
+    sync_cv_.notify_all();
+    eq_cv_.notify_all();
+    threads_cv_.notify_all();
+    for (auto& kv : workers) {
+        if (kv.second.joinable()) kv.second.join();
+    }
+}
+
+size_t Lv2Bridge::ActiveGuestThreadCount() const {
+    std::lock_guard<std::mutex> lock(threads_mu_);
+    return guest_workers_.size();
+}
+
 void Lv2Bridge::Reset() {
+    exited_.store(true);
+    sync_cv_.notify_all();
+    eq_cv_.notify_all();
+    threads_cv_.notify_all();
+
+    std::unordered_map<uint64_t, std::thread> workers;
+    {
+        std::lock_guard<std::mutex> lock(threads_mu_);
+        workers.swap(guest_workers_);
+    }
+    for (auto& kv : workers) {
+        if (kv.second.joinable()) kv.second.join();
+    }
+
     exited_.store(false);
     exit_code_.store(0);
     syscall_count_.store(0);
@@ -210,21 +244,88 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint64_t entry = ppu.gpr[4];
             const uint64_t arg = ppu.gpr[5];
             const int32_t prio = static_cast<int32_t>(ppu.gpr[6]);
+            const uint32_t stack_sz = static_cast<uint32_t>(ppu.gpr[7]);
             const uint64_t flags = ppu.gpr[8];
             const uint64_t tid = next_thread_id_.fetch_add(1);
             {
                 std::lock_guard<std::mutex> lock(threads_mu_);
-                threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false};
+                threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false, 0, stack_sz ? stack_sz : 0x10000u};
             }
             if (mem && out_id_addr + 8 <= mem_size) write_be64(mem + out_id_addr, tid);
             return CELL_OK;
         }
 
         case SYS_PPU_THREAD_START: {
-            std::lock_guard<std::mutex> lock(threads_mu_);
-            auto it = threads_.find(ppu.gpr[3]);
-            if (it == threads_.end()) return CELL_EINVAL;
-            it->second.started = true;
+            const uint64_t tid = ppu.gpr[3];
+            uint64_t entry = 0, arg = 0;
+            uint32_t stack_sz = 0x10000u;
+            GuestThreadRunner runner;
+            {
+                std::lock_guard<std::mutex> lock(threads_mu_);
+                auto it = threads_.find(tid);
+                if (it == threads_.end()) return CELL_EINVAL;
+                if (it->second.started) return CELL_EBUSY;
+                it->second.started = true;
+                entry = it->second.entry;
+                arg = it->second.arg;
+                stack_sz = std::max<uint32_t>(it->second.stack_size, 0x10000u);
+                runner = guest_runner_;
+            }
+
+            // Reserve dedicated 64KB-aligned guest stack when mem is large enough
+            uint32_t stack_base = 0;
+            uint32_t stack_top = 0;
+            if (mem && mem_size >= stack_sz) {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                const uint32_t aligned = (bump_alloc_ptr_ + 0xFFFFu) & ~0xFFFFu;
+                if (aligned + stack_sz <= mem_size) {
+                    stack_base = aligned;
+                    stack_top = aligned + stack_sz - 16u;
+                    allocations_[stack_base] = stack_sz;
+                    bump_alloc_ptr_ = aligned + stack_sz;
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lock(threads_mu_);
+                auto it = threads_.find(tid);
+                if (it != threads_.end()) it->second.stack_base = stack_base;
+            }
+
+            if (runner) {
+#ifdef __EMSCRIPTEN_PTHREADS__
+                std::thread worker([this, tid, entry, arg, stack_top, mem, mem_size, runner]() {
+                    Lv2Bridge::SetCurrentThreadId(tid);
+                    const uint64_t code = runner(tid, entry, arg, stack_top, mem, mem_size);
+                    {
+                        std::lock_guard<std::mutex> lock(threads_mu_);
+                        auto it = threads_.find(tid);
+                        if (it != threads_.end()) {
+                            it->second.exit_status = code;
+                            it->second.exited = true;
+                        }
+                    }
+                    threads_cv_.notify_all();
+                });
+                {
+                    std::lock_guard<std::mutex> lock(threads_mu_);
+                    guest_workers_[tid] = std::move(worker);
+                }
+#else
+                const uint64_t prev_tid = Lv2Bridge::CurrentThreadId();
+                Lv2Bridge::SetCurrentThreadId(tid);
+                const uint64_t code = runner(tid, entry, arg, stack_top, mem, mem_size);
+                Lv2Bridge::SetCurrentThreadId(prev_tid);
+                {
+                    std::lock_guard<std::mutex> lock(threads_mu_);
+                    auto it = threads_.find(tid);
+                    if (it != threads_.end()) {
+                        it->second.exit_status = code;
+                        it->second.exited = true;
+                    }
+                }
+                threads_cv_.notify_all();
+#endif
+            }
             return CELL_OK;
         }
 
@@ -232,13 +333,36 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint64_t tid = ppu.gpr[3];
             const uint32_t status_addr = static_cast<uint32_t>(ppu.gpr[4]);
             uint64_t exit_status = 0;
+            uint32_t stack_base = 0;
+            std::thread worker;
             {
-                std::lock_guard<std::mutex> lock(threads_mu_);
+                std::unique_lock<std::mutex> lock(threads_mu_);
                 auto it = threads_.find(tid);
                 if (it == threads_.end()) return CELL_EINVAL;
                 if (!it->second.joinable) return CELL_EINVAL;
-                exit_status = it->second.exit_status;
-                threads_.erase(it);
+
+                // If a guest runner was launched, wait until exited or worker finishes.
+                auto wit = guest_workers_.find(tid);
+                if (wit != guest_workers_.end()) {
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+                    threads_cv_.wait_until(lock, deadline, [&]() {
+                        auto t = threads_.find(tid);
+                        return t == threads_.end() || t->second.exited || exited_.load();
+                    });
+                    worker = std::move(wit->second);
+                    guest_workers_.erase(wit);
+                }
+                it = threads_.find(tid);
+                if (it != threads_.end()) {
+                    exit_status = it->second.exit_status;
+                    stack_base = it->second.stack_base;
+                    threads_.erase(it);
+                }
+            }
+            if (worker.joinable()) worker.join();
+            if (stack_base != 0) {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                allocations_.erase(stack_base);
             }
             if (mem && status_addr + 8 <= mem_size) write_be64(mem + status_addr, exit_status);
             return CELL_OK;

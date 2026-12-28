@@ -8,6 +8,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -38,6 +39,8 @@ struct Lv2Thread {
     uint64_t exit_status = 0;
     int32_t priority = 1000;
     bool started = false;
+    uint32_t stack_base = 0;
+    uint32_t stack_size = 0;
 };
 
 struct Lv2Event {
@@ -69,13 +72,20 @@ struct Lv2OpenFile {
 class Lv2Bridge {
 public:
     using TtyCallback = std::function<void(const std::string&)>;
+    using GuestThreadRunner = std::function<uint64_t(uint64_t tid, uint64_t entry, uint64_t arg,
+                                                     uint32_t stack_top, uint8_t* mem, uint32_t mem_size)>;
+
+    ~Lv2Bridge();
 
     void SetTtyCallback(TtyCallback cb) { on_tty_ = std::move(cb); }
+    void SetGuestThreadRunner(GuestThreadRunner runner) { guest_runner_ = std::move(runner); }
     void Reset();
 
     // Per-thread caller TID (used for mutex ownership & deadlock detection under Pthreads).
     static void SetCurrentThreadId(uint64_t tid);
     static uint64_t CurrentThreadId();
+
+    size_t ActiveGuestThreadCount() const;
 
     // Register a file inside the in-memory VFS backing sys_fs_open/read/write.
     void MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data);
@@ -100,7 +110,10 @@ private:
     std::atomic<uint32_t> next_fd_{3};
 
     mutable std::mutex threads_mu_;
+    std::condition_variable threads_cv_;
     std::unordered_map<uint64_t, Lv2Thread> threads_;
+    std::unordered_map<uint64_t, std::thread> guest_workers_;
+    GuestThreadRunner guest_runner_;
 
     mutable std::mutex sync_mu_;
     std::condition_variable sync_cv_;

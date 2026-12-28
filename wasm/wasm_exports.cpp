@@ -67,6 +67,23 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
         return inst.lv2->HandleSyscall(s, inst.ppu->MemoryData(), inst.ppu->MemorySize(), num);
     });
 
+    inst.lv2->SetGuestThreadRunner([&inst](uint64_t tid, uint64_t entry, uint64_t arg,
+                                           uint32_t stack_top, uint8_t* mem, uint32_t mem_size) -> uint64_t {
+        rpcs3_wasm::PpuInterpreter thread_ppu(0);
+        thread_ppu.AttachExternalMemory(mem, mem_size);
+        thread_ppu.State().cia = static_cast<uint32_t>(entry);
+        thread_ppu.State().gpr[1] = stack_top;
+        thread_ppu.State().gpr[3] = arg;
+        thread_ppu.SetSyscallHandler([&inst, mem, mem_size, tid](rpcs3_wasm::PpuState& s, uint64_t num) -> int64_t {
+            rpcs3_wasm::Lv2Bridge::SetCurrentThreadId(tid);
+            return inst.lv2->HandleSyscall(s, mem, mem_size, num);
+        });
+        thread_ppu.Run(1'000'000ULL);
+        return thread_ppu.State().trap_reason == rpcs3_wasm::PpuTrapReason::Halted
+            ? static_cast<uint64_t>(thread_ppu.State().trap_info)
+            : thread_ppu.State().gpr[3];
+    });
+
     rpcs3_wasm::rsx::RsxCapabilityReport caps;
     caps.webgpu_available = (webgpu_available != 0);
     inst.rsx->Initialize(caps);
@@ -345,5 +362,5 @@ WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.8.0-wasm";
+    return "0.9.0-wasm";
 }

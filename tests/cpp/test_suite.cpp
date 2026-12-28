@@ -864,6 +864,76 @@ void test_phase8_lv2_blocking_sync_and_audio_tone() {
 #endif
 }
 
+void test_phase9_guest_ppu_threads_and_shared_mem() {
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+    Lv2Bridge lv2;
+    Lv2Bridge::SetCurrentThreadId(1);
+
+    // Wire real guest PPU thread runner attached to shared guest memory (zero copy).
+    lv2.SetGuestThreadRunner([&lv2](uint64_t tid, uint64_t entry, uint64_t arg,
+                                    uint32_t stack_top, uint8_t* m, uint32_t msz) -> uint64_t {
+        PpuInterpreter tppu(0);
+        tppu.AttachExternalMemory(m, msz);
+        tppu.State().cia = static_cast<uint32_t>(entry);
+        tppu.State().gpr[1] = stack_top;
+        tppu.State().gpr[3] = arg;
+        tppu.SetSyscallHandler([&lv2, m, msz, tid](PpuState& st, uint64_t num) -> int64_t {
+            Lv2Bridge::SetCurrentThreadId(tid);
+            return lv2.HandleSyscall(st, m, msz, num);
+        });
+        tppu.Run(1000);
+        return tppu.State().trap_reason == PpuTrapReason::Halted
+            ? static_cast<uint64_t>(tppu.State().trap_info)
+            : tppu.State().gpr[3];
+    });
+
+    // Guest thread A @ 0x1000: addi r4, r3, 100; addi r5, r0, 0x900; stw r4, 0(r5);
+    //                          addi r3, r4, 0; addi r11, r0, 41 (_sys_ppu_thread_exit); sc
+    write_be32(mem.data() + 0x1000, encode_d_form(14, 4, 3, 100));
+    write_be32(mem.data() + 0x1004, encode_d_form(14, 5, 0, 0x900));
+    write_be32(mem.data() + 0x1008, encode_d_form(36, 4, 5, 0));     // STW r4, 0(r5)
+    write_be32(mem.data() + 0x100C, encode_d_form(14, 3, 4, 0));     // r3 = r4
+    write_be32(mem.data() + 0x1010, encode_d_form(14, 11, 0, 41));   // SYS_PPU_THREAD_EXIT
+    write_be32(mem.data() + 0x1014, (17u << 26) | 2u);               // SC
+
+    // Guest thread B @ 0x2000: addi r4, r3, 200; addi r5, r0, 0x904; stw r4, 0(r5);
+    //                          addi r3, r4, 0; addi r11, r0, 41; sc
+    write_be32(mem.data() + 0x2000, encode_d_form(14, 4, 3, 200));
+    write_be32(mem.data() + 0x2004, encode_d_form(14, 5, 0, 0x904));
+    write_be32(mem.data() + 0x2008, encode_d_form(36, 4, 5, 0));
+    write_be32(mem.data() + 0x200C, encode_d_form(14, 3, 4, 0));
+    write_be32(mem.data() + 0x2010, encode_d_form(14, 11, 0, 41));
+    write_be32(mem.data() + 0x2014, (17u << 26) | 2u);
+
+    PpuState s;
+    // Create & start thread A (arg = 5 -> expected 105)
+    s.gpr[3] = 0x910; s.gpr[4] = 0x1000; s.gpr[5] = 5; s.gpr[6] = 1000; s.gpr[7] = 0x10000; s.gpr[8] = 1;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 52) == 0, "P9 create guest thread A");
+    const uint64_t tidA = read_be64(mem.data() + 0x910);
+
+    // Create & start thread B (arg = 7 -> expected 207)
+    s.gpr[3] = 0x918; s.gpr[4] = 0x2000; s.gpr[5] = 7; s.gpr[6] = 1000; s.gpr[7] = 0x10000; s.gpr[8] = 1;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 52) == 0, "P9 create guest thread B");
+    const uint64_t tidB = read_be64(mem.data() + 0x918);
+
+    s.gpr[3] = tidA;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 53) == 0, "P9 start guest thread A");
+    s.gpr[3] = tidB;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 53) == 0, "P9 start guest thread B");
+
+    // Join both guest threads
+    s.gpr[3] = tidA; s.gpr[4] = 0x920;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 44) == 0, "P9 join guest thread A");
+    s.gpr[3] = tidB; s.gpr[4] = 0x928;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 44) == 0, "P9 join guest thread B");
+
+    CHECK(read_be64(mem.data() + 0x920) == 105ULL, "P9 guest thread A exit status == 105");
+    CHECK(read_be64(mem.data() + 0x928) == 207ULL, "P9 guest thread B exit status == 207");
+    CHECK(read_be32(mem.data() + 0x900) == 105u, "P9 guest thread A wrote 105 to shared mem");
+    CHECK(read_be32(mem.data() + 0x904) == 207u, "P9 guest thread B wrote 207 to shared mem");
+    CHECK(lv2.ActiveGuestThreadCount() == 0, "P9 all guest thread workers cleaned up");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -885,6 +955,7 @@ int main() {
     test_phase7_upstream_fp_spu_and_threads();
     test_phase7b_lv2_deadlock_prio_and_rsx_bridge();
     test_phase8_lv2_blocking_sync_and_audio_tone();
+    test_phase9_guest_ppu_threads_and_shared_mem();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

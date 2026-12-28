@@ -1,6 +1,18 @@
 # Changelog
 
-## [0.8.0-wasm] — 2026-12-28
+## [0.9.0-wasm] — 2026-12-28
+### Added
+- **Real Guest PPU Thread Execution (`sys_ppu_thread_start` `53` / `sys_ppu_thread_join` `44`)**:
+  - Added `PpuInterpreter::AttachExternalMemory(ptr, size)` for zero-copy shared guest memory across guest threads (preserving the 2.3 GB budget).
+  - Added `Lv2Bridge::GuestThreadRunner`, `SetGuestThreadRunner()`, `ActiveGuestThreadCount()`, dedicated 64 KiB stack allocation per guest thread, `std::thread` execution under Emscripten Pthreads (cooperative fallback in single-thread mode), blocking `threads_cv_` join, and clean teardown in `Reset()`/`~Lv2Bridge()`.
+  - Wired `SetGuestThreadRunner` inside `wasm/wasm_exports.cpp` so WASM-side `sys_ppu_thread_start` runs independent `PpuInterpreter` instances.
+- **WebGPU Pipeline Cache, Depth/Blend State & Texture Bind Groups (`web/js/webgpu_renderer.js`)**:
+  - Added `getOrCreatePipeline(state)` caching `GPURenderPipeline` variants keyed by `depthTest`/`depthWrite`/`blendEnable`.
+  - Added `createSampler()` and `createTextureBindGroup(texture, sampler)`.
+  - Updated `renderDraws()` to attach `depthStencilAttachment` when needed, switch cached pipelines per draw, and bind `d.bindGroup`.
+- **Tests**: Added `test_phase9_guest_ppu_threads_and_shared_mem()` verifying two real guest PowerPC64 threads computing, storing to shared memory, exiting via `sc 41`, joining with exact exit codes (`105`, `207`), and cleaning up workers. Expanded to **218** (single-thread) / **225** (Pthreads) C++ WASM assertions and **47** JS assertions.
+
+## [0.8.0-wasm] — 2026-12-28 (`8d3990d`)
 ### Added
 - **LV2 Fine-Grained Locking & Blocking Wait/Wakeup (`wasm/lv2/lv2_bridge.{h,cpp}`)**: Replaced the single coarse global mutex with fine-grained locks (`threads_mu_`, `sync_mu_`, `eq_mu_`, `mem_mu_`, `vfs_mu_`, `diag_mu_`), `std::condition_variable` wait/wakeup, `CELL_ETIMEDOUT` (`0x8001000B`) bounded timeouts, and per-thread `SetCurrentThreadId()`/`CurrentThreadId()`.
 - **AudioWorklet Real PCM Test Tone & Stats**: Added `AudioBridge::PushTestTone()`, exported `rpcs3_wasm_push_test_tone`, `rpcs3_wasm_get_audio_available`, `rpcs3_wasm_get_audio_underruns`, `rpcs3_wasm_get_audio_overruns`, and added overrun/stats reporting in `web/js/audio_worklet_processor.js`.

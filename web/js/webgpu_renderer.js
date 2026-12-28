@@ -97,18 +97,45 @@ export class WebGpuRenderer {
         }
     }
 
-    initPipeline(vsWgsl, fsWgsl) {
+    initPipeline(vsWgsl, fsWgsl, state = {}) {
         if (!this.device) return { ok: false, error: 'WebGPU device not initialized' };
         const vs = this.compileWgslModule(vsWgsl);
         const fs = this.compileWgslModule(fsWgsl);
         if (!vs.ok || !fs.ok) {
             return { ok: false, error: vs.error || fs.error };
         }
+        this.vsModule = vs.module;
+        this.fsModule = fs.module;
+        this.pipelineCache = this.pipelineCache || new Map();
+        const res = this.getOrCreatePipeline(state);
+        if (res.ok) this.pipeline = res.pipeline;
+        return res;
+    }
+
+    getOrCreatePipeline(state = {}) {
+        if (!this.device || !this.vsModule || !this.fsModule) {
+            return { ok: false, error: 'Shaders not initialized' };
+        }
+        const depthTest = Boolean(state.depthTest);
+        const depthWrite = state.depthWrite !== false;
+        const blendEnable = Boolean(state.blendEnable);
+        const key = `${depthTest ? 1 : 0}_${depthWrite ? 1 : 0}_${blendEnable ? 1 : 0}`;
+        this.pipelineCache = this.pipelineCache || new Map();
+        if (this.pipelineCache.has(key)) {
+            return { ok: true, pipeline: this.pipelineCache.get(key) };
+        }
         try {
-            this.pipeline = this.device.createRenderPipeline({
+            const target = { format: this.format };
+            if (blendEnable) {
+                target.blend = {
+                    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+                    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }
+                };
+            }
+            const desc = {
                 layout: 'auto',
                 vertex: {
-                    module: vs.module,
+                    module: this.vsModule,
                     entryPoint: 'vs_main',
                     buffers: [{
                         arrayStride: 48, // 3 * vec4<f32>
@@ -120,16 +147,46 @@ export class WebGpuRenderer {
                     }]
                 },
                 fragment: {
-                    module: fs.module,
+                    module: this.fsModule,
                     entryPoint: 'fs_main',
-                    targets: [{ format: this.format }]
+                    targets: [target]
                 },
                 primitive: { topology: 'triangle-list' }
-            });
-            return { ok: true };
+            };
+            if (depthTest) {
+                desc.depthStencil = {
+                    format: 'depth24plus-stencil8',
+                    depthWriteEnabled: depthWrite,
+                    depthCompare: 'less'
+                };
+            }
+            const pipeline = this.device.createRenderPipeline(desc);
+            this.pipelineCache.set(key, pipeline);
+            return { ok: true, pipeline };
         } catch (err) {
             return { ok: false, error: String(err) };
         }
+    }
+
+    createSampler(opts = {}) {
+        if (!this.device) return null;
+        return this.device.createSampler({
+            magFilter: opts.magFilter || 'linear',
+            minFilter: opts.minFilter || 'linear',
+            addressModeU: opts.addressModeU || 'repeat',
+            addressModeV: opts.addressModeV || 'repeat'
+        });
+    }
+
+    createTextureBindGroup(texture, sampler, groupIndex = 0) {
+        if (!this.device || !this.pipeline || !texture || !sampler) return null;
+        return this.device.createBindGroup({
+            layout: this.pipeline.getBindGroupLayout(groupIndex),
+            entries: [
+                { binding: 0, resource: texture.createView() },
+                { binding: 1, resource: sampler }
+            ]
+        });
     }
 
     createVertexBuffer(data) {
@@ -218,31 +275,60 @@ export class WebGpuRenderer {
     renderDraws(draws = [], clear = { r: 0.06, g: 0.09, b: 0.14, a: 1.0 }) {
         if (!this.device || !this.context) return false;
         const encoder = this.device.createCommandEncoder();
-        const view = this.context.getCurrentTexture().createView();
-        const pass = encoder.beginRenderPass({
+        const tex = this.context.getCurrentTexture();
+        const view = tex.createView();
+        const needsDepth = draws.some((d) => d.depthTest);
+        const passDesc = {
             colorAttachments: [{
                 view,
                 clearValue: clear,
                 loadOp: 'clear',
                 storeOp: 'store'
             }]
-        });
-        if (this.pipeline) {
-            pass.setPipeline(this.pipeline);
-            for (const d of draws) {
-                if (d.viewport) {
-                    pass.setViewport(d.viewport.x, d.viewport.y, d.viewport.width, d.viewport.height, 0, 1);
-                }
-                if (d.scissor) {
-                    pass.setScissorRect(d.scissor.x, d.scissor.y, d.scissor.width, d.scissor.height);
-                }
-                if (d.vertexBuffer) pass.setVertexBuffer(0, d.vertexBuffer);
-                if (d.indexBuffer && d.indexCount > 0) {
-                    pass.setIndexBuffer(d.indexBuffer, d.indexFormat || 'uint16');
-                    pass.drawIndexed(d.indexCount, d.instanceCount || 1, d.firstIndex || 0, 0, 0);
-                } else if (d.vertexCount > 0) {
-                    pass.draw(d.vertexCount, d.instanceCount || 1, d.firstVertex || 0, 0);
-                }
+        };
+        if (needsDepth) {
+            const depthTex = this.ensureDepthTexture(tex.width || 1280, tex.height || 720);
+            if (depthTex) {
+                passDesc.depthStencilAttachment = {
+                    view: depthTex.createView(),
+                    depthClearValue: 1.0,
+                    depthLoadOp: 'clear',
+                    depthStoreOp: 'store',
+                    stencilClearValue: 0,
+                    stencilLoadOp: 'clear',
+                    stencilStoreOp: 'store'
+                };
+            }
+        }
+        const pass = encoder.beginRenderPass(passDesc);
+        let activePipeline = null;
+        for (const d of draws) {
+            const pr = this.getOrCreatePipeline({
+                depthTest: Boolean(d.depthTest && passDesc.depthStencilAttachment),
+                depthWrite: d.depthWrite,
+                blendEnable: d.blendEnable
+            });
+            const pipe = pr.ok ? pr.pipeline : this.pipeline;
+            if (!pipe) continue;
+            if (pipe !== activePipeline) {
+                pass.setPipeline(pipe);
+                activePipeline = pipe;
+            }
+            if (d.bindGroup) {
+                pass.setBindGroup(0, d.bindGroup);
+            }
+            if (d.viewport) {
+                pass.setViewport(d.viewport.x, d.viewport.y, d.viewport.width, d.viewport.height, 0, 1);
+            }
+            if (d.scissor) {
+                pass.setScissorRect(d.scissor.x, d.scissor.y, d.scissor.width, d.scissor.height);
+            }
+            if (d.vertexBuffer) pass.setVertexBuffer(0, d.vertexBuffer);
+            if (d.indexBuffer && d.indexCount > 0) {
+                pass.setIndexBuffer(d.indexBuffer, d.indexFormat || 'uint16');
+                pass.drawIndexed(d.indexCount, d.instanceCount || 1, d.firstIndex || 0, 0, 0);
+            } else if (d.vertexCount > 0) {
+                pass.draw(d.vertexCount, d.instanceCount || 1, d.firstVertex || 0, 0);
             }
         }
         pass.end();
@@ -257,6 +343,8 @@ export class WebGpuRenderer {
         this.trackedBuffers = [];
         this.trackedTextures = [];
         this.depthTexture = null;
+        if (this.pipelineCache) this.pipelineCache.clear();
+        this.pipeline = null;
         this.estimatedGpuBytes = 0;
     }
 }

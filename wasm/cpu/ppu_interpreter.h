@@ -88,6 +88,7 @@ public:
 
     void Reset();
     bool AllocateMemory(uint32_t size_bytes);
+    void AttachExternalMemory(uint8_t* ptr, uint32_t size);
     void SetSyscallHandler(SyscallHandler handler);
 
     // Memory access (big-endian PS3 layout)
@@ -96,9 +97,9 @@ public:
     bool WriteBe64(uint32_t addr, uint64_t value);
     bool ReadBe32(uint32_t addr, uint32_t& out) const;
     bool ReadBe64(uint32_t addr, uint64_t& out) const;
-    uint8_t* MemoryData() { return memory_.data(); }
-    const uint8_t* MemoryData() const { return memory_.data(); }
-    uint32_t MemorySize() const { return static_cast<uint32_t>(memory_.size()); }
+    uint8_t* MemoryData() { return ext_mem_ ? ext_mem_ : memory_.data(); }
+    const uint8_t* MemoryData() const { return ext_mem_ ? ext_mem_ : memory_.data(); }
+    uint32_t MemorySize() const { return ext_mem_ ? ext_mem_size_ : static_cast<uint32_t>(memory_.size()); }
 
     // Execution
     bool Step();
@@ -111,6 +112,10 @@ public:
     const PpuState& State() const { return state_; }
 
 private:
+    uint8_t* MemPtr() { return ext_mem_ ? ext_mem_ : memory_.data(); }
+    const uint8_t* MemPtr() const { return ext_mem_ ? ext_mem_ : memory_.data(); }
+    size_t MemLen() const { return ext_mem_ ? static_cast<size_t>(ext_mem_size_) : memory_.size(); }
+
     const PpuDecodedInsn& FetchDecode(uint32_t pc, uint32_t raw);
     void UpdateCr0Signed(int64_t value);
     void UpdateCrFieldSigned(int field, int64_t a, int64_t b);
@@ -126,6 +131,8 @@ private:
 
     PpuState state_;
     std::vector<uint8_t> memory_;
+    uint8_t* ext_mem_ = nullptr;
+    uint32_t ext_mem_size_ = 0;
     std::vector<PpuDecodedInsn> decode_cache_;
     SyscallHandler syscall_handler_;
 };

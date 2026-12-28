@@ -148,34 +148,44 @@ void PpuInterpreter::SetSyscallHandler(SyscallHandler handler) {
     syscall_handler_ = std::move(handler);
 }
 
+void PpuInterpreter::AttachExternalMemory(uint8_t* ptr, uint32_t size) {
+    if (!memory_.empty()) {
+        MemoryBudget::Instance().Release(MemoryCategory::WasmLinear, memory_.size());
+        memory_.clear();
+    }
+    ext_mem_ = ptr;
+    ext_mem_size_ = size;
+    ClearDecodeCache();
+}
+
 bool PpuInterpreter::LoadProgram(uint32_t addr, const uint8_t* data, size_t size) {
-    if (addr + size > memory_.size() || addr + size < addr) return false;
-    std::memcpy(memory_.data() + addr, data, size);
+    if (addr + size > MemLen() || addr + size < addr) return false;
+    std::memcpy(MemPtr() + addr, data, size);
     ClearDecodeCache();
     return true;
 }
 
 bool PpuInterpreter::WriteBe32(uint32_t addr, uint32_t value) {
-    if (addr + 4 > memory_.size() || addr + 4 < addr) return false;
-    write_be32(memory_.data() + addr, value);
+    if (addr + 4 > MemLen() || addr + 4 < addr) return false;
+    write_be32(MemPtr() + addr, value);
     return true;
 }
 
 bool PpuInterpreter::WriteBe64(uint32_t addr, uint64_t value) {
-    if (addr + 8 > memory_.size() || addr + 8 < addr) return false;
-    write_be64(memory_.data() + addr, value);
+    if (addr + 8 > MemLen() || addr + 8 < addr) return false;
+    write_be64(MemPtr() + addr, value);
     return true;
 }
 
 bool PpuInterpreter::ReadBe32(uint32_t addr, uint32_t& out) const {
-    if (addr + 4 > memory_.size() || addr + 4 < addr) return false;
-    out = read_be32(memory_.data() + addr);
+    if (addr + 4 > MemLen() || addr + 4 < addr) return false;
+    out = read_be32(MemPtr() + addr);
     return true;
 }
 
 bool PpuInterpreter::ReadBe64(uint32_t addr, uint64_t& out) const {
-    if (addr + 8 > memory_.size() || addr + 8 < addr) return false;
-    out = read_be64(memory_.data() + addr);
+    if (addr + 8 > MemLen() || addr + 8 < addr) return false;
+    out = read_be64(MemPtr() + addr);
     return true;
 }
 
@@ -600,7 +610,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 87u: { // LBZX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            if (addr >= MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
             state_.gpr[insn.rd] = memory_[addr];
             return true;
         }
@@ -655,15 +665,15 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 215u: { // STBX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            if (addr >= MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
             memory_[addr] = static_cast<uint8_t>(state_.gpr[insn.rd] & 0xFFu);
             return true;
         }
         case 279u: { // LHZX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
-            state_.gpr[insn.rd] = read_be16(memory_.data() + addr);
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = read_be16(MemPtr() + addr);
             return true;
         }
         case 284u: { // EQV
@@ -674,15 +684,15 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 343u: { // LHAX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
-            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(read_be16(memory_.data() + addr))));
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(read_be16(MemPtr() + addr))));
             return true;
         }
         case 407u: { // STHX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
-            write_be16(memory_.data() + addr, static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu));
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be16(MemPtr() + addr, static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu));
             return true;
         }
         case 412u: { // ORC
@@ -718,8 +728,8 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 790u: { // LHBRX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
-            state_.gpr[insn.rd] = bswap16(read_be16(memory_.data() + addr));
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = bswap16(read_be16(MemPtr() + addr));
             return true;
         }
         case 792u: { // SRAW
@@ -741,8 +751,8 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 918u: { // STHBRX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
-            write_be16(memory_.data() + addr, bswap16(static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu)));
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be16(MemPtr() + addr, bswap16(static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu)));
             return true;
         }
         case 922u: { // EXTSH
@@ -1165,13 +1175,13 @@ bool PpuInterpreter::Step() {
         case 34u: { // LBZ
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            if (addr >= MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
             state_.gpr[insn.rd] = memory_[addr];
             break;
         }
         case 35u: { // LBZU
             const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(insn.simm);
-            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            if (addr >= MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
             state_.gpr[insn.rd] = memory_[addr];
             state_.gpr[insn.ra] = addr;
             break;
@@ -1191,13 +1201,13 @@ bool PpuInterpreter::Step() {
         case 38u: { // STB
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            if (addr >= MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
             memory_[addr] = static_cast<uint8_t>(state_.gpr[insn.rd] & 0xFFu);
             break;
         }
         case 39u: { // STBU
             const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(insn.simm);
-            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            if (addr >= MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
             memory_[addr] = static_cast<uint8_t>(state_.gpr[insn.rd] & 0xFFu);
             state_.gpr[insn.ra] = addr;
             break;
@@ -1205,50 +1215,50 @@ bool PpuInterpreter::Step() {
         case 42u: { // LHA
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
-            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(read_be16(memory_.data() + addr))));
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(read_be16(MemPtr() + addr))));
             break;
         }
         case 40u: { // LHZ
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
-            state_.gpr[insn.rd] = read_be16(memory_.data() + addr);
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.gpr[insn.rd] = read_be16(MemPtr() + addr);
             break;
         }
         case 44u: { // STH
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
-            write_be16(memory_.data() + addr, static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu));
+            if (addr + 2 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            write_be16(MemPtr() + addr, static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu));
             break;
         }
         case 48u: { // LFS
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr + 4 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
-            state_.fpr[insn.rd] = static_cast<double>(read_be_f32(memory_.data() + addr));
+            if (addr + 4 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.fpr[insn.rd] = static_cast<double>(read_be_f32(MemPtr() + addr));
             break;
         }
         case 50u: { // LFD
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr + 8 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
-            state_.fpr[insn.rd] = read_be_f64(memory_.data() + addr);
+            if (addr + 8 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.fpr[insn.rd] = read_be_f64(MemPtr() + addr);
             break;
         }
         case 52u: { // STFS
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr + 4 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
-            write_be_f32(memory_.data() + addr, static_cast<float>(state_.fpr[insn.rd]));
+            if (addr + 4 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            write_be_f32(MemPtr() + addr, static_cast<float>(state_.fpr[insn.rd]));
             break;
         }
         case 54u: { // STFD
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
-            if (addr + 8 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
-            write_be_f64(memory_.data() + addr, state_.fpr[insn.rd]);
+            if (addr + 8 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            write_be_f64(MemPtr() + addr, state_.fpr[insn.rd]);
             break;
         }
         case 58u: { // LD (ds-form)
