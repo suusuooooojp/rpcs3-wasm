@@ -1,0 +1,333 @@
+#include "cpu/spu_interpreter.h"
+#include "platform/memory_budget.h"
+#include "platform/platform_runtime.h"
+
+#include <cstring>
+
+#if defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#endif
+
+namespace rpcs3_wasm {
+
+namespace {
+
+inline int32_t sign_extend(uint32_t val, int bits) {
+    const int shift = 32 - bits;
+    return static_cast<int32_t>(val << shift) >> shift;
+}
+
+inline void spu_read_v128_be(const uint8_t* ls, uint32_t addr, V128& dst) {
+    addr &= (kSpuLsMask & ~0xFu);
+    for (int i = 0; i < 4; ++i) {
+        dst.u32[i] = read_be32(ls + addr + i * 4);
+    }
+}
+
+inline void spu_write_v128_be(uint8_t* ls, uint32_t addr, const V128& src) {
+    addr &= (kSpuLsMask & ~0xFu);
+    for (int i = 0; i < 4; ++i) {
+        write_be32(ls + addr + i * 4, src.u32[i]);
+    }
+}
+
+inline void spu_add_u32(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.u32, wasm_i32x4_add(wasm_v128_load(a.u32), wasm_v128_load(b.u32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.u32[i] = a.u32[i] + b.u32[i];
+#endif
+}
+
+inline void spu_sub_u32(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.u32, wasm_i32x4_sub(wasm_v128_load(a.u32), wasm_v128_load(b.u32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.u32[i] = b.u32[i] - a.u32[i]; // SPU SF is b - a
+#endif
+}
+
+inline void spu_add_f32(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.f32, wasm_f32x4_add(wasm_v128_load(a.f32), wasm_v128_load(b.f32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.f32[i] = a.f32[i] + b.f32[i];
+#endif
+}
+
+inline void spu_sub_f32(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.f32, wasm_f32x4_sub(wasm_v128_load(a.f32), wasm_v128_load(b.f32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.f32[i] = a.f32[i] - b.f32[i];
+#endif
+}
+
+inline void spu_mul_f32(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.f32, wasm_f32x4_mul(wasm_v128_load(a.f32), wasm_v128_load(b.f32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.f32[i] = a.f32[i] * b.f32[i];
+#endif
+}
+
+inline void spu_fma_f32(V128& dst, const V128& a, const V128& b, const V128& c) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.f32, wasm_f32x4_add(wasm_f32x4_mul(wasm_v128_load(a.f32), wasm_v128_load(b.f32)), wasm_v128_load(c.f32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.f32[i] = a.f32[i] * b.f32[i] + c.f32[i];
+#endif
+}
+
+inline void spu_and(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.u32, wasm_v128_and(wasm_v128_load(a.u32), wasm_v128_load(b.u32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.u32[i] = a.u32[i] & b.u32[i];
+#endif
+}
+
+inline void spu_or(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.u32, wasm_v128_or(wasm_v128_load(a.u32), wasm_v128_load(b.u32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.u32[i] = a.u32[i] | b.u32[i];
+#endif
+}
+
+inline void spu_xor(V128& dst, const V128& a, const V128& b) {
+#if defined(__wasm_simd128__)
+    wasm_v128_store(dst.u32, wasm_v128_xor(wasm_v128_load(a.u32), wasm_v128_load(b.u32)));
+#else
+    for (int i = 0; i < 4; ++i) dst.u32[i] = a.u32[i] ^ b.u32[i];
+#endif
+}
+
+} // namespace
+
+SpuInterpreter::SpuInterpreter() {
+    MemoryBudget::Instance().TryReserve(MemoryCategory::WasmLinear, kSpuLocalStoreSize);
+    local_store_.assign(kSpuLocalStoreSize, 0);
+}
+
+SpuInterpreter::~SpuInterpreter() {
+    if (!local_store_.empty()) {
+        MemoryBudget::Instance().Release(MemoryCategory::WasmLinear, local_store_.size());
+    }
+}
+
+void SpuInterpreter::Reset() {
+    state_ = SpuState{};
+    std::memset(local_store_.data(), 0, local_store_.size());
+}
+
+void SpuInterpreter::AttachMainMemory(uint8_t* ptr, uint32_t size) {
+    main_mem_ = ptr;
+    main_mem_size_ = size;
+}
+
+bool SpuInterpreter::LoadLocalStore(uint32_t ls_addr, const uint8_t* data, size_t size) {
+    if (ls_addr + size > kSpuLocalStoreSize || ls_addr + size < ls_addr) return false;
+    std::memcpy(local_store_.data() + ls_addr, data, size);
+    return true;
+}
+
+bool SpuInterpreter::ReadLsBe32(uint32_t ls_addr, uint32_t& out) const {
+    ls_addr &= (kSpuLsMask & ~3u);
+    out = read_be32(local_store_.data() + ls_addr);
+    return true;
+}
+
+bool SpuInterpreter::WriteLsBe32(uint32_t ls_addr, uint32_t value) {
+    ls_addr &= (kSpuLsMask & ~3u);
+    write_be32(local_store_.data() + ls_addr, value);
+    return true;
+}
+
+bool SpuInterpreter::ExecuteMfcDma(const MfcCommand& cmd) {
+    if (!main_mem_ || cmd.size == 0) {
+        state_.stop_reason = SpuStopReason::DmaFault;
+        return false;
+    }
+    if ((cmd.lsa & kSpuLsMask) + cmd.size > kSpuLocalStoreSize) {
+        state_.stop_reason = SpuStopReason::DmaFault;
+        return false;
+    }
+    if (cmd.ea_low + cmd.size > main_mem_size_ || cmd.ea_low + cmd.size < cmd.ea_low) {
+        state_.stop_reason = SpuStopReason::DmaFault;
+        return false;
+    }
+
+    const uint32_t lsa = cmd.lsa & kSpuLsMask;
+    if (cmd.cmd == MFC_GET_CMD) {
+        std::memcpy(local_store_.data() + lsa, main_mem_ + cmd.ea_low, cmd.size);
+    } else if (cmd.cmd == MFC_PUT_CMD) {
+        std::memcpy(main_mem_ + cmd.ea_low, local_store_.data() + lsa, cmd.size);
+    } else {
+        state_.stop_reason = SpuStopReason::DmaFault;
+        return false;
+    }
+
+    state_.mfc_tag_status |= (1u << (cmd.tag & 31u));
+    state_.dma_transfers++;
+    state_.dma_bytes_transferred += cmd.size;
+    return true;
+}
+
+bool SpuInterpreter::Step() {
+    if (MemoryBudget::Instance().ShouldStopSafely()) {
+        state_.stop_reason = SpuStopReason::BudgetStop;
+        return false;
+    }
+    if (state_.stop_reason != SpuStopReason::None) {
+        return false;
+    }
+
+    const uint32_t pc = state_.pc & (kSpuLsMask & ~3u);
+    const uint32_t raw = read_be32(local_store_.data() + pc);
+    state_.npc = (pc + 4u) & kSpuLsMask;
+
+    const uint32_t rt = raw & 0x7Fu;
+    const uint32_t ra = (raw >> 7) & 0x7Fu;
+    const uint32_t rb = (raw >> 14) & 0x7Fu;
+    const uint32_t rc_rrr = raw & 0x7Fu;
+    const uint32_t rt_rrr = (raw >> 21) & 0x7Fu;
+
+    const uint32_t op11 = (raw >> 21) & 0x7FFu;
+    const uint32_t op9  = (raw >> 23) & 0x1FFu;
+    const uint32_t op8  = (raw >> 24) & 0xFFu;
+    const uint32_t op7  = (raw >> 25) & 0x7Fu;
+    const uint32_t op4  = (raw >> 28) & 0xFu;
+
+    bool handled = true;
+
+    // 4-bit opcode (RRR format): FMA
+    if (op4 == 0xCu) { // FMA rt, ra, rb, rc
+        spu_fma_f32(state_.gpr[rt_rrr], state_.gpr[ra], state_.gpr[rb], state_.gpr[rc_rrr]);
+    } else if (op7 == 0x21u) { // ILA (18-bit unsigned)
+        const uint32_t imm = (raw >> 7) & 0x3FFFFu;
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = imm;
+    } else if (op8 == 0x1Cu) { // AI
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] + static_cast<uint32_t>(imm);
+    } else if (op8 == 0x0Cu) { // SFI
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = static_cast<uint32_t>(imm) - state_.gpr[ra].u32[i];
+    } else if (op8 == 0x34u) { // LQD
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10) << 4;
+        const uint32_t addr = (state_.gpr[ra].u32[0] + static_cast<uint32_t>(imm)) & (kSpuLsMask & ~0xFu);
+        spu_read_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+    } else if (op8 == 0x24u) { // STQD
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10) << 4;
+        const uint32_t addr = (state_.gpr[ra].u32[0] + static_cast<uint32_t>(imm)) & (kSpuLsMask & ~0xFu);
+        spu_write_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+    } else if (op9 == 0x81u) { // IL (16-bit sign-extended)
+        const int32_t imm = sign_extend((raw >> 7) & 0xFFFFu, 16);
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].s32[i] = imm;
+    } else if (op9 == 0x82u) { // ILHU
+        const uint32_t imm = ((raw >> 7) & 0xFFFFu) << 16;
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = imm;
+    } else if (op9 == 0xC1u) { // IOHL
+        const uint32_t imm = (raw >> 7) & 0xFFFFu;
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] |= imm;
+    } else if (op9 == 0x64u) { // BR
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        state_.npc = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~3u);
+    } else if (op9 == 0x60u) { // BRA
+        const uint32_t target = ((raw >> 7) & 0xFFFFu) << 2;
+        state_.npc = target & (kSpuLsMask & ~3u);
+    } else if (op9 == 0x66u) { // BRSL
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        state_.gpr[rt].u32[0] = (pc + 4u) & kSpuLsMask;
+        state_.npc = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~3u);
+    } else if (op9 == 0x42u) { // BRNZ
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        if (state_.gpr[rt].u32[0] != 0) state_.npc = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~3u);
+    } else if (op9 == 0x40u) { // BRZ
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        if (state_.gpr[rt].u32[0] == 0) state_.npc = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~3u);
+    } else {
+        switch (op11) {
+            case 0x000u: // STOP
+                state_.stop_code = raw & 0x3FFFu;
+                state_.stop_reason = SpuStopReason::StopSignal;
+                handled = false;
+                break;
+            case 0x001u: // LNOP
+            case 0x201u: // NOP
+                break;
+            case 0x0C0u: spu_add_u32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // A
+            case 0x040u: spu_sub_u32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // SF
+            case 0x0C1u: spu_and(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]);     break; // AND
+            case 0x041u: spu_or(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]);      break; // OR
+            case 0x241u: spu_xor(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]);     break; // XOR
+            case 0x2C4u: spu_add_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FA
+            case 0x2C5u: spu_sub_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FS
+            case 0x2C6u: spu_mul_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FM
+            case 0x1C4u: { // LQX
+                const uint32_t addr = (state_.gpr[ra].u32[0] + state_.gpr[rb].u32[0]) & (kSpuLsMask & ~0xFu);
+                spu_read_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+                break;
+            }
+            case 0x144u: { // STQX
+                const uint32_t addr = (state_.gpr[ra].u32[0] + state_.gpr[rb].u32[0]) & (kSpuLsMask & ~0xFu);
+                spu_write_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+                break;
+            }
+            case 0x1A8u: { // BI
+                state_.npc = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
+                break;
+            }
+            case 0x00Du: { // RDCH
+                uint32_t val = 0;
+                switch (ra) {
+                    case 24u: val = state_.mfc_tag_status; break;
+                    case 0u:  val = state_.event_status;   break;
+                    default:  val = 0; break;
+                }
+                state_.gpr[rt] = V128{};
+                state_.gpr[rt].u32[0] = val;
+                break;
+            }
+            case 0x10Du: { // WRCH
+                const uint32_t val = state_.gpr[rt].u32[0];
+                switch (ra) {
+                    case 16u: state_.mfc_lsa = val; break;
+                    case 17u: state_.mfc_ea_high = val; break;
+                    case 18u: state_.mfc_ea_low = val; break;
+                    case 19u: state_.mfc_size = val; break;
+                    case 20u: state_.mfc_tag = val & 31u; break;
+                    case 21u: {
+                        MfcCommand cmd{state_.mfc_lsa, state_.mfc_ea_low, state_.mfc_ea_high, state_.mfc_size, state_.mfc_tag, val};
+                        handled = ExecuteMfcDma(cmd);
+                        break;
+                    }
+                    case 22u: state_.mfc_tag_mask = val; break;
+                    case 1u:  state_.event_mask = val; break;
+                    default: break;
+                }
+                break;
+            }
+            default:
+                state_.stop_reason = SpuStopReason::UnimplementedOpcode;
+                handled = false;
+                break;
+        }
+    }
+
+    if (handled) {
+        state_.executed_instructions++;
+        state_.pc = state_.npc;
+    }
+    return handled;
+}
+
+uint64_t SpuInterpreter::Run(uint64_t max_instructions) {
+    uint64_t count = 0;
+    while (count < max_instructions && Step()) {
+        count++;
+    }
+    return count;
+}
+
+} // namespace rpcs3_wasm

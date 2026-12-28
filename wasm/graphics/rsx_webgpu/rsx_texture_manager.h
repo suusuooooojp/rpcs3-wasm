@@ -1,0 +1,59 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+namespace rpcs3_wasm::rsx {
+
+enum class RsxTextureFormat : uint32_t {
+    B8 = 0x81,
+    A8R8G8B8 = 0x85,
+    COMPRESSED_DXT1 = 0x86,
+    COMPRESSED_DXT23 = 0x87,
+    COMPRESSED_DXT45 = 0x88,
+    G8B8 = 0x8B,
+    R5G6B5 = 0x84,
+    D24S8 = 0x9A,
+    W16_Z16_Y16_X16_FLOAT = 0x95,
+    W32_Z32_Y32_X32_FLOAT = 0x94
+};
+
+struct RsxTextureEntry {
+    uint32_t offset = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t mipmaps = 1;
+    RsxTextureFormat format = RsxTextureFormat::A8R8G8B8;
+    std::string webgpu_format;
+    uint64_t estimated_bytes = 0;
+    uint64_t last_used_frame = 0;
+    bool uploaded = false;
+    bool needs_cpu_decode = false;
+};
+
+class RsxTextureManager {
+public:
+    RsxTextureManager();
+    ~RsxTextureManager();
+
+    // Registers texture metadata lazily; GPU upload happens on first draw bind.
+    bool RegisterTexture(uint32_t offset, uint32_t width, uint32_t height,
+                         uint32_t mipmaps, RsxTextureFormat format, uint64_t frame);
+    bool EnsureUploaded(uint32_t offset, uint64_t frame, bool supports_bc_textures);
+    const RsxTextureEntry* Find(uint32_t offset) const;
+
+    uint64_t EvictLRU(uint64_t bytes_needed);
+    void Clear();
+
+    uint64_t UploadedBytes() const { return uploaded_bytes_; }
+    size_t EntryCount() const { return entries_.size(); }
+
+private:
+    uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
+
+    uint64_t uploaded_bytes_ = 0;
+    std::unordered_map<uint32_t, RsxTextureEntry> entries_;
+};
+
+} // namespace rpcs3_wasm::rsx

@@ -1,0 +1,139 @@
+#include "graphics/rsx_webgpu/rsx_command_processor.h"
+
+namespace rpcs3_wasm::rsx {
+
+void RsxCommandProcessor::Reset() {
+    regs_.clear();
+    viewport_ = RsxRect{};
+    scissor_ = RsxRect{};
+    clear_state_ = RsxClearState{};
+    active_primitive_ = RsxPrimitive::Triangles;
+    semaphore_offset_ = 0;
+    commands_processed_ = 0;
+    draws_issued_ = 0;
+}
+
+uint32_t RsxCommandProcessor::ReadRegister(uint32_t reg) const {
+    auto it = regs_.find(reg);
+    return it == regs_.end() ? 0u : it->second;
+}
+
+void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
+    regs_[method] = arg;
+    commands_processed_++;
+
+    switch (method) {
+        case NV4097_NO_OPERATION:
+            break;
+        case NV4097_SET_VIEWPORT_HORIZONTAL:
+            viewport_.x = static_cast<uint16_t>(arg & 0xFFFFu);
+            viewport_.width = static_cast<uint16_t>((arg >> 16) & 0xFFFFu);
+            break;
+        case NV4097_SET_VIEWPORT_VERTICAL:
+            viewport_.y = static_cast<uint16_t>(arg & 0xFFFFu);
+            viewport_.height = static_cast<uint16_t>((arg >> 16) & 0xFFFFu);
+            break;
+        case NV4097_SET_SCISSOR_HORIZONTAL:
+            scissor_.x = static_cast<uint16_t>(arg & 0xFFFFu);
+            scissor_.width = static_cast<uint16_t>((arg >> 16) & 0xFFFFu);
+            break;
+        case NV4097_SET_SCISSOR_VERTICAL:
+            scissor_.y = static_cast<uint16_t>(arg & 0xFFFFu);
+            scissor_.height = static_cast<uint16_t>((arg >> 16) & 0xFFFFu);
+            break;
+        case NV4097_SET_COLOR_CLEAR_VALUE: {
+            // ARGB8 packed clear color
+            clear_state_.color[3] = static_cast<float>((arg >> 24) & 0xFFu) / 255.0f;
+            clear_state_.color[0] = static_cast<float>((arg >> 16) & 0xFFu) / 255.0f;
+            clear_state_.color[1] = static_cast<float>((arg >> 8) & 0xFFu) / 255.0f;
+            clear_state_.color[2] = static_cast<float>(arg & 0xFFu) / 255.0f;
+            break;
+        }
+        case NV4097_SET_ZSTENCIL_CLEAR_VALUE: {
+            clear_state_.stencil = static_cast<uint8_t>(arg & 0xFFu);
+            const uint32_t z24 = (arg >> 8) & 0xFFFFFFu;
+            clear_state_.depth = static_cast<float>(z24) / static_cast<float>(0xFFFFFFu);
+            break;
+        }
+        case NV4097_CLEAR_SURFACE: {
+            clear_state_.mask = arg;
+            if (on_clear_) on_clear_(clear_state_);
+            break;
+        }
+        case NV4097_SET_BEGIN_END: {
+            if (arg >= 1 && arg <= 10) {
+                active_primitive_ = static_cast<RsxPrimitive>(arg);
+            }
+            break;
+        }
+        case NV4097_DRAW_ARRAYS: {
+            RsxDrawCall dc;
+            dc.primitive = active_primitive_;
+            dc.first = arg & 0xFFFFFFu;
+            dc.count = ((arg >> 24) & 0xFFu) + 1u;
+            dc.indexed = false;
+            dc.viewport = viewport_;
+            dc.scissor = scissor_;
+            dc.depth_test = ReadRegister(NV4097_SET_DEPTH_TEST_ENABLE) != 0;
+            dc.depth_write = ReadRegister(NV4097_SET_DEPTH_MASK) != 0;
+            dc.stencil_test = ReadRegister(NV4097_SET_STENCIL_TEST_ENABLE) != 0;
+            dc.blend_enable = ReadRegister(NV4097_SET_BLEND_ENABLE) != 0;
+            draws_issued_++;
+            if (on_draw_) on_draw_(dc);
+            break;
+        }
+        case NV4097_DRAW_INDEX_ARRAY: {
+            RsxDrawCall dc;
+            dc.primitive = active_primitive_;
+            dc.first = arg & 0xFFFFFFu;
+            dc.count = ((arg >> 24) & 0xFFu) + 1u;
+            dc.indexed = true;
+            dc.index_offset = dc.first;
+            dc.viewport = viewport_;
+            dc.scissor = scissor_;
+            dc.depth_test = ReadRegister(NV4097_SET_DEPTH_TEST_ENABLE) != 0;
+            dc.depth_write = ReadRegister(NV4097_SET_DEPTH_MASK) != 0;
+            dc.stencil_test = ReadRegister(NV4097_SET_STENCIL_TEST_ENABLE) != 0;
+            dc.blend_enable = ReadRegister(NV4097_SET_BLEND_ENABLE) != 0;
+            draws_issued_++;
+            if (on_draw_) on_draw_(dc);
+            break;
+        }
+        case NV4097_SET_SEMAPHORE_OFFSET:
+            semaphore_offset_ = arg;
+            break;
+        case NV4097_BACK_END_WRITE_SEMAPHORE_RELEASE:
+            if (on_semaphore_) on_semaphore_(semaphore_offset_, arg);
+            break;
+        case NV4097_GET_REPORT:
+            if (on_report_) on_report_(arg & 0xFFFFFFu, (arg >> 24) & 0xFFu);
+            break;
+        default:
+            break;
+    }
+}
+
+uint32_t RsxCommandProcessor::ProcessCommandBuffer(const uint32_t* words, size_t count) {
+    uint32_t processed = 0;
+    size_t i = 0;
+    while (i < count) {
+        const uint32_t header = words[i++];
+        if (header == 0) continue;
+        if (header & RSX_METHOD_JUMP) {
+            // Recorded as handled jump; browser FIFO caller provides target buffer
+            break;
+        }
+        const bool non_inc = (header & RSX_METHOD_NON_INC) != 0;
+        const uint32_t arg_count = (header >> 18) & 0x7FFu;
+        const uint32_t base_method = header & 0x1FFCu;
+
+        for (uint32_t a = 0; a < arg_count && i < count; ++a) {
+            const uint32_t method = non_inc ? base_method : (base_method + a * 4u);
+            ProcessMethod(method, words[i++]);
+            processed++;
+        }
+    }
+    return processed;
+}
+
+} // namespace rpcs3_wasm::rsx

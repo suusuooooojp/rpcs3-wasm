@@ -1,0 +1,98 @@
+#include "graphics/rsx_webgpu/rsx_pipeline_cache.h"
+#include "platform/memory_budget.h"
+
+#include <algorithm>
+#include <vector>
+
+namespace rpcs3_wasm::rsx {
+
+uint64_t PipelineKey::ComputeHash() const {
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(vp_hash);
+    mix(fp_hash);
+    mix(primitive);
+    mix(color_format_hash);
+    mix(depth_test ? 1ULL : 0ULL);
+    mix(depth_write ? 1ULL : 0ULL);
+    mix(blend_enable ? 1ULL : 0ULL);
+    return h;
+}
+
+RsxPipelineCache::RsxPipelineCache() {
+    MemoryBudget::Instance().RegisterEvictionCallback(
+        "rsx_pipeline_cache",
+        [this](uint64_t needed) -> uint64_t {
+            return this->EvictLRU(needed);
+        });
+}
+
+RsxPipelineCache::~RsxPipelineCache() {
+    Clear();
+}
+
+const PipelineCacheEntry* RsxPipelineCache::Lookup(uint64_t key_hash, uint64_t frame) {
+    auto it = cache_.find(key_hash);
+    if (it == cache_.end()) {
+        misses_++;
+        return nullptr;
+    }
+    hits_++;
+    it->second.last_used_frame = frame;
+    return &it->second;
+}
+
+bool RsxPipelineCache::Insert(const PipelineCacheEntry& entry) {
+    if (cache_.size() >= kMaxEntries) {
+        EvictLRU(entry.byte_size > 0 ? entry.byte_size : 1024);
+    }
+    const uint64_t b = entry.vertex_wgsl.size() + entry.fragment_wgsl.size() + sizeof(PipelineCacheEntry);
+    if (!MemoryBudget::Instance().TryReserve(MemoryCategory::EmulatorCache, b)) {
+        return false;
+    }
+    auto existing = cache_.find(entry.key_hash);
+    if (existing != cache_.end()) {
+        MemoryBudget::Instance().Release(MemoryCategory::EmulatorCache, existing->second.byte_size);
+        cache_bytes_ -= existing->second.byte_size;
+    }
+    PipelineCacheEntry copy = entry;
+    copy.byte_size = b;
+    cache_[entry.key_hash] = std::move(copy);
+    cache_bytes_ += b;
+    return true;
+}
+
+uint64_t RsxPipelineCache::EvictLRU(uint64_t bytes_needed) {
+    std::vector<std::pair<uint64_t, uint64_t>> order;
+    for (const auto& [k, v] : cache_) {
+        order.push_back({v.last_used_frame, k});
+    }
+    std::sort(order.begin(), order.end());
+
+    uint64_t freed = 0;
+    for (const auto& [_, key] : order) {
+        if (freed >= bytes_needed) break;
+        auto it = cache_.find(key);
+        if (it != cache_.end()) {
+            const uint64_t b = it->second.byte_size;
+            freed += b;
+            cache_bytes_ = (cache_bytes_ >= b) ? (cache_bytes_ - b) : 0;
+            MemoryBudget::Instance().Release(MemoryCategory::EmulatorCache, b);
+            cache_.erase(it);
+        }
+    }
+    return freed;
+}
+
+void RsxPipelineCache::Clear() {
+    if (cache_bytes_ > 0) {
+        MemoryBudget::Instance().Release(MemoryCategory::EmulatorCache, cache_bytes_);
+    }
+    cache_bytes_ = 0;
+    cache_.clear();
+}
+
+} // namespace rpcs3_wasm::rsx

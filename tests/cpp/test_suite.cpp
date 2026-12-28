@@ -1,0 +1,332 @@
+#include "audio/audio_bridge.h"
+#include "cpu/ppu_interpreter.h"
+#include "cpu/spu_interpreter.h"
+#include "graphics/rsx_webgpu/rsx_webgpu.h"
+#include "input/input_bridge.h"
+#include "lv2/lv2_bridge.h"
+#include "platform/memory_budget.h"
+#include "platform/platform_runtime.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+using namespace rpcs3_wasm;
+using namespace rpcs3_wasm::rsx;
+
+static int g_passed = 0;
+static int g_failed = 0;
+
+#define CHECK(cond, msg)                                                       \
+    do {                                                                       \
+        if (cond) {                                                            \
+            g_passed++;                                                        \
+        } else {                                                               \
+            std::printf("[FAIL] %s (line %d): %s\n", __func__, __LINE__, msg); \
+            g_failed++;                                                        \
+        }                                                                      \
+    } while (0)
+
+static bool approx_eq(double a, double b, double eps = 1e-4) {
+    return std::fabs(a - b) <= eps;
+}
+
+static uint32_t encode_d_form(uint32_t op, uint32_t rt, uint32_t ra, int16_t imm) {
+    return (op << 26) | (rt << 21) | (ra << 16) | static_cast<uint16_t>(imm);
+}
+
+static uint32_t encode_x_form(uint32_t op, uint32_t rt, uint32_t ra, uint32_t rb, uint32_t xo, uint32_t rc = 0) {
+    return (op << 26) | (rt << 21) | (ra << 16) | (rb << 11) | (xo << 1) | rc;
+}
+
+static uint32_t encode_spu_ri16(uint32_t op9, uint32_t rt, uint16_t imm16) {
+    return (op9 << 23) | (static_cast<uint32_t>(imm16) << 7) | (rt & 0x7Fu);
+}
+
+static uint32_t encode_spu_rr(uint32_t op11, uint32_t rt, uint32_t ra, uint32_t rb) {
+    return (op11 << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+}
+
+void test_endianness() {
+    uint8_t buf[8] = {};
+    write_be16(buf, 0x1234u);
+    CHECK(buf[0] == 0x12 && buf[1] == 0x34, "be16 byte order");
+    CHECK(read_be16(buf) == 0x1234u, "be16 roundtrip");
+
+    write_be32(buf, 0xDEADBEEFu);
+    CHECK(buf[0] == 0xDE && buf[3] == 0xEF, "be32 byte order");
+    CHECK(read_be32(buf) == 0xDEADBEEFu, "be32 roundtrip");
+
+    write_be64(buf, 0x0102030405060708ULL);
+    CHECK(read_be64(buf) == 0x0102030405060708ULL, "be64 roundtrip");
+
+    write_be_f32(buf, 3.25f);
+    CHECK(approx_eq(read_be_f32(buf), 3.25f), "be_f32 roundtrip");
+
+    write_be_f64(buf, -123.456789);
+    CHECK(approx_eq(read_be_f64(buf), -123.456789, 1e-8), "be_f64 roundtrip");
+}
+
+void test_memory_budget() {
+    auto& mb = MemoryBudget::Instance();
+    mb.Reset();
+    CHECK(kMemoryLimitBytes == 2'300'000'000ULL, "limit must be 2,300,000,000 bytes");
+    CHECK(kMemoryWarningThreshold == 1'840'000'000ULL, "80% warning threshold");
+    CHECK(kMemoryEvictThreshold == 2'070'000'000ULL, "90% evict threshold");
+
+    bool evicted = false;
+    mb.RegisterEvictionCallback("test_cache", [&](uint64_t needed) -> uint64_t {
+        evicted = true;
+        uint64_t can_free = 300'000'000ULL;
+        uint64_t f = needed < can_free ? needed : can_free;
+        mb.Release(MemoryCategory::EmulatorCache, f);
+        return f;
+    });
+
+    CHECK(mb.TryReserve(MemoryCategory::WasmLinear, 1'500'000'000ULL), "reserve below 80%");
+    CHECK(mb.GetStatus() == MemoryStatus::Normal, "status normal below 80%");
+
+    CHECK(mb.TryReserve(MemoryCategory::EmulatorCache, 350'000'000ULL), "reserve to >80%");
+    CHECK(mb.GetStatus() == MemoryStatus::Warning80, "status Warning80 at 80.4%");
+
+    // Push past 90% to trigger eviction callback
+    CHECK(mb.TryReserve(MemoryCategory::GpuResource, 300'000'000ULL), "reserve past 90% succeeds after eviction");
+    CHECK(evicted, "eviction callback was triggered at 90%");
+    CHECK(mb.TotalTrackedBytes() <= kMemoryLimitBytes, "total stays <= 2.3GB");
+
+    // Exceeding hard limit must fail safely and raise stop_requested
+    CHECK(!mb.TryReserve(MemoryCategory::WasmLinear, 1'000'000'000ULL), "reject over 2.3GB cap");
+    CHECK(mb.ShouldStopSafely(), "safe stop requested on hard limit breach");
+
+    mb.Reset();
+}
+
+void test_ppu_interpreter() {
+    MemoryBudget::Instance().Reset();
+    PpuInterpreter ppu(64 * 1024);
+
+    // Program at 0x100:
+    // addi r3, r0, 10
+    // addi r4, r0, 32
+    // add  r5, r3, r4        -> r5 = 42
+    // mullw r6, r3, r4       -> r6 = 320
+    // stw  r5, 0x200(r0)     -> mem[0x200] = 42
+    // lwz  r7, 0x200(r0)     -> r7 = 42
+    // addi r11, r0, 3        -> sys_process_exit
+    // sc
+    const uint32_t prog[] = {
+        encode_d_form(14, 3, 0, 10),
+        encode_d_form(14, 4, 0, 32),
+        encode_x_form(31, 5, 3, 4, 266),
+        encode_x_form(31, 6, 3, 4, 235),
+        encode_d_form(36, 5, 0, 0x200),
+        encode_d_form(32, 7, 0, 0x200),
+        encode_d_form(14, 11, 0, 3),
+        0x44000002u // sc
+    };
+
+    for (size_t i = 0; i < sizeof(prog) / sizeof(prog[0]); ++i) {
+        CHECK(ppu.WriteBe32(0x100 + static_cast<uint32_t>(i * 4), prog[i]), "write insn");
+    }
+
+    // Floating-point & VMX state test
+    ppu.State().vr[1].f32[0] = 1.0f; ppu.State().vr[1].f32[1] = 2.0f;
+    ppu.State().vr[1].f32[2] = 3.0f; ppu.State().vr[1].f32[3] = 4.0f;
+    ppu.State().vr[2].f32[0] = 5.0f; ppu.State().vr[2].f32[1] = 6.0f;
+    ppu.State().vr[2].f32[2] = 7.0f; ppu.State().vr[2].f32[3] = 8.0f;
+    // vaddfp v3, v1, v2 (op=4, xo=10)
+    CHECK(ppu.WriteBe32(0x120, (4u << 26) | (3u << 21) | (1u << 16) | (2u << 11) | 10u), "write vaddfp");
+
+    Lv2Bridge lv2;
+    ppu.SetSyscallHandler([&](PpuState& s, uint64_t num) -> int64_t {
+        return lv2.HandleSyscall(s, ppu.MemoryData(), ppu.MemorySize(), num);
+    });
+
+    ppu.State().cia = 0x100;
+    ppu.Run(32);
+
+    CHECK(ppu.State().gpr[5] == 42, "PPU ADD result == 42");
+    CHECK(ppu.State().gpr[6] == 320, "PPU MULLW result == 320");
+    CHECK(ppu.State().gpr[7] == 42, "PPU STW/LWZ big-endian roundtrip == 42");
+    CHECK(lv2.ProcessExited(), "LV2 sys_process_exit halted PPU");
+    CHECK(lv2.ExitCode() == 10, "LV2 exit code == r3 == 10");
+
+    // Step single VMX instruction at 0x120
+    ppu.State().trap_reason = PpuTrapReason::None;
+    ppu.State().cia = 0x120;
+    CHECK(ppu.Step(), "Step VMX VADDFP");
+    CHECK(approx_eq(ppu.State().vr[3].f32[0], 6.0f) && approx_eq(ppu.State().vr[3].f32[3], 12.0f),
+          "VMX VADDFP lane results");
+
+    // Re-run at 0x120 to verify decode cache hit
+    ppu.State().cia = 0x120;
+    const uint64_t prev_hits = ppu.State().decode_cache_hits;
+    CHECK(ppu.Step(), "Step VMX VADDFP cached");
+    CHECK(ppu.State().decode_cache_hits == prev_hits + 1, "Decode cache hit incremented");
+}
+
+void test_spu_interpreter() {
+    MemoryBudget::Instance().Reset();
+    std::vector<uint8_t> main_mem(4096, 0);
+    SpuInterpreter spu;
+    spu.AttachMainMemory(main_mem.data(), static_cast<uint32_t>(main_mem.size()));
+
+    // Write test pattern to main memory and DMA GET into Local Store
+    write_be32(main_mem.data() + 0x100, 0xCAFEBABEu);
+    MfcCommand get_cmd{0x200, 0x100, 0, 16, 1, MFC_GET_CMD};
+    CHECK(spu.ExecuteMfcDma(get_cmd), "MFC GET DMA succeeds");
+    uint32_t got = 0;
+    CHECK(spu.ReadLsBe32(0x200, got) && got == 0xCAFEBABEu, "MFC GET copied payload accurately");
+
+    // SPU program at LS 0x0:
+    // IL r3, 20
+    // IL r4, 22
+    // A  r5, r3, r4 -> 42
+    // STOP 0x123
+    CHECK(spu.WriteLsBe32(0x00, encode_spu_ri16(0x81u, 3, 20)), "write IL r3");
+    CHECK(spu.WriteLsBe32(0x04, encode_spu_ri16(0x81u, 4, 22)), "write IL r4");
+    CHECK(spu.WriteLsBe32(0x08, encode_spu_rr(0x0C0u, 5, 3, 4)), "write A r5,r3,r4");
+    CHECK(spu.WriteLsBe32(0x0C, 0x00000123u), "write STOP 0x123");
+
+    spu.State().pc = 0;
+    spu.Run(16);
+
+    CHECK(spu.State().gpr[5].u32[0] == 42, "SPU A result == 42");
+    CHECK(spu.State().stop_reason == SpuStopReason::StopSignal, "SPU stopped cleanly");
+    CHECK(spu.State().stop_code == 0x123u, "SPU stop code preserved");
+
+    // DMA PUT back to main memory
+    CHECK(spu.WriteLsBe32(0x300, 0x13579BDFu), "write LS pattern");
+    MfcCommand put_cmd{0x300, 0x200, 0, 16, 2, MFC_PUT_CMD};
+    CHECK(spu.ExecuteMfcDma(put_cmd), "MFC PUT DMA succeeds");
+    CHECK(read_be32(main_mem.data() + 0x200) == 0x13579BDFu, "MFC PUT updated main memory");
+}
+
+void test_rsx_webgpu_backend() {
+    MemoryBudget::Instance().Reset();
+    RsxWebGpuBackend rsx;
+    RsxCapabilityReport caps;
+    caps.webgpu_available = true;
+    caps.supports_bc_textures = false;
+    caps.supports_timestamp_query = false;
+    rsx.Initialize(caps);
+
+    CHECK(rsx.Capabilities().warnings.size() >= 2, "explicit warnings for missing BC & timestamp-query");
+
+    // Command stream: viewport, clear, draw_arrays, semaphore
+    auto& cmd = rsx.Commands();
+    cmd.ProcessMethod(NV4097_SET_VIEWPORT_HORIZONTAL, (1280u << 16) | 0u);
+    cmd.ProcessMethod(NV4097_SET_VIEWPORT_VERTICAL, (720u << 16) | 0u);
+    cmd.ProcessMethod(NV4097_SET_COLOR_CLEAR_VALUE, 0xFF112233u);
+    cmd.ProcessMethod(NV4097_CLEAR_SURFACE, 0xF3u);
+    cmd.ProcessMethod(NV4097_SET_BEGIN_END, static_cast<uint32_t>(RsxPrimitive::Triangles));
+    cmd.ProcessMethod(NV4097_DRAW_ARRAYS, (2u << 24) | 0u); // count = 3
+    cmd.ProcessMethod(NV4097_SET_SEMAPHORE_OFFSET, 0x40u);
+    cmd.ProcessMethod(NV4097_BACK_END_WRITE_SEMAPHORE_RELEASE, 0x99u);
+
+    CHECK(rsx.RecordedDraws().size() == 1, "draw call recorded");
+    CHECK(rsx.RecordedDraws()[0].count == 3, "draw vertex count decoded");
+    CHECK(rsx.Sync().ReadSemaphore(0x40u) == 0x99u, "semaphore updated");
+    CHECK(rsx.Pipelines().Size() == 1, "pipeline cached on draw");
+
+    // Shader translation test (FP with TEX + SAT + unsupported opcode detection)
+    RsxShaderInsn tex_insn;
+    tex_insn.op = RsxShaderOp::TEX;
+    tex_insn.dst_index = 0;
+    tex_insn.dst_is_output = true;
+    tex_insn.tex_unit = 0;
+    tex_insn.saturate = true;
+    tex_insn.num_src = 1;
+    tex_insn.src[0].type = RsxSrcRegType::Input;
+    tex_insn.src[0].index = 2;
+    tex_insn.is_end = true;
+
+    auto res = rsx.Shaders().TranslateIR(RsxShaderStage::Fragment, {tex_insn}, 0xABCD1234u);
+    CHECK(res.success, "WGSL fragment translation succeeded");
+    CHECK(res.wgsl.find("textureSample(tex0, samp0") != std::string::npos, "WGSL contains textureSample");
+    CHECK(res.wgsl.find("clamp(") != std::string::npos, "WGSL contains saturate clamp");
+
+    auto res_cached = rsx.Shaders().TranslateIR(RsxShaderStage::Fragment, {tex_insn}, 0xABCD1234u);
+    CHECK(res_cached.from_cache, "WGSL translation cache hit");
+
+    RsxShaderInsn bad_insn;
+    bad_insn.op = RsxShaderOp::UNSUPPORTED;
+    bad_insn.raw_opcode = 0x3F;
+    auto err_res = rsx.Shaders().TranslateIR(RsxShaderStage::Fragment, {bad_insn}, 0xDEAD0001u);
+    CHECK(!err_res.success && !err_res.errors.empty(), "unsupported shader opcode fails explicitly");
+
+    // Texture manager lazy upload + BC fallback
+    CHECK(rsx.Textures().RegisterTexture(0x1000, 256, 256, 1, RsxTextureFormat::COMPRESSED_DXT1, 1), "register DXT1");
+    CHECK(!rsx.Textures().Find(0x1000)->uploaded, "texture not uploaded lazily before bind");
+    CHECK(rsx.Textures().EnsureUploaded(0x1000, 1, false), "ensure upload with BC disabled");
+    CHECK(rsx.Textures().Find(0x1000)->needs_cpu_decode, "DXT1 flagged for CPU decode without BC");
+
+    // Buffer manager WebGPU uniform alignment (256B)
+    CHECK(RsxBufferManager::AlignSize(RsxBufferUsage::Uniform, 64) == 256, "uniform buffer aligned to 256B");
+    uint64_t b1 = rsx.Buffers().AcquireBuffer(RsxBufferUsage::Uniform, 64, 1);
+    rsx.Buffers().ReleaseBuffer(b1);
+    uint64_t b2 = rsx.Buffers().AcquireBuffer(RsxBufferUsage::Uniform, 128, 2);
+    CHECK(b1 == b2, "buffer pool reused released uniform buffer");
+
+    // Render target MSAA clamping
+    auto rt = rsx.RenderTargets().Resolve(RsxSurfaceColorFormat::A8R8G8B8, RsxSurfaceDepthFormat::Z24S8, 1280, 720, 0, 0, 8);
+    CHECK(rt.sample_count == 1 && !rt.diagnostic.empty(), "MSAA 8x clamped to 1x with diagnostic");
+
+    uint64_t fence = rsx.EndFrame();
+    CHECK(fence == 1 && rsx.Sync().LastCompletedFence() == 1, "frame fence signaled and completed");
+}
+
+void test_audio_input_lv2() {
+    // Audio ring buffer & resampling
+    AudioBridge audio(1024);
+    audio.SetOutputSampleRate(48000);
+    std::vector<float> in(128 * 2, 0.5f);
+    std::vector<float> out(128 * 2, 0.0f);
+    CHECK(audio.PushFrames(in.data(), 128) == 128, "audio push 128 frames");
+    CHECK(audio.PullFrames(out.data(), 128) == 128, "audio pull 128 frames");
+    CHECK(approx_eq(out[0], 0.5f), "audio sample preserved");
+    audio.PullFrames(out.data(), 4);
+    CHECK(audio.Underruns() == 4, "audio underrun counter incremented");
+
+    // Input bridge
+    InputBridge input;
+    PadState pad;
+    pad.connected = true;
+    pad.rumble_supported = true;
+    pad.buttons = 0x4000u; // Cross
+    input.UpdatePad(0, pad);
+    CHECK(input.GetPad(0).connected && input.GetPad(0).buttons == 0x4000u, "pad 0 state updated");
+
+    // LV2 unimplemented syscall tracking
+    Lv2Bridge lv2;
+    PpuState s;
+    std::string tty;
+    lv2.SetTtyCallback([&](const std::string& m) { tty += m; });
+    uint8_t mem[64] = {};
+    std::memcpy(mem, "Hello PS3", 9);
+    s.gpr[4] = 0; s.gpr[5] = 9;
+    CHECK(lv2.HandleSyscall(s, mem, sizeof(mem), 403) == 0 && tty == "Hello PS3", "LV2 sys_tty_write");
+    CHECK(lv2.HandleSyscall(s, mem, sizeof(mem), 999) == static_cast<int64_t>(0x80010003LL), "LV2 unknown syscall returns ENOSYS");
+    CHECK(lv2.UnimplementedSyscalls().size() == 1, "LV2 records unimplemented syscall");
+}
+
+int main() {
+    auto caps = QueryRuntimeCapabilities();
+    std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
+    std::printf("Runtime: SIMD128=%s Pthreads=%s Cores=%u\n",
+                caps.wasm_simd128 ? "ON" : "OFF",
+                caps.wasm_pthreads ? "ON" : "OFF",
+                caps.hardware_concurrency);
+
+    test_endianness();
+    test_memory_budget();
+    test_ppu_interpreter();
+    test_spu_interpreter();
+    test_rsx_webgpu_backend();
+    test_audio_input_lv2();
+
+    std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

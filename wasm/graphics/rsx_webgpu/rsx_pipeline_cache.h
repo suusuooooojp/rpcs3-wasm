@@ -1,0 +1,55 @@
+#pragma once
+
+#include "graphics/rsx_webgpu/rsx_types.h"
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+
+namespace rpcs3_wasm::rsx {
+
+struct PipelineKey {
+    uint32_t vp_hash = 0;
+    uint32_t fp_hash = 0;
+    uint32_t primitive = 0;
+    uint32_t color_format_hash = 0;
+    bool depth_test = false;
+    bool depth_write = true;
+    bool blend_enable = false;
+
+    uint64_t ComputeHash() const;
+};
+
+struct PipelineCacheEntry {
+    uint64_t key_hash = 0;
+    std::string vertex_wgsl;
+    std::string fragment_wgsl;
+    uint64_t byte_size = 0;
+    uint64_t last_used_frame = 0;
+};
+
+class RsxPipelineCache {
+public:
+    static constexpr size_t kMaxEntries = 512;
+
+    RsxPipelineCache();
+    ~RsxPipelineCache();
+
+    const PipelineCacheEntry* Lookup(uint64_t key_hash, uint64_t frame);
+    bool Insert(const PipelineCacheEntry& entry);
+    uint64_t EvictLRU(uint64_t bytes_needed);
+    void Clear();
+
+    size_t Size() const { return cache_.size(); }
+    uint64_t CacheBytes() const { return cache_bytes_; }
+    uint64_t Hits() const { return hits_; }
+    uint64_t Misses() const { return misses_; }
+
+private:
+    std::unordered_map<uint64_t, PipelineCacheEntry> cache_;
+    uint64_t cache_bytes_ = 0;
+    uint64_t hits_ = 0;
+    uint64_t misses_ = 0;
+};
+
+} // namespace rpcs3_wasm::rsx

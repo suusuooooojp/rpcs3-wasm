@@ -1,0 +1,198 @@
+#include "audio/audio_bridge.h"
+#include "cpu/ppu_interpreter.h"
+#include "cpu/spu_interpreter.h"
+#include "graphics/rsx_webgpu/rsx_webgpu.h"
+#include "input/input_bridge.h"
+#include "lv2/lv2_bridge.h"
+#include "platform/memory_budget.h"
+#include "platform/platform_runtime.h"
+
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#define WASM_EXPORT extern "C" EMSCRIPTEN_KEEPALIVE
+#else
+#define WASM_EXPORT extern "C"
+#endif
+
+namespace {
+
+struct EmulatorInstance {
+    std::unique_ptr<rpcs3_wasm::PpuInterpreter> ppu;
+    std::unique_ptr<rpcs3_wasm::SpuInterpreter> spu;
+    std::unique_ptr<rpcs3_wasm::rsx::RsxWebGpuBackend> rsx;
+    std::unique_ptr<rpcs3_wasm::AudioBridge> audio;
+    std::unique_ptr<rpcs3_wasm::InputBridge> input;
+    std::unique_ptr<rpcs3_wasm::Lv2Bridge> lv2;
+    std::string last_wgsl;
+    std::string last_tty;
+    bool initialized = false;
+};
+
+EmulatorInstance& GetInstance() {
+    static EmulatorInstance inst;
+    return inst;
+}
+
+} // namespace
+
+WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
+    auto& inst = GetInstance();
+    if (inst.initialized) {
+        return 0;
+    }
+    rpcs3_wasm::MemoryBudget::Instance().Reset();
+    inst.ppu = std::make_unique<rpcs3_wasm::PpuInterpreter>(main_mem_bytes ? main_mem_bytes : 4u * 1024u * 1024u);
+    inst.spu = std::make_unique<rpcs3_wasm::SpuInterpreter>();
+    inst.spu->AttachMainMemory(inst.ppu->MemoryData(), inst.ppu->MemorySize());
+    inst.rsx = std::make_unique<rpcs3_wasm::rsx::RsxWebGpuBackend>();
+    inst.audio = std::make_unique<rpcs3_wasm::AudioBridge>();
+    inst.input = std::make_unique<rpcs3_wasm::InputBridge>();
+    inst.lv2 = std::make_unique<rpcs3_wasm::Lv2Bridge>();
+
+    inst.lv2->SetTtyCallback([&inst](const std::string& msg) {
+        inst.last_tty += msg;
+        if (inst.last_tty.size() > 65536) {
+            inst.last_tty.erase(0, inst.last_tty.size() - 32768);
+        }
+    });
+
+    inst.ppu->SetSyscallHandler([&inst](rpcs3_wasm::PpuState& s, uint64_t num) -> int64_t {
+        return inst.lv2->HandleSyscall(s, inst.ppu->MemoryData(), inst.ppu->MemorySize(), num);
+    });
+
+    rpcs3_wasm::rsx::RsxCapabilityReport caps;
+    caps.webgpu_available = (webgpu_available != 0);
+    inst.rsx->Initialize(caps);
+
+    inst.initialized = true;
+    return 0;
+}
+
+WASM_EXPORT void rpcs3_wasm_reset() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return;
+    inst.ppu->Reset();
+    inst.spu->Reset();
+    inst.rsx->Reset();
+    inst.audio->Clear();
+    inst.input->DisconnectAll();
+    inst.lv2->Reset();
+    inst.last_tty.clear();
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_get_memory_limit_bytes() {
+    return rpcs3_wasm::kMemoryLimitBytes;
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_get_total_tracked_bytes() {
+    return rpcs3_wasm::MemoryBudget::Instance().TotalTrackedBytes();
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_get_memory_status() {
+    return static_cast<uint32_t>(rpcs3_wasm::MemoryBudget::Instance().GetStatus());
+}
+
+WASM_EXPORT void rpcs3_wasm_report_js_bytes(uint64_t bytes) {
+    rpcs3_wasm::MemoryBudget::Instance().SetObservedBytes(
+        rpcs3_wasm::MemoryCategory::JavaScript, bytes);
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_get_wasm_heap_bytes() {
+    return rpcs3_wasm::QueryWasmLinearMemoryBytes();
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_get_runtime_flags() {
+    const auto caps = rpcs3_wasm::QueryRuntimeCapabilities();
+    uint32_t flags = 0;
+    if (caps.wasm_simd128) flags |= (1u << 0);
+    if (caps.wasm_pthreads) flags |= (1u << 1);
+    if (caps.cross_origin_isolated) flags |= (1u << 2);
+    return flags;
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_get_hw_concurrency() {
+    return rpcs3_wasm::QueryRuntimeCapabilities().hardware_concurrency;
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_step_ppu(uint64_t max_insns) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.ppu->Run(max_insns);
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_step_spu(uint64_t max_insns) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.spu->Run(max_insns);
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_ppu_get_gpr(uint32_t idx) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || idx >= 32) return 0;
+    return inst.ppu->State().gpr[idx];
+}
+
+WASM_EXPORT int rpcs3_wasm_ppu_write_be32(uint32_t addr, uint32_t value) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return -1;
+    return inst.ppu->WriteBe32(addr, value) ? 0 : -1;
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_ppu_read_be32(uint32_t addr) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    uint32_t out = 0;
+    inst.ppu->ReadBe32(addr, out);
+    return out;
+}
+
+WASM_EXPORT void rpcs3_wasm_update_pad(uint32_t pad_idx, int connected, uint32_t buttons,
+                                       uint32_t lx, uint32_t ly, uint32_t rx, uint32_t ry,
+                                       uint32_t l2, uint32_t r2, int rumble_supported) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return;
+    rpcs3_wasm::PadState st;
+    st.connected = (connected != 0);
+    st.rumble_supported = (rumble_supported != 0);
+    st.buttons = buttons;
+    st.lx = static_cast<uint8_t>(lx & 0xFFu);
+    st.ly = static_cast<uint8_t>(ly & 0xFFu);
+    st.rx = static_cast<uint8_t>(rx & 0xFFu);
+    st.ry = static_cast<uint8_t>(ry & 0xFFu);
+    st.l2 = static_cast<uint8_t>(l2 & 0xFFu);
+    st.r2 = static_cast<uint8_t>(r2 & 0xFFu);
+    inst.input->UpdatePad(pad_idx, st);
+}
+
+WASM_EXPORT const char* rpcs3_wasm_get_default_vertex_wgsl() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return "";
+    inst.last_wgsl = inst.rsx->Shaders().GetDefaultVertexShader().wgsl;
+    return inst.last_wgsl.c_str();
+}
+
+WASM_EXPORT const char* rpcs3_wasm_get_default_fragment_wgsl() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return "";
+    inst.last_wgsl = inst.rsx->Shaders().GetDefaultFragmentShader().wgsl;
+    return inst.last_wgsl.c_str();
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_rsx_end_frame() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.rsx->EndFrame();
+}
+
+WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
+    return "127867be7ace3eb40b2bdc0ac0b2e75bfedce18b";
+}
+
+WASM_EXPORT const char* rpcs3_wasm_get_version() {
+    return "0.1.0-wasm";
+}

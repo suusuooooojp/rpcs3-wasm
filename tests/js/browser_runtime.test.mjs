@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+import { MemoryMonitor, MEMORY_LIMIT_BYTES, MEMORY_WARN_BYTES, MEMORY_EVICT_BYTES } from '../../web/js/memory_monitor.js';
+import { StorageManager } from '../../web/js/storage_manager.js';
+import { AudioManager } from '../../web/js/audio_manager.js';
+import { InputManager, DS3_BUTTONS } from '../../web/js/input_manager.js';
+import { WebGpuRenderer } from '../../web/js/webgpu_renderer.js';
+
+let passed = 0;
+function check(cond, name) {
+    assert.ok(cond, name);
+    passed++;
+}
+
+async function main() {
+    // 1. MemoryMonitor thresholds
+    check(MEMORY_LIMIT_BYTES === 2_300_000_000, 'memory limit is 2,300,000,000 bytes');
+    check(MEMORY_WARN_BYTES === 1_840_000_000, 'warning threshold is 80%');
+    check(MEMORY_EVICT_BYTES === 2_070_000_000, 'eviction threshold is 90%');
+
+    const mm = new MemoryMonitor({
+        getWasmHeapBytes: () => 1_900_000_000,
+        getTotalTrackedBytes: () => 1_900_000_000
+    });
+    const warnSnap = mm.sample();
+    check(warnSnap.status === 'WARNING', 'status WARNING at >80%');
+
+    const mm2 = new MemoryMonitor({
+        getWasmHeapBytes: () => 2_100_000_000,
+        getTotalTrackedBytes: () => 2_100_000_000
+    });
+    check(mm2.sample().status === 'EVICTING', 'status EVICTING at >90%');
+
+    // 2. StorageManager memory fallback in Node
+    const sm = new StorageManager();
+    await sm.init('auto');
+    await sm.saveFile('homebrew.elf', new Uint8Array([0x7F, 0x45, 0x4C, 0x46]));
+    const files = await sm.listFiles();
+    check(files.length === 1 && files[0].name === 'homebrew.elf', 'StorageManager save & list');
+    await sm.clearAll();
+    check((await sm.listFiles()).length === 0, 'StorageManager clearAll');
+
+    // 3. AudioManager graceful unavailable handling in Node
+    const am = new AudioManager();
+    const audioRes = await am.init();
+    check(audioRes.available === false && am.state === 'Unavailable', 'AudioManager reports unavailable explicitly');
+
+    // 4. InputManager keyboard fallback mapping
+    const im = new InputManager();
+    im.keysDown.add('KeyZ');
+    const pad = im.pollPad(0);
+    check(pad.connected && (pad.buttons & DS3_BUTTONS.CROSS) !== 0, 'InputManager maps KeyZ -> Cross');
+
+    // 5. WebGpuRenderer explicit warning when navigator.gpu absent
+    const wr = new WebGpuRenderer(null);
+    const gpuCaps = await wr.init();
+    check(gpuCaps.available === false && gpuCaps.warnings.length > 0, 'WebGpuRenderer warns when WebGPU unavailable');
+
+    // 6. Real compiled WASM module smoke test (if built)
+    const wasmJsPath = path.resolve('web/wasm/rpcs3_wasm.js');
+    if (fs.existsSync(wasmJsPath)) {
+        const require = createRequire(import.meta.url);
+        const createRpcs3Wasm = require(wasmJsPath);
+        const mod = await createRpcs3Wasm();
+        check(mod._rpcs3_wasm_init(4 * 1024 * 1024, 0) === 0, 'WASM module init returns 0');
+        check(Number(mod._rpcs3_wasm_get_memory_limit_bytes()) === 2_300_000_000, 'WASM memory limit export == 2.3GB');
+        mod._rpcs3_wasm_ppu_write_be32(0x1000, 0xDEADBEEF);
+        check((mod._rpcs3_wasm_ppu_read_be32(0x1000) >>> 0) === 0xDEADBEEF, 'WASM PPU big-endian write/read');
+        const vsWgsl = mod.UTF8ToString(mod._rpcs3_wasm_get_default_vertex_wgsl());
+        const fsWgsl = mod.UTF8ToString(mod._rpcs3_wasm_get_default_fragment_wgsl());
+        check(vsWgsl.includes('@vertex') && fsWgsl.includes('@fragment'), 'WASM RSX returns valid WGSL stages');
+        check(Number(mod._rpcs3_wasm_rsx_end_frame()) === 1, 'WASM RSX end frame fence == 1');
+        const commit = mod.UTF8ToString(mod._rpcs3_wasm_get_upstream_commit());
+        check(commit === '127867be7ace3eb40b2bdc0ac0b2e75bfedce18b', 'WASM pinned upstream commit matches');
+    } else {
+        console.log('[WARN] web/wasm/rpcs3_wasm.js not present; skipped WASM load check');
+    }
+
+    // 7. UI fidelity sanity checks (RPCS3 upstream icons + Memory Monitor IDs)
+    const html = fs.readFileSync(path.resolve('web/index.html'), 'utf8');
+    for (const marker of ['open.png', 'play.png', 'stop.png', 'configure.png', 'controllers.png', 'DualShock_3.svg', 'mem-wasm', 'mem-js', 'mem-gpu', 'mem-cache', 'mem-total', 'mem-limit', 'mem-warning']) {
+        check(html.includes(marker), `index.html contains ${marker}`);
+    }
+
+    console.log(`=== rpcs3-wasm JS Tests: ${passed} passed, 0 failed ===`);
+}
+
+main().catch((err) => {
+    console.error('[FAIL]', err);
+    process.exit(1);
+});

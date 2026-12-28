@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RPCS3 — WebAssembly Port (0.1.0-wasm)</title>
+    <link rel="stylesheet" href="css/rpcs3_qt.css" />
+</head>
+<body>
+<div class="rpcs3-window">
+    <!-- Menu Bar (matches rpcs3/rpcs3qt/main_window.ui) -->
+    <nav class="qt-menubar" aria-label="Main Menu">
+        <div class="qt-menu-item">File
+            <div class="qt-menu-dropdown">
+                <div class="qt-menu-action" data-action="open-file"><span>Boot (S)ELF / Game File...</span><span>Ctrl+O</span></div>
+                <div class="qt-menu-action" data-action="install-fw"><span>Install Firmware (PUP)...</span><span></span></div>
+                <div class="qt-menu-sep"></div>
+                <div class="qt-menu-action" data-action="clear-vfs"><span>Clear OPFS / IndexedDB Cache</span><span></span></div>
+            </div>
+        </div>
+        <div class="qt-menu-item">Emulation
+            <div class="qt-menu-dropdown">
+                <div class="qt-menu-action" data-action="play"><span>Run / Resume</span><span>Ctrl+P</span></div>
+                <div class="qt-menu-action" data-action="pause"><span>Pause</span><span></span></div>
+                <div class="qt-menu-action" data-action="stop"><span>Stop</span><span>Ctrl+S</span></div>
+                <div class="qt-menu-action" data-action="restart"><span>Restart</span><span>Ctrl+R</span></div>
+            </div>
+        </div>
+        <div class="qt-menu-item">Configuration
+            <div class="qt-menu-dropdown">
+                <div class="qt-menu-action" data-action="open-settings"><span>CPU / GPU / Audio Settings...</span><span></span></div>
+                <div class="qt-menu-action" data-action="open-pads"><span>Pads (DualShock 3 / Gamepad)...</span><span></span></div>
+            </div>
+        </div>
+        <div class="qt-menu-item">Manage
+            <div class="qt-menu-dropdown">
+                <div class="qt-menu-action" data-action="open-file"><span>Add Game / Homebrew File...</span><span></span></div>
+                <div class="qt-menu-action" data-action="refresh"><span>Refresh Game List</span><span>F5</span></div>
+            </div>
+        </div>
+        <div class="qt-menu-item">Utilities
+            <div class="qt-menu-dropdown">
+                <div class="qt-menu-action" data-action="run-self-test"><span>Run PPU/SPU/RSX Self-Test</span><span></span></div>
+                <div class="qt-menu-action" data-action="inspect-wgsl"><span>Inspect Translated WGSL</span><span></span></div>
+            </div>
+        </div>
+        <div class="qt-menu-item">View
+            <div class="qt-menu-dropdown">
+                <div class="qt-menu-action" data-action="view-list"><span>Game List: List Mode</span><span></span></div>
+                <div class="qt-menu-action" data-action="view-grid"><span>Game List: Grid Mode</span><span></span></div>
+                <div class="qt-menu-action" data-action="fullscreen"><span>Toggle Fullscreen</span><span>Alt+Enter</span></div>
+            </div>
+        </div>
+        <div class="qt-menu-item">Help
+            <div class="qt-menu-dropdown">
+                <div class="qt-menu-action" data-action="open-about"><span>About RPCS3 WASM...</span><span></span></div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Toolbar (uses authentic upstream icons from rpcs3/Icons/) -->
+    <header class="qt-toolbar">
+        <button class="qt-tool-btn" data-action="open-file" title="Open Game or ELF file">
+            <img src="assets/icons/open.png" alt="Open" /><span>Open</span>
+        </button>
+        <button class="qt-tool-btn" data-action="refresh" title="Refresh Game List">
+            <img src="assets/icons/refresh.png" alt="Refresh" /><span>Refresh</span>
+        </button>
+        <button class="qt-tool-btn" data-action="fullscreen" title="Fullscreen">
+            <img src="assets/icons/fullscreen.png" alt="Fullscreen" /><span>Fullscreen</span>
+        </button>
+        <div class="qt-tool-sep"></div>
+        <button class="qt-tool-btn" id="btn-stop" data-action="stop" disabled title="Stop Emulation">
+            <img src="assets/icons/stop.png" alt="Stop" /><span>Stop</span>
+        </button>
+        <button class="qt-tool-btn" id="btn-play" data-action="play" title="Play / Run">
+            <img src="assets/icons/play.png" alt="Play" id="play-icon" /><span id="play-label">Play</span>
+        </button>
+        <button class="qt-tool-btn" id="btn-restart" data-action="restart" disabled title="Restart">
+            <img src="assets/icons/restart.png" alt="Restart" /><span>Restart</span>
+        </button>
+        <div class="qt-tool-sep"></div>
+        <button class="qt-tool-btn" data-action="open-settings" title="Configuration">
+            <img src="assets/icons/configure.png" alt="Config" /><span>Config</span>
+        </button>
+        <button class="qt-tool-btn" data-action="open-pads" title="Pads">
+            <img src="assets/icons/controllers.png" alt="Pads" /><span>Pads</span>
+        </button>
+        <button class="qt-tool-btn" data-action="open-about" title="About / Status">
+            <img src="assets/icons/rpcn.png" alt="RPCN" /><span>Info</span>
+        </button>
+        <div class="qt-tool-sep"></div>
+        <button class="qt-tool-btn active" id="btn-view-list" data-action="view-list" title="List Mode">
+            <img src="assets/icons/list.png" alt="List" /><span>List</span>
+        </button>
+        <button class="qt-tool-btn" id="btn-view-grid" data-action="view-grid" title="Grid Mode">
+            <img src="assets/icons/grid.png" alt="Grid" /><span>Grid</span>
+        </button>
+        <div class="qt-toolbar-spacer"></div>
+        <input class="qt-search" id="game-search" type="search" placeholder="Search games..." />
+    </header>
+
+    <!-- Hidden file inputs for legal user-supplied files -->
+    <input type="file" id="file-picker" class="hidden" accept=".elf,.self,.bin,.iso,.pkg,.sfb" />
+    <input type="file" id="fw-picker" class="hidden" accept=".pup,.PUP" />
+
+    <!-- Central Splitter -->
+    <main class="qt-splitter">
+        <section class="qt-main-area">
+            <table class="qt-game-table" id="game-table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Serial</th>
+                        <th>Firmware</th>
+                        <th>Type</th>
+                        <th>Version</th>
+                        <th>Category</th>
+                        <th>Size</th>
+                        <th>Compatibility</th>
+                        <th>Storage</th>
+                    </tr>
+                </thead>
+                <tbody id="game-tbody"></tbody>
+            </table>
+
+            <div class="qt-game-grid hidden" id="game-grid"></div>
+
+            <div class="empty-hint" id="empty-hint">
+                No games loaded in browser storage yet.<br />
+                Click <strong>Open</strong> (or <em>File → Boot (S)ELF / Game File...</em>) to mount your own legally owned PS3 files into OPFS / IndexedDB.
+            </div>
+
+            <div class="rsx-viewport" id="rsx-viewport">
+                <canvas id="rsx-canvas" width="1280" height="720"></canvas>
+            </div>
+        </section>
+
+        <!-- Bottom Dock: Log / TTY + Memory Monitor -->
+        <aside class="qt-dock">
+            <div class="qt-dock-tabs">
+                <div class="qt-dock-tab active" data-tab="log">Log</div>
+                <div class="qt-dock-tab" data-tab="tty">TTY</div>
+                <div class="qt-dock-tab" data-tab="wgsl">WGSL Shader</div>
+            </div>
+            <div class="qt-dock-body">
+                <div class="qt-log-pane" id="log-pane"></div>
+                <div class="qt-log-pane hidden" id="tty-pane"></div>
+                <div class="qt-log-pane hidden" id="wgsl-pane"></div>
+
+                <!-- Mandatory Memory Monitor (2.3 GB Ceiling) -->
+                <div class="qt-mem-pane" id="memory-monitor">
+                    <div class="qt-mem-title">
+                        <span>Memory Monitor (2.3 GB Cap)</span>
+                        <span id="mem-status-badge" class="badge-ok">NORMAL</span>
+                    </div>
+                    <div class="qt-mem-bar-wrap">
+                        <div class="qt-mem-bar" id="mem-bar"></div>
+                    </div>
+                    <div class="qt-mem-row"><span>WASM Memory</span><span id="mem-wasm">0.00 MB</span></div>
+                    <div class="qt-mem-row"><span>JS Memory</span><span id="mem-js">N/A</span></div>
+                    <div class="qt-mem-row"><span>GPU Resource Budget</span><span id="mem-gpu">0.00 MB</span></div>
+                    <div class="qt-mem-row"><span>Emulator Cache</span><span id="mem-cache">0.00 MB</span></div>
+                    <div class="qt-mem-row"><span><strong>Total Tracked</strong></span><span id="mem-total"><strong>0.00 MB</strong></span></div>
+                    <div class="qt-mem-row"><span>Memory Limit</span><span id="mem-limit">2,300,000,000 B</span></div>
+                    <div class="qt-mem-row"><span>Memory Warning</span><span id="mem-warning">OK (&lt; 80%)</span></div>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <!-- Status Bar -->
+    <footer class="qt-statusbar">
+        <span>Status: <span class="qt-status-pill" id="status-text">Initializing WASM...</span></span>
+        <span>CPU: <span class="qt-status-pill">PPU/SPU Interpreter</span></span>
+        <span>GPU: <span class="qt-status-pill" id="status-webgpu">Checking WebGPU...</span></span>
+        <span>SIMD: <span class="qt-status-pill" id="status-simd">-</span></span>
+        <span>Threads: <span class="qt-status-pill" id="status-threads">-</span></span>
+        <span>Audio: <span class="qt-status-pill" id="status-audio">Standby</span></span>
+        <span>Pad: <span class="qt-status-pill" id="status-pad">Disconnected</span></span>
+    </footer>
+</div>
+
+<!-- Settings Dialog -->
+<div class="qt-modal-backdrop" id="modal-settings">
+    <div class="qt-dialog">
+        <div class="qt-dialog-title"><span>Configuration — RPCS3 WebAssembly</span><button class="qt-btn" data-close="modal-settings">X</button></div>
+        <div class="qt-dialog-body">
+            <div class="qt-form-row"><label>PPU Decoder</label><select disabled><option>Interpreter (PPU WASM)</option></select></div>
+            <div class="qt-form-row"><label>SPU Decoder</label><select disabled><option>Interpreter (SPU WASM)</option></select></div>
+            <div class="qt-form-row"><label>Renderer</label><select disabled><option>WebGPU (Dedicated RSX Backend)</option></select></div>
+            <div class="qt-form-row"><label>Audio Out</label><select id="cfg-audio"><option value="webaudio">Web Audio API (48 kHz SRC)</option><option value="null">Null Audio</option></select></div>
+            <div class="qt-form-row"><label>Storage Backend</label><select id="cfg-storage"><option value="auto">OPFS (IndexedDB fallback)</option><option value="idb">IndexedDB only</option></select></div>
+            <div class="qt-form-row"><label>Memory Hard Ceiling</label><input type="text" value="2,300,000,000 bytes (Warn 80% / Evict 90%)" disabled /></div>
+            <div class="qt-form-row"><label>Upstream RPCS3 Commit</label><input type="text" value="127867be7ace3eb40b2bdc0ac0b2e75bfedce18b" disabled /></div>
+        </div>
+        <div class="qt-dialog-footer">
+            <button class="qt-btn" data-close="modal-settings">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Pads Dialog -->
+<div class="qt-modal-backdrop" id="modal-pads">
+    <div class="qt-dialog">
+        <div class="qt-dialog-title"><span>Gamepad Settings — DualShock 3 Mapping</span><button class="qt-btn" data-close="modal-pads">X</button></div>
+        <div class="qt-dialog-body" style="text-align:center;">
+            <img src="assets/icons/DualShock_3.svg" alt="DualShock 3" style="width:220px;margin-bottom:10px;filter:invert(0.85);" />
+            <div id="pad-details" style="text-align:left;font-family:var(--qt-mono);font-size:11px;background:var(--qt-base);padding:8px;border:1px solid var(--qt-border);">
+                Connect a USB/Bluetooth controller and press any button, or use Keyboard fallback:<br />
+                WASD / Arrows: D-Pad / Left Stick | Z: Cross | X: Circle | A: Square | S: Triangle | Enter: Start | Shift: Select
+            </div>
+        </div>
+        <div class="qt-dialog-footer">
+            <button class="qt-btn" data-close="modal-pads">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- About Dialog -->
+<div class="qt-modal-backdrop" id="modal-about">
+    <div class="qt-dialog">
+        <div class="qt-dialog-title"><span>About RPCS3 WebAssembly Port</span><button class="qt-btn" data-close="modal-about">X</button></div>
+        <div class="qt-dialog-body">
+            <p><strong>RPCS3 WebAssembly Port (0.1.0-wasm)</strong></p>
+            <p>Based on official <a href="https://github.com/RPCS3/rpcs3" target="_blank" style="color:var(--qt-highlight);">RPCS3</a> commit <code>127867be7ace3eb40b2bdc0ac0b2e75bfedce18b</code> (GPL-2.0).</p>
+            <p style="margin-top:8px;">
+                <strong>Architecture:</strong><br />
+                • CPU: PPU / SPU Interpreters compiled with Emscripten + WebAssembly SIMD128<br />
+                • GPU: Dedicated RSX → WebGPU backend with instruction-level WGSL translator<br />
+                • Threading: WebAssembly Pthreads (COOP/COEP) with single-thread fallback<br />
+                • Memory Cap: Strict 2,300,000,000 bytes budget (80% warn, 90% evict)<br />
+                • Browser APIs: Web Audio API, Gamepad API, OPFS, IndexedDB
+            </p>
+            <p style="margin-top:8px;color:var(--qt-text-dim);">
+                Legal Notice: No copyrighted PS3 firmware, keys, or game files are included. Supply only legally owned software.
+            </p>
+        </div>
+        <div class="qt-dialog-footer">
+            <button class="qt-btn" data-close="modal-about">Close</button>
+        </div>
+    </div>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

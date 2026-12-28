@@ -1,0 +1,54 @@
+name: CI — rpcs3-wasm
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        pthreads: ["OFF", "ON"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure & Build WASM (Pthreads=${{ matrix.pthreads }})
+        run: |
+          emcmake cmake -S . -B build-wasm -G Ninja \
+            -DRPCS3_WASM_SIMD=ON \
+            -DRPCS3_WASM_PTHREADS=${{ matrix.pthreads }} \
+            -DRPCS3_WASM_BUILD_TESTS=ON
+          cmake --build build-wasm
+
+      - name: Run C++ Unit Tests in WASM (Node.js)
+        run: node build-wasm/rpcs3_wasm_tests.js
+
+      - name: Run JS Runtime & WASM Load Tests
+        run: node tests/js/browser_runtime.test.mjs
+
+      - name: Verify WASM Artifact Exists & Check Size
+        run: ls -lh web/wasm/
+
+      - name: Upload WASM Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpcs3-wasm-pthreads-${{ matrix.pthreads }}
+          path: web/wasm/

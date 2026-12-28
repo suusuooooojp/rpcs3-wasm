@@ -1,0 +1,120 @@
+// Emulator host bridging browser runtime to compiled Emscripten rpcs3_wasm module.
+export class EmulatorHost {
+    constructor() {
+        this.module = null;
+        this.initialized = false;
+        this.runtimeFlags = {
+            simd128: false,
+            pthreads: false,
+            crossOriginIsolated: typeof crossOriginIsolated !== 'undefined' ? crossOriginIsolated : false,
+            cores: typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 1) : 1
+        };
+    }
+
+    async load(webgpuAvailable = false) {
+        if (typeof globalThis.createRpcs3Wasm !== 'function') {
+            try {
+                await this._injectScript('wasm/rpcs3_wasm.js');
+            } catch (err) {
+                return { loaded: false, reason: `WASM loader script not found: ${err}` };
+            }
+        }
+
+        try {
+            this.module = await globalThis.createRpcs3Wasm();
+            this.module._rpcs3_wasm_init(4 * 1024 * 1024, webgpuAvailable ? 1 : 0);
+            this.initialized = true;
+
+            const flags = this.module._rpcs3_wasm_get_runtime_flags();
+            this.runtimeFlags.simd128 = Boolean(flags & 1);
+            this.runtimeFlags.pthreads = Boolean(flags & 2);
+            this.runtimeFlags.cores = this.module._rpcs3_wasm_get_hw_concurrency();
+
+            return {
+                loaded: true,
+                version: this.getString(this.module._rpcs3_wasm_get_version()),
+                upstreamCommit: this.getString(this.module._rpcs3_wasm_get_upstream_commit()),
+                runtimeFlags: this.runtimeFlags
+            };
+        } catch (err) {
+            return { loaded: false, reason: String(err) };
+        }
+    }
+
+    _injectScript(src) {
+        return new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = src;
+            s.onload = () => resolve();
+            s.onerror = (e) => reject(e);
+            document.head.appendChild(s);
+        });
+    }
+
+    getString(ptr) {
+        if (!this.module || !ptr) return '';
+        return this.module.UTF8ToString(ptr);
+    }
+
+    getWasmHeapBytes() {
+        return this.initialized ? Number(this.module._rpcs3_wasm_get_wasm_heap_bytes()) : 0;
+    }
+
+    getTotalTrackedBytes() {
+        return this.initialized ? Number(this.module._rpcs3_wasm_get_total_tracked_bytes()) : 0;
+    }
+
+    reportJsBytes(bytes) {
+        if (this.initialized) {
+            this.module._rpcs3_wasm_report_js_bytes(BigInt(Math.floor(bytes)));
+        }
+    }
+
+    getDefaultVertexWgsl() {
+        return this.initialized ? this.getString(this.module._rpcs3_wasm_get_default_vertex_wgsl()) : '';
+    }
+
+    getDefaultFragmentWgsl() {
+        return this.initialized ? this.getString(this.module._rpcs3_wasm_get_default_fragment_wgsl()) : '';
+    }
+
+    updatePad(padIndex, state) {
+        if (!this.initialized) return;
+        this.module._rpcs3_wasm_update_pad(
+            padIndex,
+            state.connected ? 1 : 0,
+            state.buttons >>> 0,
+            state.lx, state.ly, state.rx, state.ry,
+            state.l2, state.r2,
+            state.rumbleSupported ? 1 : 0
+        );
+    }
+
+    stepFrame(padState) {
+        if (!this.initialized) return 0;
+        if (padState) this.updatePad(0, padState);
+        this.module._rpcs3_wasm_step_ppu(256n);
+        this.module._rpcs3_wasm_step_spu(128n);
+        return Number(this.module._rpcs3_wasm_rsx_end_frame());
+    }
+
+    runQuickSelfTest() {
+        if (!this.initialized) return { ok: false, message: 'WASM not loaded' };
+        // Verify big-endian write/read roundtrip & memory limit export
+        this.module._rpcs3_wasm_ppu_write_be32(0x1000, 0xCAFEBABE);
+        const val = this.module._rpcs3_wasm_ppu_read_be32(0x1000) >>> 0;
+        const limit = Number(this.module._rpcs3_wasm_get_memory_limit_bytes());
+        const ok = (val === 0xCAFEBABE) && (limit === 2_300_000_000);
+        return {
+            ok,
+            beRoundtrip: `0x${val.toString(16).toUpperCase()}`,
+            limitBytes: limit,
+            simd128: this.runtimeFlags.simd128,
+            pthreads: this.runtimeFlags.pthreads
+        };
+    }
+
+    reset() {
+        if (this.initialized) this.module._rpcs3_wasm_reset();
+    }
+}

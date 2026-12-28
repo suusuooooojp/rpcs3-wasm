@@ -1,0 +1,143 @@
+#include "graphics/rsx_webgpu/rsx_texture_manager.h"
+#include "platform/memory_budget.h"
+
+#include <algorithm>
+#include <vector>
+
+namespace rpcs3_wasm::rsx {
+
+RsxTextureManager::RsxTextureManager() {
+    MemoryBudget::Instance().RegisterEvictionCallback(
+        "rsx_texture_cache",
+        [this](uint64_t needed) -> uint64_t {
+            return this->EvictLRU(needed);
+        });
+}
+
+RsxTextureManager::~RsxTextureManager() {
+    Clear();
+}
+
+uint64_t RsxTextureManager::EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const {
+    uint64_t bpp = 4;
+    switch (fmt) {
+        case RsxTextureFormat::B8: bpp = 1; break;
+        case RsxTextureFormat::G8B8:
+        case RsxTextureFormat::R5G6B5: bpp = 2; break;
+        case RsxTextureFormat::W16_Z16_Y16_X16_FLOAT: bpp = 8; break;
+        case RsxTextureFormat::W32_Z32_Y32_X32_FLOAT: bpp = 16; break;
+        default: bpp = 4; break;
+    }
+    uint64_t total = static_cast<uint64_t>(w) * static_cast<uint64_t>(h) * bpp;
+    if (mips > 1) {
+        total = (total * 4ULL) / 3ULL;
+    }
+    return total;
+}
+
+bool RsxTextureManager::RegisterTexture(uint32_t offset, uint32_t width, uint32_t height,
+                                        uint32_t mipmaps, RsxTextureFormat format, uint64_t frame) {
+    RsxTextureEntry entry;
+    entry.offset = offset;
+    entry.width = width;
+    entry.height = height;
+    entry.mipmaps = std::max(1u, mipmaps);
+    entry.format = format;
+    entry.estimated_bytes = EstimateBytes(width, height, entry.mipmaps, format);
+    entry.last_used_frame = frame;
+    entry.uploaded = false;
+    entries_[offset] = std::move(entry);
+    return true;
+}
+
+bool RsxTextureManager::EnsureUploaded(uint32_t offset, uint64_t frame, bool supports_bc_textures) {
+    auto it = entries_.find(offset);
+    if (it == entries_.end()) return false;
+    auto& e = it->second;
+    e.last_used_frame = frame;
+    if (e.uploaded) return true;
+
+    e.needs_cpu_decode = false;
+    switch (e.format) {
+        case RsxTextureFormat::COMPRESSED_DXT1:
+            e.webgpu_format = supports_bc_textures ? "bc1-rgba-unorm" : "rgba8unorm";
+            e.needs_cpu_decode = !supports_bc_textures;
+            break;
+        case RsxTextureFormat::COMPRESSED_DXT23:
+            e.webgpu_format = supports_bc_textures ? "bc2-rgba-unorm" : "rgba8unorm";
+            e.needs_cpu_decode = !supports_bc_textures;
+            break;
+        case RsxTextureFormat::COMPRESSED_DXT45:
+            e.webgpu_format = supports_bc_textures ? "bc3-rgba-unorm" : "rgba8unorm";
+            e.needs_cpu_decode = !supports_bc_textures;
+            break;
+        case RsxTextureFormat::B8:
+            e.webgpu_format = "r8unorm";
+            break;
+        case RsxTextureFormat::G8B8:
+            e.webgpu_format = "rg8unorm";
+            break;
+        case RsxTextureFormat::W16_Z16_Y16_X16_FLOAT:
+            e.webgpu_format = "rgba16float";
+            break;
+        case RsxTextureFormat::W32_Z32_Y32_X32_FLOAT:
+            e.webgpu_format = "rgba32float";
+            break;
+        case RsxTextureFormat::D24S8:
+            e.webgpu_format = "depth24plus-stencil8";
+            break;
+        case RsxTextureFormat::R5G6B5:
+            e.webgpu_format = "rgba8unorm";
+            e.needs_cpu_decode = true;
+            break;
+        default:
+            e.webgpu_format = "rgba8unorm";
+            break;
+    }
+
+    if (!MemoryBudget::Instance().TryReserve(MemoryCategory::GpuResource, e.estimated_bytes)) {
+        return false;
+    }
+    uploaded_bytes_ += e.estimated_bytes;
+    e.uploaded = true;
+    return true;
+}
+
+const RsxTextureEntry* RsxTextureManager::Find(uint32_t offset) const {
+    auto it = entries_.find(offset);
+    return it == entries_.end() ? nullptr : &it->second;
+}
+
+uint64_t RsxTextureManager::EvictLRU(uint64_t bytes_needed) {
+    std::vector<std::pair<uint64_t, uint32_t>> candidates;
+    for (const auto& [offset, entry] : entries_) {
+        if (entry.uploaded) {
+            candidates.push_back({entry.last_used_frame, offset});
+        }
+    }
+    std::sort(candidates.begin(), candidates.end());
+
+    uint64_t freed = 0;
+    for (const auto& [_, offset] : candidates) {
+        if (freed >= bytes_needed) break;
+        auto it = entries_.find(offset);
+        if (it != entries_.end() && it->second.uploaded) {
+            const uint64_t b = it->second.estimated_bytes;
+            it->second.uploaded = false;
+            freed += b;
+            uploaded_bytes_ = (uploaded_bytes_ >= b) ? (uploaded_bytes_ - b) : 0;
+            MemoryBudget::Instance().Release(MemoryCategory::GpuResource, b);
+        }
+    }
+    return freed;
+}
+
+void RsxTextureManager::Clear() {
+    if (uploaded_bytes_ > 0) {
+        MemoryBudget::Instance().Release(MemoryCategory::GpuResource, uploaded_bytes_);
+    }
+    uploaded_bytes_ = 0;
+    entries_.clear();
+}
+
+} // namespace rpcs3_wasm::rsx

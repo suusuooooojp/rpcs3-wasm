@@ -1,0 +1,128 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace rpcs3_wasm::rsx {
+
+// Core NV4097 register offsets (matching upstream rpcs3/Emu/RSX/gcm_enums.h)
+inline constexpr uint32_t NV4097_NO_OPERATION              = 0x0100;
+inline constexpr uint32_t NV4097_SET_SURFACE_FORMAT        = 0x0208;
+inline constexpr uint32_t NV4097_SET_SURFACE_CLIP_HORIZ    = 0x0200;
+inline constexpr uint32_t NV4097_SET_SURFACE_CLIP_VERT     = 0x0204;
+inline constexpr uint32_t NV4097_SET_SURFACE_COLOR_AOFFSET = 0x0210;
+inline constexpr uint32_t NV4097_SET_SURFACE_ZETA_OFFSET   = 0x0214;
+inline constexpr uint32_t NV4097_SET_BLEND_ENABLE          = 0x0310;
+inline constexpr uint32_t NV4097_SET_BLEND_FUNC_SFACTOR    = 0x0344;
+inline constexpr uint32_t NV4097_SET_BLEND_FUNC_DFACTOR    = 0x0348;
+inline constexpr uint32_t NV4097_SET_BLEND_EQUATION        = 0x0350;
+inline constexpr uint32_t NV4097_SET_DEPTH_TEST_ENABLE     = 0x0A74;
+inline constexpr uint32_t NV4097_SET_DEPTH_FUNC            = 0x0A6C;
+inline constexpr uint32_t NV4097_SET_DEPTH_MASK            = 0x0A70;
+inline constexpr uint32_t NV4097_SET_STENCIL_TEST_ENABLE   = 0x0360;
+inline constexpr uint32_t NV4097_SET_SCISSOR_HORIZONTAL    = 0x08C0;
+inline constexpr uint32_t NV4097_SET_SCISSOR_VERTICAL      = 0x08C4;
+inline constexpr uint32_t NV4097_SET_VIEWPORT_HORIZONTAL   = 0x0A00;
+inline constexpr uint32_t NV4097_SET_VIEWPORT_VERTICAL     = 0x0A04;
+inline constexpr uint32_t NV4097_SET_CLEAR_RECT_HORIZONTAL = 0x1D98;
+inline constexpr uint32_t NV4097_SET_CLEAR_RECT_VERTICAL   = 0x1D9C;
+inline constexpr uint32_t NV4097_CLEAR_SURFACE             = 0x1D94;
+inline constexpr uint32_t NV4097_SET_COLOR_CLEAR_VALUE     = 0x1D90;
+inline constexpr uint32_t NV4097_SET_ZSTENCIL_CLEAR_VALUE  = 0x1D8C;
+inline constexpr uint32_t NV4097_SET_BEGIN_END             = 0x1808;
+inline constexpr uint32_t NV4097_DRAW_ARRAYS               = 0x1814;
+inline constexpr uint32_t NV4097_DRAW_INDEX_ARRAY          = 0x1824;
+inline constexpr uint32_t NV4097_SET_SHADER_PROGRAM        = 0x08E4;
+inline constexpr uint32_t NV4097_SET_TRANSFORM_PROGRAM_LOAD= 0x1E9C;
+inline constexpr uint32_t NV4097_SET_TRANSFORM_CONSTANT_LOAD = 0x1EFC;
+inline constexpr uint32_t NV4097_SET_SEMAPHORE_OFFSET      = 0x1D6C;
+inline constexpr uint32_t NV4097_BACK_END_WRITE_SEMAPHORE_RELEASE = 0x1D70;
+inline constexpr uint32_t NV4097_GET_REPORT                = 0x17C8;
+inline constexpr uint32_t NV4097_CLEAR_REPORT_VALUE        = 0x17CC;
+
+// FIFO jump/call/return tags
+inline constexpr uint32_t RSX_METHOD_NON_INC = 0x40000000u;
+inline constexpr uint32_t RSX_METHOD_JUMP    = 0x20000000u;
+inline constexpr uint32_t RSX_METHOD_CALL    = 0x00000002u;
+inline constexpr uint32_t RSX_METHOD_RETURN  = 0x00020000u;
+
+enum class RsxPrimitive : uint32_t {
+    Points = 1,
+    Lines = 2,
+    LineLoop = 3,
+    LineStrip = 4,
+    Triangles = 5,
+    TriangleStrip = 6,
+    TriangleFan = 7,
+    Quads = 8,
+    QuadStrip = 9,
+    Polygon = 10
+};
+
+enum class RsxSurfaceColorFormat : uint32_t {
+    X1R5G5B5_Z1R5G5B5 = 1,
+    X1R5G5B5_O1R5G5B5 = 2,
+    R5G6B5            = 3,
+    X8R8G8B8_Z8R8G8B8 = 4,
+    X8R8G8B8_O8R8G8B8 = 5,
+    A8R8G8B8          = 8,
+    B8                = 9,
+    G8B8              = 10,
+    F_W16Z16Y16X16    = 11,
+    F_W32Z32Y32X32    = 12,
+    F_X32             = 13,
+    X8B8G8R8_Z8B8G8R8 = 14,
+    X8B8G8R8_O8B8G8R8 = 15,
+    A8B8G8R8          = 16
+};
+
+enum class RsxSurfaceDepthFormat : uint32_t {
+    Z16     = 1,
+    Z24S8   = 2
+};
+
+struct RsxClearState {
+    uint32_t mask = 0;
+    float color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float depth = 1.0f;
+    uint8_t stencil = 0;
+};
+
+struct RsxRect {
+    uint16_t x = 0;
+    uint16_t y = 0;
+    uint16_t width = 1280;
+    uint16_t height = 720;
+};
+
+struct RsxDrawCall {
+    RsxPrimitive primitive = RsxPrimitive::Triangles;
+    uint32_t first = 0;
+    uint32_t count = 0;
+    bool indexed = false;
+    uint32_t index_offset = 0;
+    RsxRect viewport;
+    RsxRect scissor;
+    bool depth_test = false;
+    bool depth_write = true;
+    bool stencil_test = false;
+    bool blend_enable = false;
+    uint32_t vp_hash = 0;
+    uint32_t fp_hash = 0;
+};
+
+struct RsxCapabilityReport {
+    bool webgpu_available = false;
+    bool supports_bc_textures = false;
+    bool supports_timestamp_query = false;
+    bool supports_depth24plus_stencil8 = true;
+    bool supports_float32_filterable = false;
+    uint32_t max_texture_dimension_2d = 8192;
+    uint32_t max_bind_groups = 4;
+    uint32_t max_vertex_buffers = 8;
+    std::vector<std::string> warnings;
+    std::vector<std::string> unsupported_features;
+};
+
+} // namespace rpcs3_wasm::rsx

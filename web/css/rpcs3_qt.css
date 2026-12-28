@@ -1,0 +1,500 @@
+/* RPCS3 Desktop Qt UI Faithful Stylesheet (Classic / Dark Fusion Palette) */
+:root {
+    --qt-bg: #232629;
+    --qt-base: #1b1e20;
+    --qt-alt-base: #202326;
+    --qt-panel: #2a2e32;
+    --qt-toolbar: #31363b;
+    --qt-border: #40464c;
+    --qt-text: #eff0f1;
+    --qt-text-dim: #9aa0a6;
+    --qt-highlight: #3daee9;
+    --qt-highlight-bg: #245c7d;
+    --qt-hover: #383e44;
+    --qt-warn: #f6b93b;
+    --qt-danger: #eb4d4b;
+    --qt-ok: #2ecc71;
+    --qt-font: "Segoe UI", "Noto Sans", "Ubuntu", Arial, sans-serif;
+    --qt-mono: "Consolas", "Fira Code", "DejaVu Sans Mono", monospace;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--qt-bg);
+    color: var(--qt-text);
+    font-family: var(--qt-font);
+    font-size: 12px;
+    user-select: none;
+}
+
+.rpcs3-window {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+}
+
+/* Menu Bar */
+.qt-menubar {
+    display: flex;
+    align-items: center;
+    height: 24px;
+    background: var(--qt-panel);
+    border-bottom: 1px solid var(--qt-border);
+    padding: 0 4px;
+    gap: 2px;
+}
+
+.qt-menu-item {
+    position: relative;
+    padding: 2px 8px;
+    border-radius: 2px;
+    cursor: default;
+}
+
+.qt-menu-item:hover {
+    background: var(--qt-hover);
+}
+
+.qt-menu-dropdown {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    min-width: 210px;
+    background: var(--qt-panel);
+    border: 1px solid var(--qt-border);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+    z-index: 100;
+    padding: 3px 0;
+}
+
+.qt-menu-item:hover .qt-menu-dropdown {
+    display: block;
+}
+
+.qt-menu-action {
+    display: flex;
+    justify-content: space-between;
+    padding: 5px 14px;
+    cursor: pointer;
+    color: var(--qt-text);
+}
+
+.qt-menu-action:hover {
+    background: var(--qt-highlight-bg);
+}
+
+.qt-menu-sep {
+    height: 1px;
+    background: var(--qt-border);
+    margin: 3px 6px;
+}
+
+/* Tool Bar */
+.qt-toolbar {
+    display: flex;
+    align-items: center;
+    height: 52px;
+    background: var(--qt-toolbar);
+    border-bottom: 1px solid var(--qt-border);
+    padding: 0 8px;
+    gap: 2px;
+}
+
+.qt-tool-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 56px;
+    height: 44px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    color: var(--qt-text);
+    font-size: 10px;
+    cursor: pointer;
+    padding: 2px 4px;
+}
+
+.qt-tool-btn img {
+    width: 22px;
+    height: 22px;
+    margin-bottom: 2px;
+    object-fit: contain;
+}
+
+.qt-tool-btn:hover:not(:disabled) {
+    background: var(--qt-hover);
+    border-color: var(--qt-border);
+}
+
+.qt-tool-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.qt-tool-btn.active {
+    background: var(--qt-highlight-bg);
+    border-color: var(--qt-highlight);
+}
+
+.qt-tool-sep {
+    width: 1px;
+    height: 32px;
+    background: var(--qt-border);
+    margin: 0 6px;
+}
+
+.qt-toolbar-spacer {
+    flex: 1;
+}
+
+.qt-search {
+    width: 200px;
+    height: 24px;
+    background: var(--qt-base);
+    border: 1px solid var(--qt-border);
+    border-radius: 2px;
+    color: var(--qt-text);
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+.qt-search:focus {
+    outline: none;
+    border-color: var(--qt-highlight);
+}
+
+/* Central Splitter */
+.qt-splitter {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.qt-main-area {
+    flex: 1;
+    min-height: 160px;
+    background: var(--qt-base);
+    overflow: auto;
+    position: relative;
+}
+
+/* Game List Table */
+.qt-game-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.qt-game-table thead th {
+    position: sticky;
+    top: 0;
+    background: var(--qt-panel);
+    color: var(--qt-text);
+    text-align: left;
+    font-weight: 600;
+    padding: 5px 8px;
+    border-right: 1px solid var(--qt-border);
+    border-bottom: 1px solid var(--qt-border);
+}
+
+.qt-game-table tbody tr {
+    height: 28px;
+    border-bottom: 1px solid #262a2e;
+    cursor: default;
+}
+
+.qt-game-table tbody tr:nth-child(even) {
+    background: var(--qt-alt-base);
+}
+
+.qt-game-table tbody tr:hover {
+    background: var(--qt-hover);
+}
+
+.qt-game-table tbody tr.selected {
+    background: var(--qt-highlight-bg);
+}
+
+.qt-game-table td {
+    padding: 4px 8px;
+    white-space: nowrap;
+}
+
+.qt-game-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    padding: 12px;
+}
+
+.qt-grid-card {
+    background: var(--qt-panel);
+    border: 1px solid var(--qt-border);
+    border-radius: 2px;
+    padding: 8px;
+    text-align: center;
+    cursor: pointer;
+}
+
+.qt-grid-card:hover {
+    border-color: var(--qt-highlight);
+}
+
+.qt-grid-icon {
+    width: 100%;
+    height: 72px;
+    background: var(--qt-base);
+    border: 1px solid var(--qt-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--qt-text-dim);
+    font-family: var(--qt-mono);
+    font-size: 11px;
+    margin-bottom: 6px;
+}
+
+.empty-hint {
+    padding: 36px 24px;
+    color: var(--qt-text-dim);
+    text-align: center;
+    line-height: 1.7;
+}
+
+/* Canvas Viewport Overlay (when running) */
+.rsx-viewport {
+    display: none;
+    position: absolute;
+    inset: 0;
+    background: #000;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+}
+
+.rsx-viewport.visible {
+    display: flex;
+}
+
+#rsx-canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+}
+
+/* Bottom Dock: Log / Memory Monitor */
+.qt-dock {
+    height: 195px;
+    background: var(--qt-panel);
+    border-top: 2px solid var(--qt-border);
+    display: flex;
+    flex-direction: column;
+}
+
+.qt-dock-tabs {
+    display: flex;
+    background: var(--qt-toolbar);
+    border-bottom: 1px solid var(--qt-border);
+}
+
+.qt-dock-tab {
+    padding: 4px 12px;
+    border-right: 1px solid var(--qt-border);
+    cursor: pointer;
+    color: var(--qt-text-dim);
+    font-size: 11px;
+}
+
+.qt-dock-tab.active {
+    background: var(--qt-panel);
+    color: var(--qt-text);
+    font-weight: 600;
+}
+
+.qt-dock-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.qt-log-pane {
+    flex: 1;
+    background: var(--qt-base);
+    font-family: var(--qt-mono);
+    font-size: 11px;
+    padding: 6px 8px;
+    overflow-y: auto;
+    user-select: text;
+    line-height: 1.45;
+}
+
+.log-info { color: #d0d7de; }
+.log-ok { color: #2ecc71; }
+.log-warn { color: #f6b93b; }
+.log-err { color: #eb4d4b; }
+
+.qt-mem-pane {
+    width: 310px;
+    background: var(--qt-panel);
+    border-left: 1px solid var(--qt-border);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11px;
+}
+
+.qt-mem-title {
+    font-weight: 600;
+    color: var(--qt-text);
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--qt-border);
+    padding-bottom: 3px;
+}
+
+.qt-mem-row {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--qt-mono);
+    font-size: 11px;
+}
+
+.qt-mem-bar-wrap {
+    width: 100%;
+    height: 10px;
+    background: var(--qt-base);
+    border: 1px solid var(--qt-border);
+    border-radius: 1px;
+    overflow: hidden;
+}
+
+.qt-mem-bar {
+    height: 100%;
+    width: 0%;
+    background: var(--qt-highlight);
+    transition: width 150ms linear, background-color 150ms linear;
+}
+
+.qt-mem-bar.warn { background: var(--qt-warn); }
+.qt-mem-bar.danger { background: var(--qt-danger); }
+
+/* Status Bar */
+.qt-statusbar {
+    display: flex;
+    align-items: center;
+    height: 22px;
+    background: var(--qt-toolbar);
+    border-top: 1px solid var(--qt-border);
+    padding: 0 8px;
+    font-size: 11px;
+    color: var(--qt-text-dim);
+    gap: 14px;
+}
+
+.qt-status-pill {
+    color: var(--qt-text);
+}
+
+/* Modal Dialogs (Settings, Pads, About) */
+.qt-modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    z-index: 200;
+    align-items: center;
+    justify-content: center;
+}
+
+.qt-modal-backdrop.open {
+    display: flex;
+}
+
+.qt-dialog {
+    width: 560px;
+    max-width: 92vw;
+    background: var(--qt-panel);
+    border: 1px solid var(--qt-border);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+    display: flex;
+    flex-direction: column;
+}
+
+.qt-dialog-title {
+    padding: 8px 12px;
+    background: var(--qt-toolbar);
+    border-bottom: 1px solid var(--qt-border);
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.qt-dialog-body {
+    padding: 14px;
+    font-size: 12px;
+    line-height: 1.5;
+    max-height: 65vh;
+    overflow-y: auto;
+}
+
+.qt-dialog-footer {
+    padding: 8px 12px;
+    border-top: 1px solid var(--qt-border);
+    background: var(--qt-toolbar);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.qt-btn {
+    padding: 4px 14px;
+    background: var(--qt-panel);
+    border: 1px solid var(--qt-border);
+    color: var(--qt-text);
+    border-radius: 2px;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+.qt-btn:hover {
+    background: var(--qt-hover);
+    border-color: var(--qt-highlight);
+}
+
+.qt-form-row {
+    display: grid;
+    grid-template-columns: 165px 1fr;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.qt-form-row select, .qt-form-row input {
+    background: var(--qt-base);
+    color: var(--qt-text);
+    border: 1px solid var(--qt-border);
+    padding: 3px 6px;
+    font-size: 12px;
+}
+
+.badge-ok { color: var(--qt-ok); font-weight: 600; }
+.badge-warn { color: var(--qt-warn); font-weight: 600; }
+.badge-err { color: var(--qt-danger); font-weight: 600; }
+
+.hidden { display: none !important; }
