@@ -5,11 +5,22 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace rpcs3_wasm {
 
-// Minimal LV2 syscall dispatch table matching PS3 CellOS LV2 numbers.
+struct Lv2Mutex {
+    bool locked = false;
+    uint64_t owner = 0;
+};
+
+struct Lv2Semaphore {
+    int32_t count = 0;
+    int32_t max_count = 1;
+};
+
+// PS3 CellOS LV2 syscall dispatch table matching upstream rpcs3/Emu/Cell/lv2/lv2.cpp.
 class Lv2Bridge {
 public:
     using TtyCallback = std::function<void(const std::string&)>;
@@ -28,6 +39,12 @@ private:
     bool exited_ = false;
     int32_t exit_code_ = 0;
     uint64_t syscall_count_ = 0;
+    uint32_t next_id_ = 1;
+    uint32_t bump_alloc_ptr_ = 0x00200000u;
+
+    std::unordered_map<uint32_t, Lv2Mutex> mutexes_;
+    std::unordered_map<uint32_t, Lv2Semaphore> semaphores_;
+    std::unordered_map<uint32_t, uint32_t> allocations_;
     std::vector<uint64_t> unimplemented_;
     TtyCallback on_tty_;
 };

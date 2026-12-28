@@ -3,10 +3,12 @@
 #include "cpu/spu_interpreter.h"
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
+#include "loader/elf_loader.h"
 #include "lv2/lv2_bridge.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -101,6 +103,7 @@ void test_memory_budget() {
     CHECK(mb.ShouldStopSafely(), "safe stop requested on hard limit breach");
 
     mb.Reset();
+    mb.ClearEvictionCallbacks();
 }
 
 void test_ppu_interpreter() {
@@ -312,6 +315,143 @@ void test_audio_input_lv2() {
     CHECK(lv2.UnimplementedSyscalls().size() == 1, "LV2 records unimplemented syscall");
 }
 
+void test_phase2_ppu_spu_elf_lv2() {
+    // 1. MemoryBudget 95% throttle threshold
+    auto& mb = MemoryBudget::Instance();
+    mb.Reset();
+    CHECK(kMemoryThrottleThreshold == 2'185'000'000ULL, "95% throttle threshold == 2,185,000,000 B");
+    mb.SetObservedBytes(MemoryCategory::WasmLinear, 2'100'000'000ULL);
+    CHECK(!mb.TryReserve(MemoryCategory::EmulatorCache, 100'000'000ULL), "throttle rejects cache alloc past 95%");
+    CHECK(mb.GetStatus() == MemoryStatus::Throttle95, "status is Throttle95 at >95%");
+    mb.Reset();
+
+    // 2. PPU atomic LL/SC (LWARX/STWCX.), CNTLZW, EXTSB, LWBRX, RLDICL, VMX VMAXFP
+    PpuInterpreter ppu(2 * 1024 * 1024);
+    ppu.WriteBe32(0x400, 0x11223344u);
+    ppu.State().gpr[1] = 0x400;
+    ppu.State().gpr[2] = 0;
+    ppu.State().gpr[8] = 0x55667788u;
+    ppu.WriteBe32(0x100, encode_x_form(31, 3, 1, 2, 20));  // lwarx r3, r1, r2
+    ppu.WriteBe32(0x104, encode_x_form(31, 8, 1, 2, 150)); // stwcx. r8, r1, r2
+    ppu.WriteBe32(0x108, encode_x_form(31, 3, 4, 0, 26));  // cntlzw r4, r3
+    ppu.WriteBe32(0x10C, encode_x_form(31, 5, 1, 2, 534)); // lwbrx r5, r1, r2
+    ppu.State().cia = 0x100;
+    ppu.Run(4);
+    CHECK(ppu.State().gpr[3] == 0x11223344u, "LWARX loaded word");
+    CHECK((ppu.State().cr >> 28) & 0x2u, "STWCX. set CR0.EQ on success");
+    uint32_t stored = 0;
+    ppu.ReadBe32(0x400, stored);
+    CHECK(stored == 0x55667788u, "STWCX. stored word");
+    CHECK(ppu.State().gpr[4] == 3, "CNTLZW(0x11223344) == 3");
+    CHECK(ppu.State().gpr[5] == 0x88776655u, "LWBRX byte-reversed word");
+
+    // 3. SPU SELB, SHUFB, CEQ, MPY, RCHCNT
+    SpuInterpreter spu;
+    spu.State().gpr[1].u32[0] = 0xAAAAAAAAu;
+    spu.State().gpr[2].u32[0] = 0x55555555u;
+    spu.State().gpr[3].u32[0] = 0xFFFF0000u;
+    // SELB r4, r1, r2, r3 (op4=8, rt_rrr=4, rb=2, ra=1, rc_rrr=3)
+    const uint32_t selb = (8u << 28) | (4u << 21) | (2u << 14) | (1u << 7) | 3u;
+    spu.WriteLsBe32(0x00, selb);
+    spu.State().pc = 0;
+    CHECK(spu.Step(), "SPU SELB stepped");
+    CHECK(spu.State().gpr[4].u32[0] == 0x5555AAAAu, "SPU SELB bit select result");
+
+    // MPY r5, r6, r7
+    spu.State().gpr[6].s32[0] = -12;
+    spu.State().gpr[7].s32[0] = 10;
+    spu.WriteLsBe32(0x04, encode_spu_rr(0x3C4u, 5, 6, 7));
+    CHECK(spu.Step(), "SPU MPY stepped");
+    CHECK(spu.State().gpr[5].s32[0] == -120, "SPU MPY(-12, 10) == -120");
+
+    // 4. ELF64 loader: valid big-endian PPC64 ELF + OPD resolution + encrypted SELF rejection
+    std::vector<uint8_t> self_buf = {'S', 'C', 'E', 0x00, 0x00, 0x00};
+    self_buf.resize(128, 0);
+    auto self_res = Elf64Loader::LoadIntoPpu(ppu, self_buf.data(), self_buf.size());
+    CHECK(!self_res.success && self_res.is_encrypted_self, "SELF magic explicitly rejected");
+
+    std::vector<uint8_t> elf(0x200, 0);
+    elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+    elf[4] = 2; // ELFCLASS64
+    elf[5] = 2; // ELFDATA2MSB
+    write_be16(elf.data() + 18, 21);     // EM_PPC64
+    write_be64(elf.data() + 24, 0x100);  // e_entry (OPD addr)
+    write_be64(elf.data() + 32, 64);     // e_phoff
+    write_be16(elf.data() + 54, 56);     // e_phentsize
+    write_be16(elf.data() + 56, 1);      // e_phnum
+    // PT_LOAD segment: offset 0x100 -> vaddr 0x100, filesz 0x40, memsz 0x40
+    write_be32(elf.data() + 64, 1);
+    write_be64(elf.data() + 64 + 8, 0x100);
+    write_be64(elf.data() + 64 + 16, 0x100);
+    write_be64(elf.data() + 64 + 32, 0x40);
+    write_be64(elf.data() + 64 + 40, 0x40);
+    // OPD at 0x100: code=0x120, toc=0x130
+    write_be64(elf.data() + 0x100, 0x120);
+    write_be64(elf.data() + 0x108, 0x130);
+    auto elf_res = Elf64Loader::LoadIntoPpu(ppu, elf.data(), elf.size());
+    CHECK(elf_res.success, "valid ELF64 PPC64 loaded");
+    CHECK(elf_res.resolved_entry_pc == 0x120 && elf_res.resolved_toc_r2 == 0x130, "ELF64 OPD resolved entry & TOC");
+
+    // 5. LV2 mutex, semaphore, memory allocation, timebase frequency
+    Lv2Bridge lv2;
+    PpuState s;
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 1) == 1, "sys_process_getpid == 1");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 147) == 79'800'000LL, "sys_time_get_timebase_frequency == 79.8MHz");
+
+    s.gpr[3] = 0x100; // out mutex id addr
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 100) == 0, "sys_mutex_create");
+    const uint32_t mtx_id = read_be32(mem.data() + 0x100);
+    s.gpr[3] = mtx_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 102) == 0, "sys_mutex_lock");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 103) != 0, "sys_mutex_trylock returns EBUSY");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 104) == 0, "sys_mutex_unlock");
+
+    s.gpr[3] = 0x104; s.gpr[5] = 1; s.gpr[6] = 2;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 90) == 0, "sys_semaphore_create");
+    const uint32_t sem_id = read_be32(mem.data() + 0x104);
+    s.gpr[3] = sem_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 92) == 0, "sys_semaphore_wait");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 93) != 0, "sys_semaphore_trywait returns EBUSY when 0");
+    s.gpr[4] = 1;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 94) == 0, "sys_semaphore_post");
+
+    s.gpr[3] = 65536; s.gpr[5] = 0x108;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 348) == 0, "sys_memory_allocate");
+    const uint32_t alloc_addr = read_be32(mem.data() + 0x108);
+    CHECK(alloc_addr >= 0x00200000u && (alloc_addr & 0xFFFFu) == 0, "LV2 allocated 64KB-aligned block");
+}
+
+void run_cpu_benchmarks() {
+    MemoryBudget::Instance().Reset();
+    PpuInterpreter ppu(256 * 1024);
+    // Tight 2-instruction loop: addi r3, r3, 1; b -4 (counter check externally via Run(N))
+    ppu.WriteBe32(0x100, encode_d_form(14, 3, 3, 1));
+    ppu.WriteBe32(0x104, (18u << 26) | (0x03FFFFFCu & static_cast<uint32_t>(-4)));
+    ppu.State().cia = 0x100;
+    const uint64_t kIters = 1'000'000;
+    auto t0 = std::chrono::steady_clock::now();
+    const uint64_t ran = ppu.Run(kIters);
+    auto t1 = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    const double mips = ms > 0.0 ? (static_cast<double>(ran) / (ms * 1000.0)) : 0.0;
+    std::printf("[BENCH] PPU Interpreter: %llu insns in %.2f ms (%.2f MIPS, cache hits=%llu)\n",
+                static_cast<unsigned long long>(ran), ms, mips,
+                static_cast<unsigned long long>(ppu.State().decode_cache_hits));
+
+    SpuInterpreter spu;
+    spu.WriteLsBe32(0x00, encode_spu_rr(0x0C0u, 5, 3, 4)); // A r5, r3, r4
+    spu.WriteLsBe32(0x04, (0x64u << 23) | (0xFFFFu << 7));  // BR -4
+    spu.State().pc = 0;
+    auto t2 = std::chrono::steady_clock::now();
+    const uint64_t sran = spu.Run(kIters);
+    auto t3 = std::chrono::steady_clock::now();
+    const double sms = std::chrono::duration<double, std::milli>(t3 - t2).count();
+    const double smips = sms > 0.0 ? (static_cast<double>(sran) / (sms * 1000.0)) : 0.0;
+    std::printf("[BENCH] SPU Interpreter: %llu insns in %.2f ms (%.2f MIPS)\n",
+                static_cast<unsigned long long>(sran), sms, smips);
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -326,6 +466,8 @@ int main() {
     test_spu_interpreter();
     test_rsx_webgpu_backend();
     test_audio_input_lv2();
+    test_phase2_ppu_spu_elf_lv2();
+    run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

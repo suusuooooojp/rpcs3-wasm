@@ -68,6 +68,10 @@ struct PpuState {
     uint64_t decode_cache_hits = 0;
     uint64_t decode_cache_misses = 0;
 
+    // PowerPC LL/SC reservation state (LWARX/STWCX., LDARX/STDCX.)
+    bool     reservation_valid = false;
+    uint32_t reservation_addr = 0;
+
     PpuTrapReason trap_reason = PpuTrapReason::None;
     uint32_t trap_info = 0; // failing opcode or faulting address
 };
@@ -114,6 +118,7 @@ private:
     void UpdateCrFieldFloat(int field, double a, double b);
 
     bool ExecOpcode19(const PpuDecodedInsn& insn);
+    bool ExecOpcode30(const PpuDecodedInsn& insn);
     bool ExecOpcode31(const PpuDecodedInsn& insn);
     bool ExecOpcode59(const PpuDecodedInsn& insn);
     bool ExecOpcode63(const PpuDecodedInsn& insn);

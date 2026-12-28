@@ -1,7 +1,8 @@
 // Memory Monitor for rpcs3-wasm enforcing visibility into the 2,300,000,000 byte budget.
 export const MEMORY_LIMIT_BYTES = 2_300_000_000;
-export const MEMORY_WARN_BYTES = Math.floor(MEMORY_LIMIT_BYTES * 0.80); // 1,840,000,000
-export const MEMORY_EVICT_BYTES = Math.floor(MEMORY_LIMIT_BYTES * 0.90); // 2,070,000,000
+export const MEMORY_WARN_BYTES = Math.floor(MEMORY_LIMIT_BYTES * 0.80);     // 1,840,000,000
+export const MEMORY_EVICT_BYTES = Math.floor(MEMORY_LIMIT_BYTES * 0.90);    // 2,070,000,000
+export const MEMORY_THROTTLE_BYTES = Math.floor(MEMORY_LIMIT_BYTES * 0.95); // 2,185,000,000
 
 export class MemoryMonitor {
     constructor(host) {
@@ -35,6 +36,9 @@ export class MemoryMonitor {
         if (totalTracked >= MEMORY_LIMIT_BYTES) {
             status = 'CRITICAL';
             warning = 'HARD LIMIT REACHED — SAFE STOP';
+        } else if (totalTracked >= MEMORY_THROTTLE_BYTES) {
+            status = 'THROTTLE';
+            warning = '>= 95% — Throttling allocations';
         } else if (totalTracked >= MEMORY_EVICT_BYTES) {
             status = 'EVICTING';
             warning = '>= 90% — Evicting caches';

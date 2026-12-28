@@ -26,6 +26,7 @@ set(RPCS3_WASM_CORE_SOURCES
     wasm/graphics/rsx_webgpu/rsx_query.cpp
     wasm/audio/audio_bridge.cpp
     wasm/input/input_bridge.cpp
+    wasm/loader/elf_loader.cpp
     wasm/lv2/lv2_bridge.cpp
 )
 

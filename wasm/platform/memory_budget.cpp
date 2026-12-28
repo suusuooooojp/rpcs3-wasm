@@ -19,6 +19,11 @@ void MemoryBudget::Reset() {
     stop_requested_.store(false, std::memory_order_relaxed);
 }
 
+void MemoryBudget::ClearEvictionCallbacks() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    eviction_callbacks_.clear();
+}
+
 void MemoryBudget::RegisterEvictionCallback(const std::string& name, EvictionCallback cb) {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& entry : eviction_callbacks_) {
@@ -28,6 +33,14 @@ void MemoryBudget::RegisterEvictionCallback(const std::string& name, EvictionCal
         }
     }
     eviction_callbacks_.push_back({name, std::move(cb)});
+}
+
+void MemoryBudget::UnregisterEvictionCallback(const std::string& name) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    eviction_callbacks_.erase(
+        std::remove_if(eviction_callbacks_.begin(), eviction_callbacks_.end(),
+                       [&](const CallbackEntry& e) { return e.name == name; }),
+        eviction_callbacks_.end());
 }
 
 uint64_t MemoryBudget::TotalTrackedBytes() const {
@@ -40,6 +53,8 @@ void MemoryBudget::EvaluateThresholdsLocked() {
     if (total >= kMemoryLimitBytes) {
         status_.store(static_cast<uint32_t>(MemoryStatus::CriticalStop), std::memory_order_relaxed);
         stop_requested_.store(true, std::memory_order_relaxed);
+    } else if (total >= kMemoryThrottleThreshold) {
+        status_.store(static_cast<uint32_t>(MemoryStatus::Throttle95), std::memory_order_relaxed);
     } else if (total >= kMemoryEvictThreshold) {
         status_.store(static_cast<uint32_t>(MemoryStatus::Evicting90), std::memory_order_relaxed);
     } else if (total >= kMemoryWarningThreshold) {
@@ -92,9 +107,18 @@ bool MemoryBudget::TryReserve(MemoryCategory category, uint64_t bytes) {
     std::lock_guard<std::mutex> lock(mutex_);
     const size_t idx = static_cast<size_t>(category);
     const uint64_t total = bytes_[0] + bytes_[1] + bytes_[2] + bytes_[3];
-    if (total + bytes > kMemoryLimitBytes) {
+    const uint64_t projected = total + bytes;
+
+    if (projected > kMemoryLimitBytes) {
         status_.store(static_cast<uint32_t>(MemoryStatus::CriticalStop), std::memory_order_relaxed);
         stop_requested_.store(true, std::memory_order_relaxed);
+        return false;
+    }
+
+    // At 95%+, throttle non-essential cache/GPU allocations instead of pushing to OOM.
+    if (projected > kMemoryThrottleThreshold &&
+        (category == MemoryCategory::EmulatorCache || category == MemoryCategory::GpuResource)) {
+        status_.store(static_cast<uint32_t>(MemoryStatus::Throttle95), std::memory_order_relaxed);
         return false;
     }
 

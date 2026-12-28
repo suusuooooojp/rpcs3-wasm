@@ -104,6 +104,7 @@ PpuInterpreter::PpuInterpreter(uint32_t main_mem_size) {
 }
 
 PpuInterpreter::~PpuInterpreter() {
+    MemoryBudget::Instance().UnregisterEvictionCallback("ppu_decode_cache");
     if (!memory_.empty()) {
         MemoryBudget::Instance().Release(MemoryCategory::WasmLinear, memory_.size());
     }
@@ -238,6 +239,19 @@ void PpuInterpreter::UpdateCr0Signed(int64_t value) {
     UpdateCrFieldSigned(0, value, 0);
 }
 
+inline uint64_t rotl64(uint64_t v, uint32_t n) {
+    n &= 63u;
+    return n ? ((v << n) | (v >> (64u - n))) : v;
+}
+
+inline uint64_t mask64_left(uint32_t mb) {
+    return mb == 0 ? ~0ULL : (~0ULL >> mb);
+}
+
+inline uint64_t mask64_right(uint32_t me) {
+    return me == 63 ? ~0ULL : ~(~0ULL >> (me + 1u));
+}
+
 bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
     const uint32_t vop = insn.raw & 0x7FFu;
     const uint32_t vop_ma = insn.raw & 0x3Fu;
@@ -250,14 +264,66 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
         vmx_madd_f32(vd, va, vc, vb);
         return true;
     }
+    if (vop_ma == 42u) { // VSEL
+        for (int i = 0; i < 4; ++i) {
+            vd.u32[i] = (va.u32[i] & ~vc.u32[i]) | (vb.u32[i] & vc.u32[i]);
+        }
+        return true;
+    }
 
     switch (vop) {
+        case 6u: { // VCMPEQFP
+            for (int i = 0; i < 4; ++i) vd.u32[i] = (va.f32[i] == vb.f32[i]) ? 0xFFFFFFFFu : 0u;
+            return true;
+        }
         case 10u:   vmx_add_f32(vd, va, vb); return true; // VADDFP
         case 74u:   vmx_sub_f32(vd, va, vb); return true; // VSUBFP
         case 128u:  vmx_add_s32(vd, va, vb); return true; // VADDSWS
+        case 388u: { // VSLW
+            for (int i = 0; i < 4; ++i) vd.u32[i] = va.u32[i] << (vb.u32[i] & 31u);
+            return true;
+        }
+        case 652u: { // VSPLTW
+            const uint32_t lane = insn.ra & 3u;
+            const uint32_t val = vb.u32[lane];
+            for (int i = 0; i < 4; ++i) vd.u32[i] = val;
+            return true;
+        }
+        case 708u: { // VSRW
+            for (int i = 0; i < 4; ++i) vd.u32[i] = va.u32[i] >> (vb.u32[i] & 31u);
+            return true;
+        }
+        case 710u: { // VCMPGTFP
+            for (int i = 0; i < 4; ++i) vd.u32[i] = (va.f32[i] > vb.f32[i]) ? 0xFFFFFFFFu : 0u;
+            return true;
+        }
         case 1028u: vmx_and(vd, va, vb);     return true; // VAND
+        case 1034u: { // VMAXFP
+#if defined(__wasm_simd128__)
+            wasm_v128_store(vd.f32, wasm_f32x4_max(wasm_v128_load(va.f32), wasm_v128_load(vb.f32)));
+#else
+            for (int i = 0; i < 4; ++i) vd.f32[i] = va.f32[i] > vb.f32[i] ? va.f32[i] : vb.f32[i];
+#endif
+            return true;
+        }
+        case 1092u: { // VANDC
+            for (int i = 0; i < 4; ++i) vd.u32[i] = va.u32[i] & ~vb.u32[i];
+            return true;
+        }
+        case 1098u: { // VMINFP
+#if defined(__wasm_simd128__)
+            wasm_v128_store(vd.f32, wasm_f32x4_min(wasm_v128_load(va.f32), wasm_v128_load(vb.f32)));
+#else
+            for (int i = 0; i < 4; ++i) vd.f32[i] = va.f32[i] < vb.f32[i] ? va.f32[i] : vb.f32[i];
+#endif
+            return true;
+        }
         case 1156u: vmx_or(vd, va, vb);      return true; // VOR
         case 1220u: vmx_xor(vd, va, vb);     return true; // VXOR
+        case 1284u: { // VNOR
+            for (int i = 0; i < 4; ++i) vd.u32[i] = ~(va.u32[i] | vb.u32[i]);
+            return true;
+        }
         default:
             state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
             state_.trap_info = insn.raw;
@@ -266,7 +332,32 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
 }
 
 bool PpuInterpreter::ExecOpcode19(const PpuDecodedInsn& insn) {
+    auto get_cr_bit = [this](uint32_t bit) -> uint32_t {
+        return (state_.cr >> (31u - (bit & 31u))) & 1u;
+    };
+    auto set_cr_bit = [this](uint32_t bit, uint32_t val) {
+        const uint32_t shift = 31u - (bit & 31u);
+        state_.cr = (state_.cr & ~(1u << shift)) | ((val & 1u) << shift);
+    };
+
     switch (insn.xo) {
+        case 0u: { // MCRF
+            const uint32_t bf = (insn.rd >> 2) & 7u;
+            const uint32_t bfa = (insn.ra >> 2) & 7u;
+            const uint32_t src_shift = (7u - bfa) * 4u;
+            const uint32_t dst_shift = (7u - bf) * 4u;
+            const uint32_t field = (state_.cr >> src_shift) & 0xFu;
+            state_.cr = (state_.cr & ~(0xFu << dst_shift)) | (field << dst_shift);
+            return true;
+        }
+        case 33u:  set_cr_bit(insn.rd, ~(get_cr_bit(insn.ra) | get_cr_bit(insn.rb))); return true; // CRNOR
+        case 129u: set_cr_bit(insn.rd, get_cr_bit(insn.ra) & ~get_cr_bit(insn.rb)); return true; // CRANDC
+        case 193u: set_cr_bit(insn.rd, get_cr_bit(insn.ra) ^ get_cr_bit(insn.rb)); return true; // CRXOR
+        case 225u: set_cr_bit(insn.rd, ~(get_cr_bit(insn.ra) & get_cr_bit(insn.rb))); return true; // CRNAND
+        case 257u: set_cr_bit(insn.rd, get_cr_bit(insn.ra) & get_cr_bit(insn.rb)); return true; // CRAND
+        case 289u: set_cr_bit(insn.rd, ~(get_cr_bit(insn.ra) ^ get_cr_bit(insn.rb))); return true; // CREQV
+        case 417u: set_cr_bit(insn.rd, get_cr_bit(insn.ra) | ~get_cr_bit(insn.rb)); return true; // CRORC
+        case 449u: set_cr_bit(insn.rd, get_cr_bit(insn.ra) | get_cr_bit(insn.rb)); return true; // CROR
         case 16u: { // BCLR / BLR
             const uint32_t bo = insn.rd;
             const uint32_t bi = insn.ra;
@@ -275,7 +366,7 @@ bool PpuInterpreter::ExecOpcode19(const PpuDecodedInsn& insn) {
                 state_.ctr--;
                 ctr_ok = (bo & 0x2u) ? (state_.ctr == 0) : (state_.ctr != 0);
             }
-            const uint32_t cr_bit = (state_.cr >> (31u - bi)) & 1u;
+            const uint32_t cr_bit = get_cr_bit(bi);
             const bool cond_ok = (bo & 0x10u) || (cr_bit == ((bo >> 3) & 1u));
             const uint64_t next_lr = state_.cia + 4u;
             if (ctr_ok && cond_ok) {
@@ -287,7 +378,7 @@ bool PpuInterpreter::ExecOpcode19(const PpuDecodedInsn& insn) {
         case 528u: { // BCCTR / BCTR
             const uint32_t bo = insn.rd;
             const uint32_t bi = insn.ra;
-            const uint32_t cr_bit = (state_.cr >> (31u - bi)) & 1u;
+            const uint32_t cr_bit = get_cr_bit(bi);
             const bool cond_ok = (bo & 0x10u) || (cr_bit == ((bo >> 3) & 1u));
             const uint64_t next_lr = state_.cia + 4u;
             if (cond_ok) {
@@ -300,6 +391,62 @@ bool PpuInterpreter::ExecOpcode19(const PpuDecodedInsn& insn) {
             state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
             state_.trap_info = insn.raw;
             return false;
+    }
+}
+
+bool PpuInterpreter::ExecOpcode30(const PpuDecodedInsn& insn) {
+    const uint32_t raw = insn.raw;
+    const uint32_t rs = insn.rd;
+    const uint32_t ra = insn.ra;
+    const uint32_t sh = ((raw >> 11) & 0x1Fu) | (((raw >> 1) & 1u) << 5);
+    const uint32_t mb = ((raw >> 6) & 0x1Fu) | (((raw >> 5) & 1u) << 5);
+    const uint32_t xo = (raw >> 2) & 0x7u;
+    const bool rc = (raw & 1u) != 0;
+
+    switch (xo) {
+        case 0u: { // RLDICL
+            const uint64_t r = rotl64(state_.gpr[rs], sh);
+            state_.gpr[ra] = r & mask64_left(mb);
+            if (rc) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[ra]));
+            return true;
+        }
+        case 1u: { // RLDICR
+            const uint64_t r = rotl64(state_.gpr[rs], sh);
+            state_.gpr[ra] = r & mask64_right(mb);
+            if (rc) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[ra]));
+            return true;
+        }
+        case 2u: { // RLDIC
+            const uint64_t r = rotl64(state_.gpr[rs], sh);
+            state_.gpr[ra] = r & mask64_left(mb) & mask64_right(63u - sh);
+            if (rc) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[ra]));
+            return true;
+        }
+        case 3u: { // RLDIMI
+            const uint64_t r = rotl64(state_.gpr[rs], sh);
+            const uint64_t m = mask64_left(mb) & mask64_right(63u - sh);
+            state_.gpr[ra] = (r & m) | (state_.gpr[ra] & ~m);
+            if (rc) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[ra]));
+            return true;
+        }
+        default: {
+            const uint32_t xo4 = (raw >> 1) & 0xFu;
+            if (xo4 == 8u) { // RLDCL
+                const uint64_t r = rotl64(state_.gpr[rs], static_cast<uint32_t>(state_.gpr[insn.rb] & 63u));
+                state_.gpr[ra] = r & mask64_left(mb);
+                if (rc) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[ra]));
+                return true;
+            }
+            if (xo4 == 9u) { // RLDCR
+                const uint64_t r = rotl64(state_.gpr[rs], static_cast<uint32_t>(state_.gpr[insn.rb] & 63u));
+                state_.gpr[ra] = r & mask64_right(mb);
+                if (rc) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[ra]));
+                return true;
+            }
+            state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
+            state_.trap_info = raw;
+            return false;
+        }
     }
 }
 
@@ -395,6 +542,224 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
                     return false;
             }
         }
+        case 19u: { // MFCR
+            state_.gpr[insn.rd] = state_.cr;
+            return true;
+        }
+        case 20u: { // LWARX (atomic load-word and reserve)
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint32_t v = 0;
+            if (!ReadBe32(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = v;
+            state_.reservation_valid = true;
+            state_.reservation_addr = addr;
+            return true;
+        }
+        case 21u: { // LDX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint64_t v = 0;
+            if (!ReadBe64(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = v;
+            return true;
+        }
+        case 26u: { // CNTLZW
+            const uint32_t v = static_cast<uint32_t>(state_.gpr[insn.rd]);
+            state_.gpr[insn.ra] = v ? static_cast<uint64_t>(__builtin_clz(v)) : 32ULL;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 27u: { // SLD
+            const uint32_t sh = static_cast<uint32_t>(state_.gpr[insn.rb] & 0x7Fu);
+            state_.gpr[insn.ra] = (sh >= 64u) ? 0ULL : (state_.gpr[insn.rd] << sh);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 58u: { // CNTLZD
+            const uint64_t v = state_.gpr[insn.rd];
+            state_.gpr[insn.ra] = v ? static_cast<uint64_t>(__builtin_clzll(v)) : 64ULL;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 60u: { // ANDC
+            state_.gpr[insn.ra] = state_.gpr[insn.rd] & ~state_.gpr[insn.rb];
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 84u: { // LDARX (atomic load-doubleword and reserve)
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint64_t v = 0;
+            if (!ReadBe64(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = v;
+            state_.reservation_valid = true;
+            state_.reservation_addr = addr;
+            return true;
+        }
+        case 87u: { // LBZX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = memory_[addr];
+            return true;
+        }
+        case 124u: { // NOR
+            state_.gpr[insn.ra] = ~(state_.gpr[insn.rd] | state_.gpr[insn.rb]);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 144u: { // MTCRF
+            const uint32_t fxm = (insn.raw >> 12) & 0xFFu;
+            uint32_t mask = 0;
+            for (int i = 0; i < 8; ++i) {
+                if (fxm & (1u << i)) mask |= (0xFu << (i * 4));
+            }
+            state_.cr = (state_.cr & ~mask) | (static_cast<uint32_t>(state_.gpr[insn.rd]) & mask);
+            return true;
+        }
+        case 149u: { // STDX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (!WriteBe64(addr, state_.gpr[insn.rd])) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            return true;
+        }
+        case 150u: { // STWCX. (atomic store-word conditional)
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint32_t cr0 = (state_.xer & 0x80000000u) ? 0x1u : 0x0u;
+            if (state_.reservation_valid && state_.reservation_addr == addr) {
+                if (!WriteBe32(addr, static_cast<uint32_t>(state_.gpr[insn.rd]))) {
+                    state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false;
+                }
+                cr0 |= 0x2u; // EQ = 1 (store succeeded)
+            }
+            state_.reservation_valid = false;
+            state_.cr = (state_.cr & 0x0FFFFFFFu) | (cr0 << 28);
+            return true;
+        }
+        case 214u: { // STDCX. (atomic store-doubleword conditional)
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint32_t cr0 = (state_.xer & 0x80000000u) ? 0x1u : 0x0u;
+            if (state_.reservation_valid && state_.reservation_addr == addr) {
+                if (!WriteBe64(addr, state_.gpr[insn.rd])) {
+                    state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false;
+                }
+                cr0 |= 0x2u;
+            }
+            state_.reservation_valid = false;
+            state_.cr = (state_.cr & 0x0FFFFFFFu) | (cr0 << 28);
+            return true;
+        }
+        case 215u: { // STBX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            memory_[addr] = static_cast<uint8_t>(state_.gpr[insn.rd] & 0xFFu);
+            return true;
+        }
+        case 279u: { // LHZX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = read_be16(memory_.data() + addr);
+            return true;
+        }
+        case 284u: { // EQV
+            state_.gpr[insn.ra] = ~(state_.gpr[insn.rd] ^ state_.gpr[insn.rb]);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 343u: { // LHAX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(read_be16(memory_.data() + addr))));
+            return true;
+        }
+        case 407u: { // STHX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be16(memory_.data() + addr, static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu));
+            return true;
+        }
+        case 412u: { // ORC
+            state_.gpr[insn.ra] = state_.gpr[insn.rd] | ~state_.gpr[insn.rb];
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 476u: { // NAND
+            state_.gpr[insn.ra] = ~(state_.gpr[insn.rd] & state_.gpr[insn.rb]);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 534u: { // LWBRX (byte-reversed 32-bit load)
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint32_t v = 0;
+            if (!ReadBe32(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = bswap32(v);
+            return true;
+        }
+        case 539u: { // SRD
+            const uint32_t sh = static_cast<uint32_t>(state_.gpr[insn.rb] & 0x7Fu);
+            state_.gpr[insn.ra] = (sh >= 64u) ? 0ULL : (state_.gpr[insn.rd] >> sh);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 662u: { // STWBRX (byte-reversed 32-bit store)
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (!WriteBe32(addr, bswap32(static_cast<uint32_t>(state_.gpr[insn.rd])))) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            return true;
+        }
+        case 790u: { // LHBRX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.gpr[insn.rd] = bswap16(read_be16(memory_.data() + addr));
+            return true;
+        }
+        case 792u: { // SRAW
+            const int32_t s = static_cast<int32_t>(state_.gpr[insn.rd]);
+            const uint32_t sh = static_cast<uint32_t>(state_.gpr[insn.rb] & 0x3Fu);
+            const int32_t r = (sh >= 32u) ? (s < 0 ? -1 : 0) : (s >> sh);
+            state_.gpr[insn.ra] = static_cast<uint64_t>(static_cast<int64_t>(r));
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
+        case 824u: { // SRAWI
+            const int32_t s = static_cast<int32_t>(state_.gpr[insn.rd]);
+            const uint32_t sh = insn.rb;
+            const int32_t r = s >> sh;
+            state_.gpr[insn.ra] = static_cast<uint64_t>(static_cast<int64_t>(r));
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
+        case 918u: { // STHBRX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be16(memory_.data() + addr, bswap16(static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu)));
+            return true;
+        }
+        case 922u: { // EXTSH
+            state_.gpr[insn.ra] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(state_.gpr[insn.rd])));
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 954u: { // EXTSB
+            state_.gpr[insn.ra] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int8_t>(state_.gpr[insn.rd])));
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
+        case 986u: { // EXTSW
+            state_.gpr[insn.ra] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(state_.gpr[insn.rd])));
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            return true;
+        }
         case 4u: { // TW
             state_.trap_reason = PpuTrapReason::TrapInstruction;
             state_.trap_info = insn.raw;
@@ -405,6 +770,38 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
     }
 
     switch (xo9) {
+        case 8u: { // SUBFC
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t b = state_.gpr[insn.rb];
+            state_.gpr[insn.rd] = b - a;
+            if (b >= a) state_.xer |= 0x20000000u; else state_.xer &= ~0x20000000u;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 11u: { // MULHWU
+            const uint64_t a = static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint64_t b = static_cast<uint32_t>(state_.gpr[insn.rb]);
+            state_.gpr[insn.rd] = (a * b) >> 32;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 75u: { // MULHW
+            const int64_t a = static_cast<int32_t>(state_.gpr[insn.ra]);
+            const int64_t b = static_cast<int32_t>(state_.gpr[insn.rb]);
+            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>((a * b) >> 32)));
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 104u: { // NEG
+            state_.gpr[insn.rd] = 0ULL - state_.gpr[insn.ra];
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 233u: { // MULLD
+            state_.gpr[insn.rd] = state_.gpr[insn.ra] * state_.gpr[insn.rb];
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
         case 266u: { // ADD
             state_.gpr[insn.rd] = state_.gpr[insn.ra] + state_.gpr[insn.rb];
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
@@ -432,6 +829,27 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
+        case 457u: { // DIVDU
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t b = state_.gpr[insn.rb];
+            if (b != 0) state_.gpr[insn.rd] = a / b;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 459u: { // DIVWU
+            const uint32_t a = static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t b = static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (b != 0) state_.gpr[insn.rd] = a / b;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 489u: { // DIVD
+            const int64_t a = static_cast<int64_t>(state_.gpr[insn.ra]);
+            const int64_t b = static_cast<int64_t>(state_.gpr[insn.rb]);
+            if (b != 0 && !(a == INT64_MIN && b == -1)) state_.gpr[insn.rd] = static_cast<uint64_t>(a / b);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
         case 491u: { // DIVW
             const int32_t a = static_cast<int32_t>(state_.gpr[insn.ra]);
             const int32_t b = static_cast<int32_t>(state_.gpr[insn.rb]);
@@ -454,8 +872,12 @@ bool PpuInterpreter::ExecOpcode59(const PpuDecodedInsn& insn) {
         case 18u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] / state_.fpr[insn.rb]); return true; // FDIVS
         case 20u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] - state_.fpr[insn.rb]); return true; // FSUBS
         case 21u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] + state_.fpr[insn.rb]); return true; // FADDS
+        case 22u: state_.fpr[insn.rd] = static_cast<float>(std::sqrt(state_.fpr[insn.rb])); return true; // FSQRTS
         case 25u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] * state_.fpr[insn.rc]); return true; // FMULS
+        case 28u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] * state_.fpr[insn.rc] - state_.fpr[insn.rb]); return true; // FMSUBS
         case 29u: state_.fpr[insn.rd] = static_cast<float>(state_.fpr[insn.ra] * state_.fpr[insn.rc] + state_.fpr[insn.rb]); return true; // FMADDS
+        case 30u: state_.fpr[insn.rd] = static_cast<float>(-(state_.fpr[insn.ra] * state_.fpr[insn.rc] - state_.fpr[insn.rb])); return true; // FNMSUBS
+        case 31u: state_.fpr[insn.rd] = static_cast<float>(-(state_.fpr[insn.ra] * state_.fpr[insn.rc] + state_.fpr[insn.rb])); return true; // FNMADDS
         default:
             state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
             state_.trap_info = insn.raw;
@@ -466,13 +888,47 @@ bool PpuInterpreter::ExecOpcode59(const PpuDecodedInsn& insn) {
 bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
     const uint32_t xo5 = (insn.raw >> 1) & 0x1Fu;
     switch (insn.xo) {
-        case 0u: { // FCMPU
+        case 0u:  // FCMPU
+        case 32u: { // FCMPO
             const int field = (insn.rd >> 2) & 7;
             UpdateCrFieldFloat(field, state_.fpr[insn.ra], state_.fpr[insn.rb]);
             return true;
         }
+        case 12u: { // FRSP
+            state_.fpr[insn.rd] = static_cast<double>(static_cast<float>(state_.fpr[insn.rb]));
+            return true;
+        }
+        case 15u: { // FCTIWZ
+            const int32_t iv = static_cast<int32_t>(std::trunc(state_.fpr[insn.rb]));
+            uint64_t bits = static_cast<uint32_t>(iv);
+            std::memcpy(&state_.fpr[insn.rd], &bits, sizeof(bits));
+            return true;
+        }
+        case 40u: { // FNEG
+            state_.fpr[insn.rd] = -state_.fpr[insn.rb];
+            return true;
+        }
         case 72u: { // FMR
             state_.fpr[insn.rd] = state_.fpr[insn.rb];
+            return true;
+        }
+        case 136u: { // FNABS
+            state_.fpr[insn.rd] = -std::fabs(state_.fpr[insn.rb]);
+            return true;
+        }
+        case 264u: { // FABS
+            state_.fpr[insn.rd] = std::fabs(state_.fpr[insn.rb]);
+            return true;
+        }
+        case 815u: { // FCTIDZ
+            const int64_t iv = static_cast<int64_t>(std::trunc(state_.fpr[insn.rb]));
+            std::memcpy(&state_.fpr[insn.rd], &iv, sizeof(iv));
+            return true;
+        }
+        case 846u: { // FCFID
+            int64_t iv = 0;
+            std::memcpy(&iv, &state_.fpr[insn.rb], sizeof(iv));
+            state_.fpr[insn.rd] = static_cast<double>(iv);
             return true;
         }
         default:
@@ -482,8 +938,13 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
         case 18u: state_.fpr[insn.rd] = state_.fpr[insn.ra] / state_.fpr[insn.rb]; return true; // FDIV
         case 20u: state_.fpr[insn.rd] = state_.fpr[insn.ra] - state_.fpr[insn.rb]; return true; // FSUB
         case 21u: state_.fpr[insn.rd] = state_.fpr[insn.ra] + state_.fpr[insn.rb]; return true; // FADD
+        case 22u: state_.fpr[insn.rd] = std::sqrt(state_.fpr[insn.rb]); return true; // FSQRT
+        case 23u: state_.fpr[insn.rd] = (state_.fpr[insn.ra] >= 0.0) ? state_.fpr[insn.rc] : state_.fpr[insn.rb]; return true; // FSEL
         case 25u: state_.fpr[insn.rd] = state_.fpr[insn.ra] * state_.fpr[insn.rc]; return true; // FMUL
+        case 28u: state_.fpr[insn.rd] = std::fma(state_.fpr[insn.ra], state_.fpr[insn.rc], -state_.fpr[insn.rb]); return true; // FMSUB
         case 29u: state_.fpr[insn.rd] = std::fma(state_.fpr[insn.ra], state_.fpr[insn.rc], state_.fpr[insn.rb]); return true; // FMADD
+        case 30u: state_.fpr[insn.rd] = -std::fma(state_.fpr[insn.ra], state_.fpr[insn.rc], -state_.fpr[insn.rb]); return true; // FNMSUB
+        case 31u: state_.fpr[insn.rd] = -std::fma(state_.fpr[insn.ra], state_.fpr[insn.rc], state_.fpr[insn.rb]); return true; // FNMADD
         default:
             state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
             state_.trap_info = insn.raw;
@@ -525,6 +986,13 @@ bool PpuInterpreter::Step() {
             state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(state_.gpr[insn.ra]) * static_cast<int64_t>(insn.simm));
             break;
         }
+        case 8u: { // SUBFIC
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t imm = static_cast<uint64_t>(static_cast<int64_t>(insn.simm));
+            state_.gpr[insn.rd] = imm - a;
+            if (imm >= a) state_.xer |= 0x20000000u; else state_.xer &= ~0x20000000u;
+            break;
+        }
         case 10u: { // CMPLI
             const int field = (insn.rd >> 2) & 7;
             const bool l = (insn.rd & 1u) != 0;
@@ -537,6 +1005,21 @@ bool PpuInterpreter::Step() {
             const bool l = (insn.rd & 1u) != 0;
             if (l) UpdateCrFieldSigned(field, static_cast<int64_t>(state_.gpr[insn.ra]), insn.simm);
             else UpdateCrFieldSigned(field, static_cast<int32_t>(state_.gpr[insn.ra]), insn.simm);
+            break;
+        }
+        case 12u: { // ADDIC
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t r = a + static_cast<uint64_t>(static_cast<int64_t>(insn.simm));
+            state_.gpr[insn.rd] = r;
+            if (r < a) state_.xer |= 0x20000000u; else state_.xer &= ~0x20000000u;
+            break;
+        }
+        case 13u: { // ADDIC.
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t r = a + static_cast<uint64_t>(static_cast<int64_t>(insn.simm));
+            state_.gpr[insn.rd] = r;
+            if (r < a) state_.xer |= 0x20000000u; else state_.xer &= ~0x20000000u;
+            UpdateCr0Signed(static_cast<int64_t>(r));
             break;
         }
         case 14u: { // ADDI / LI
@@ -586,8 +1069,22 @@ bool PpuInterpreter::Step() {
         case 19u:
             ok = ExecOpcode19(insn);
             break;
+        case 20u: { // RLWIMI
+            const uint32_t r = rotl32(static_cast<uint32_t>(state_.gpr[insn.rd]), insn.rb);
+            const uint32_t m = build_mask32(insn.rc, insn.me);
+            state_.gpr[insn.ra] = (r & m) | (static_cast<uint32_t>(state_.gpr[insn.ra]) & ~m);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            break;
+        }
         case 21u: { // RLWINM
             const uint32_t r = rotl32(static_cast<uint32_t>(state_.gpr[insn.rd]), insn.rb);
+            const uint32_t m = build_mask32(insn.rc, insn.me);
+            state_.gpr[insn.ra] = r & m;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            break;
+        }
+        case 23u: { // RLWNM
+            const uint32_t r = rotl32(static_cast<uint32_t>(state_.gpr[insn.rd]), static_cast<uint32_t>(state_.gpr[insn.rb] & 31u));
             const uint32_t m = build_mask32(insn.rc, insn.me);
             state_.gpr[insn.ra] = r & m;
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
@@ -602,9 +1099,19 @@ bool PpuInterpreter::Step() {
         case 26u: // XORI
             state_.gpr[insn.ra] = state_.gpr[insn.rd] ^ insn.uimm;
             break;
+        case 27u: // XORIS
+            state_.gpr[insn.ra] = state_.gpr[insn.rd] ^ (static_cast<uint64_t>(insn.uimm) << 16);
+            break;
         case 28u: // ANDI.
             state_.gpr[insn.ra] = state_.gpr[insn.rd] & insn.uimm;
             UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            break;
+        case 29u: // ANDIS.
+            state_.gpr[insn.ra] = state_.gpr[insn.rd] & (static_cast<uint64_t>(insn.uimm) << 16);
+            UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.ra]));
+            break;
+        case 30u:
+            ok = ExecOpcode30(insn);
             break;
         case 31u:
             ok = ExecOpcode31(insn);
@@ -617,11 +1124,26 @@ bool PpuInterpreter::Step() {
             state_.gpr[insn.rd] = v;
             break;
         }
+        case 33u: { // LWZU
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(insn.simm);
+            uint32_t v = 0;
+            if (!ReadBe32(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.gpr[insn.rd] = v;
+            state_.gpr[insn.ra] = addr;
+            break;
+        }
         case 34u: { // LBZ
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
             if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
             state_.gpr[insn.rd] = memory_[addr];
+            break;
+        }
+        case 35u: { // LBZU
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(insn.simm);
+            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.gpr[insn.rd] = memory_[addr];
+            state_.gpr[insn.ra] = addr;
             break;
         }
         case 36u: { // STW
@@ -630,11 +1152,31 @@ bool PpuInterpreter::Step() {
             if (!WriteBe32(addr, static_cast<uint32_t>(state_.gpr[insn.rd]))) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; }
             break;
         }
+        case 37u: { // STWU
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(insn.simm);
+            if (!WriteBe32(addr, static_cast<uint32_t>(state_.gpr[insn.rd]))) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.gpr[insn.ra] = addr;
+            break;
+        }
         case 38u: { // STB
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
             if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
             memory_[addr] = static_cast<uint8_t>(state_.gpr[insn.rd] & 0xFFu);
+            break;
+        }
+        case 39u: { // STBU
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(insn.simm);
+            if (addr >= memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            memory_[addr] = static_cast<uint8_t>(state_.gpr[insn.rd] & 0xFFu);
+            state_.gpr[insn.ra] = addr;
+            break;
+        }
+        case 42u: { // LHA
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(insn.simm);
+            if (addr + 2 > memory_.size()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; ok = false; break; }
+            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int16_t>(read_be16(memory_.data() + addr))));
             break;
         }
         case 40u: { // LHZ

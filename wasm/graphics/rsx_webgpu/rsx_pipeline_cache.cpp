@@ -31,6 +31,7 @@ RsxPipelineCache::RsxPipelineCache() {
 }
 
 RsxPipelineCache::~RsxPipelineCache() {
+    MemoryBudget::Instance().UnregisterEvictionCallback("rsx_pipeline_cache");
     Clear();
 }
 

@@ -201,9 +201,38 @@ bool SpuInterpreter::Step() {
 
     bool handled = true;
 
-    // 4-bit opcode (RRR format): FMA
+    // 4-bit opcode (RRR format): FMA, FNMS, FMS, SELB, SHUFB
     if (op4 == 0xCu) { // FMA rt, ra, rb, rc
         spu_fma_f32(state_.gpr[rt_rrr], state_.gpr[ra], state_.gpr[rb], state_.gpr[rc_rrr]);
+    } else if (op4 == 0xDu) { // FNMS rt, ra, rb, rc -> rc - ra * rb
+        const auto& va = state_.gpr[ra];
+        const auto& vb = state_.gpr[rb];
+        const auto& vc = state_.gpr[rc_rrr];
+        for (int i = 0; i < 4; ++i) state_.gpr[rt_rrr].f32[i] = vc.f32[i] - (va.f32[i] * vb.f32[i]);
+    } else if (op4 == 0xEu) { // FMS rt, ra, rb, rc -> ra * rb - rc
+        const auto& va = state_.gpr[ra];
+        const auto& vb = state_.gpr[rb];
+        const auto& vc = state_.gpr[rc_rrr];
+        for (int i = 0; i < 4; ++i) state_.gpr[rt_rrr].f32[i] = (va.f32[i] * vb.f32[i]) - vc.f32[i];
+    } else if (op4 == 0x8u) { // SELB rt, ra, rb, rc -> (rc & rb) | (~rc & ra)
+        const auto& va = state_.gpr[ra];
+        const auto& vb = state_.gpr[rb];
+        const auto& vc = state_.gpr[rc_rrr];
+        for (int i = 0; i < 4; ++i) state_.gpr[rt_rrr].u32[i] = (vc.u32[i] & vb.u32[i]) | (~vc.u32[i] & va.u32[i]);
+    } else if (op4 == 0xBu) { // SHUFB rt, ra, rb, rc (16-byte permute)
+        const auto& va = state_.gpr[ra];
+        const auto& vb = state_.gpr[rb];
+        const auto& vc = state_.gpr[rc_rrr];
+        V128 res;
+        for (int i = 0; i < 16; ++i) {
+            const uint8_t sel = vc.u8[i];
+            if ((sel & 0xC0u) == 0xC0u) res.u8[i] = 0x80u;
+            else if ((sel & 0xE0u) == 0xA0u) res.u8[i] = 0xFFu;
+            else if ((sel & 0xE0u) == 0x80u) res.u8[i] = 0x00u;
+            else if (sel & 0x10u) res.u8[i] = vb.u8[sel & 0x0Fu];
+            else res.u8[i] = va.u8[sel & 0x0Fu];
+        }
+        state_.gpr[rt_rrr] = res;
     } else if (op7 == 0x21u) { // ILA (18-bit unsigned)
         const uint32_t imm = (raw >> 7) & 0x3FFFFu;
         for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = imm;
@@ -213,6 +242,18 @@ bool SpuInterpreter::Step() {
     } else if (op8 == 0x0Cu) { // SFI
         const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
         for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = static_cast<uint32_t>(imm) - state_.gpr[ra].u32[i];
+    } else if (op8 == 0x74u) { // MPYI
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].s32[i] = static_cast<int16_t>(state_.gpr[ra].u32[i]) * imm;
+    } else if (op8 == 0x7Cu) { // CEQI
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].s32[i] == imm) ? 0xFFFFFFFFu : 0u;
+    } else if (op8 == 0x4Cu) { // CGTI
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].s32[i] > imm) ? 0xFFFFFFFFu : 0u;
+    } else if (op8 == 0x5Cu) { // CLGTI
+        const uint32_t imm = static_cast<uint32_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].u32[i] > imm) ? 0xFFFFFFFFu : 0u;
     } else if (op8 == 0x34u) { // LQD
         const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10) << 4;
         const uint32_t addr = (state_.gpr[ra].u32[0] + static_cast<uint32_t>(imm)) & (kSpuLsMask & ~0xFu);
@@ -261,6 +302,153 @@ bool SpuInterpreter::Step() {
             case 0x0C1u: spu_and(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]);     break; // AND
             case 0x041u: spu_or(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]);      break; // OR
             case 0x241u: spu_xor(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]);     break; // XOR
+            case 0x2C1u: { // ANDC
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] & ~state_.gpr[rb].u32[i];
+                break;
+            }
+            case 0x249u: { // ORC
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] | ~state_.gpr[rb].u32[i];
+                break;
+            }
+            case 0x0C9u: { // NAND
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = ~(state_.gpr[ra].u32[i] & state_.gpr[rb].u32[i]);
+                break;
+            }
+            case 0x049u: { // NOR
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = ~(state_.gpr[ra].u32[i] | state_.gpr[rb].u32[i]);
+                break;
+            }
+            case 0x248u: { // EQV
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = ~(state_.gpr[ra].u32[i] ^ state_.gpr[rb].u32[i]);
+                break;
+            }
+            case 0x2A5u: { // CLZ
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t v = state_.gpr[ra].u32[i];
+                    state_.gpr[rt].u32[i] = v ? static_cast<uint32_t>(__builtin_clz(v)) : 32u;
+                }
+                break;
+            }
+            case 0x05Bu: { // SHL
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t sh = state_.gpr[rb].u32[i] & 0x3Fu;
+                    state_.gpr[rt].u32[i] = (sh >= 32u) ? 0u : (state_.gpr[ra].u32[i] << sh);
+                }
+                break;
+            }
+            case 0x07Bu: { // SHLI
+                const uint32_t sh = rb & 0x3Fu;
+                for (int i = 0; i < 4; ++i) {
+                    state_.gpr[rt].u32[i] = (sh >= 32u) ? 0u : (state_.gpr[ra].u32[i] << sh);
+                }
+                break;
+            }
+            case 0x058u: { // ROT
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t sh = state_.gpr[rb].u32[i] & 31u;
+                    const uint32_t v = state_.gpr[ra].u32[i];
+                    state_.gpr[rt].u32[i] = sh ? ((v << sh) | (v >> (32u - sh))) : v;
+                }
+                break;
+            }
+            case 0x078u: { // ROTI
+                const uint32_t sh = rb & 31u;
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t v = state_.gpr[ra].u32[i];
+                    state_.gpr[rt].u32[i] = sh ? ((v << sh) | (v >> (32u - sh))) : v;
+                }
+                break;
+            }
+            case 0x059u: { // ROTM (logical shift right by negated count)
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t sh = (0u - state_.gpr[rb].u32[i]) & 0x3Fu;
+                    state_.gpr[rt].u32[i] = (sh >= 32u) ? 0u : (state_.gpr[ra].u32[i] >> sh);
+                }
+                break;
+            }
+            case 0x079u: { // ROTMI
+                const uint32_t sh = (0u - sign_extend(rb, 7)) & 0x3Fu;
+                for (int i = 0; i < 4; ++i) {
+                    state_.gpr[rt].u32[i] = (sh >= 32u) ? 0u : (state_.gpr[ra].u32[i] >> sh);
+                }
+                break;
+            }
+            case 0x1DFu: { // SHLQBY
+                const uint32_t sh = state_.gpr[rb].u32[0] & 0x1Fu;
+                V128 res;
+                if (sh < 16u) {
+                    for (uint32_t i = 0; i < 16u - sh; ++i) res.u8[i] = state_.gpr[ra].u8[i + sh];
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1FFu: { // SHLQBYI
+                const uint32_t sh = rb & 0x1Fu;
+                V128 res;
+                if (sh < 16u) {
+                    for (uint32_t i = 0; i < 16u - sh; ++i) res.u8[i] = state_.gpr[ra].u8[i + sh];
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1DCu: { // ROTQBY
+                const uint32_t sh = state_.gpr[rb].u32[0] & 0x0Fu;
+                V128 res;
+                for (uint32_t i = 0; i < 16u; ++i) res.u8[i] = state_.gpr[ra].u8[(i + sh) & 0x0Fu];
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1FCu: { // ROTQBYI
+                const uint32_t sh = rb & 0x0Fu;
+                V128 res;
+                for (uint32_t i = 0; i < 16u; ++i) res.u8[i] = state_.gpr[ra].u8[(i + sh) & 0x0Fu];
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x3C0u: { // CEQ
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].u32[i] == state_.gpr[rb].u32[i]) ? 0xFFFFFFFFu : 0u;
+                break;
+            }
+            case 0x240u: { // CGT
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].s32[i] > state_.gpr[rb].s32[i]) ? 0xFFFFFFFFu : 0u;
+                break;
+            }
+            case 0x2C0u: { // CLGT
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].u32[i] > state_.gpr[rb].u32[i]) ? 0xFFFFFFFFu : 0u;
+                break;
+            }
+            case 0x3C2u: { // FCEQ
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].f32[i] == state_.gpr[rb].f32[i]) ? 0xFFFFFFFFu : 0u;
+                break;
+            }
+            case 0x2C2u: { // FCGT
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].f32[i] > state_.gpr[rb].f32[i]) ? 0xFFFFFFFFu : 0u;
+                break;
+            }
+            case 0x3C4u: { // MPY
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].s32[i] = static_cast<int16_t>(state_.gpr[ra].u32[i]) * static_cast<int16_t>(state_.gpr[rb].u32[i]);
+                break;
+            }
+            case 0x3CCu: { // MPYU
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].u32[i] & 0xFFFFu) * (state_.gpr[rb].u32[i] & 0xFFFFu);
+                break;
+            }
+            case 0x3C5u: { // MPYH
+                for (int i = 0; i < 4; ++i) {
+                    const int32_t hi = static_cast<int16_t>(state_.gpr[ra].u32[i] >> 16);
+                    const int32_t lo = static_cast<int16_t>(state_.gpr[rb].u32[i] & 0xFFFFu);
+                    state_.gpr[rt].s32[i] = (hi * lo) << 16;
+                }
+                break;
+            }
+            case 0x1B8u: { // FREST
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].f32[i] = 1.0f / state_.gpr[ra].f32[i];
+                break;
+            }
+            case 0x1B9u: { // FRSQEST
+                for (int i = 0; i < 4; ++i) state_.gpr[rt].f32[i] = 1.0f / __builtin_sqrtf(state_.gpr[ra].f32[i] < 0.0f ? -state_.gpr[ra].f32[i] : state_.gpr[ra].f32[i]);
+                break;
+            }
             case 0x2C4u: spu_add_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FA
             case 0x2C5u: spu_sub_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FS
             case 0x2C6u: spu_mul_f32(state_.gpr[rt], state_.gpr[ra], state_.gpr[rb]); break; // FM
@@ -278,6 +466,14 @@ bool SpuInterpreter::Step() {
                 state_.npc = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
                 break;
             }
+            case 0x00Fu: { // RCHCNT
+                uint32_t cnt = 0;
+                if (ra == 24u) cnt = state_.mfc_tag_status ? 1u : 0u;
+                else if (ra == 0u) cnt = state_.event_status ? 1u : 0u;
+                state_.gpr[rt] = V128{};
+                state_.gpr[rt].u32[0] = cnt;
+                break;
+            }
             case 0x00Du: { // RDCH
                 uint32_t val = 0;
                 switch (ra) {
@@ -292,6 +488,7 @@ bool SpuInterpreter::Step() {
             case 0x10Du: { // WRCH
                 const uint32_t val = state_.gpr[rt].u32[0];
                 switch (ra) {
+                    case 2u:  state_.event_status &= ~val; break; // SPU_WrEventAck
                     case 16u: state_.mfc_lsa = val; break;
                     case 17u: state_.mfc_ea_high = val; break;
                     case 18u: state_.mfc_ea_low = val; break;

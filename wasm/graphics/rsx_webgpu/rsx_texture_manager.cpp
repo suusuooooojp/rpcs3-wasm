@@ -15,6 +15,7 @@ RsxTextureManager::RsxTextureManager() {
 }
 
 RsxTextureManager::~RsxTextureManager() {
+    MemoryBudget::Instance().UnregisterEvictionCallback("rsx_texture_cache");
     Clear();
 }
 

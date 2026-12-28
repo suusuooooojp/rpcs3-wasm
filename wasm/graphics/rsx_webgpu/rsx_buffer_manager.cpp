@@ -14,6 +14,7 @@ RsxBufferManager::RsxBufferManager() {
 }
 
 RsxBufferManager::~RsxBufferManager() {
+    MemoryBudget::Instance().UnregisterEvictionCallback("rsx_buffer_pool");
     Clear();
 }
 

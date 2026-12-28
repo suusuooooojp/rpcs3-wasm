@@ -10,9 +10,10 @@
 namespace rpcs3_wasm {
 
 // Application-managed memory budget ceiling: 2.3 GB (decimal, per specification)
-inline constexpr uint64_t kMemoryLimitBytes       = 2'300'000'000ULL;
-inline constexpr uint64_t kMemoryWarningThreshold = (kMemoryLimitBytes * 80ULL) / 100ULL; // 1,840,000,000
-inline constexpr uint64_t kMemoryEvictThreshold   = (kMemoryLimitBytes * 90ULL) / 100ULL; // 2,070,000,000
+inline constexpr uint64_t kMemoryLimitBytes        = 2'300'000'000ULL;
+inline constexpr uint64_t kMemoryWarningThreshold  = (kMemoryLimitBytes * 80ULL) / 100ULL; // 1,840,000,000
+inline constexpr uint64_t kMemoryEvictThreshold    = (kMemoryLimitBytes * 90ULL) / 100ULL; // 2,070,000,000
+inline constexpr uint64_t kMemoryThrottleThreshold = (kMemoryLimitBytes * 95ULL) / 100ULL; // 2,185,000,000
 
 // Sub-budget caps inside WASM linear memory / GPU / caches
 inline constexpr uint64_t kWasmInitialMemoryBytes = 64ULL * 1024ULL * 1024ULL;   // 64 MiB
@@ -32,7 +33,8 @@ enum class MemoryStatus : uint32_t {
     Normal = 0,
     Warning80 = 1,
     Evicting90 = 2,
-    CriticalStop = 3
+    Throttle95 = 3,
+    CriticalStop = 4
 };
 
 struct MemorySnapshot {
@@ -57,9 +59,11 @@ public:
     static MemoryBudget& Instance();
 
     void Reset();
+    void ClearEvictionCallbacks();
 
     // Register a cache/resource eviction callback invoked when utilization reaches 90%.
     void RegisterEvictionCallback(const std::string& name, EvictionCallback cb);
+    void UnregisterEvictionCallback(const std::string& name);
 
     // Attempt to reserve bytes in a given category. Returns false if doing so
     // would exceed kMemoryLimitBytes even after eviction attempts.
