@@ -1574,6 +1574,87 @@ static void test_phase16_lmw_stmw_and_spu_carry() {
     CHECK(s.State().gpr[11].u32[0] == 2u, "P16 SPU BG+SFX borrow propagation");
 }
 
+static void test_phase17_div_overflow_and_spu_qshift() {
+    auto ppc_xo = [](uint32_t rt, uint32_t ra, uint32_t rb, uint32_t xo) -> uint32_t {
+        return (31u << 26) | ((rt & 31u) << 21) | ((ra & 31u) << 16) | ((rb & 31u) << 11) | ((xo & 1023u) << 1);
+    };
+    auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return ((op11 & 0x7FFu) << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+
+    // 1. PPU DIVWO / DIVDO overflow & sticky XER[SO]
+    {
+        PpuInterpreter ppu(64u * 1024u);
+        auto& s = ppu.State();
+
+        uint32_t pc = 0x00;
+        const uint32_t prog[] = {
+            ppc_xo(3, 1, 2, 491u | 512u), // DIVWO r3, r1, r2 (INT32_MIN / -1 -> OV|SO)
+            ppc_xo(4, 5, 6, 491u | 512u), // DIVWO r4, r5, r6 (20 / 4 -> clears OV, keeps SO sticky)
+            ppc_xo(7, 8, 9, 489u | 512u), // DIVDO r7, r8, r9 (INT64_MIN / -1 -> OV|SO)
+            ppc_xo(10, 5, 11, 459u | 512u), // DIVWUO r10, r5, r11 (div by 0 -> OV|SO)
+        };
+        for (uint32_t insn : prog) {
+            ppu.WriteBe32(pc, insn);
+            pc += 4;
+        }
+        s.gpr[1] = static_cast<uint64_t>(static_cast<int64_t>(INT32_MIN));
+        s.gpr[2] = static_cast<uint64_t>(static_cast<int64_t>(-1));
+        s.gpr[5] = 20;
+        s.gpr[6] = 4;
+        s.gpr[8] = static_cast<uint64_t>(INT64_MIN);
+        s.gpr[9] = static_cast<uint64_t>(-1);
+        s.gpr[11] = 0;
+
+        CHECK(ppu.Step(), "P17 PPU DIVWO INT32_MIN/-1 executes");
+        CHECK((s.xer & 0xC0000000u) == 0xC0000000u, "P17 PPU DIVWO sets XER[OV] and XER[SO]");
+        CHECK(ppu.Step(), "P17 PPU DIVWO normal div executes");
+        CHECK(s.gpr[4] == 5 && (s.xer & 0xC0000000u) == 0x80000000u, "P17 PPU DIVWO clears OV while keeping SO sticky");
+        s.xer = 0;
+        CHECK(ppu.Step(), "P17 PPU DIVDO INT64_MIN/-1 executes");
+        CHECK((s.xer & 0xC0000000u) == 0xC0000000u, "P17 PPU DIVDO sets XER[OV] and XER[SO]");
+        s.xer = 0;
+        CHECK(ppu.Step(), "P17 PPU DIVWUO div-by-zero executes");
+        CHECK((s.xer & 0xC0000000u) == 0xC0000000u, "P17 PPU DIVWUO div-by-zero sets XER[OV] and XER[SO]");
+    }
+
+    // 2. SPU quadword bit/byte shifts & rotates (ROTQBYBI, ROTQMBYBI, SHLQBYBI, ROTQBI, SHLQBI, ROTQBII)
+    {
+        SpuInterpreter spu;
+        auto& s = spu.State();
+        V128 src{};
+        for (int i = 0; i < 16; ++i) src.u8[i] = static_cast<uint8_t>(0x10 + i);
+        s.gpr[1] = src;
+        s.gpr[2].u32[0] = 2u << 3; // 2 bytes in bit-shift field
+        s.gpr[3].u32[0] = 3u;      // 3 bits
+
+        const uint32_t prog[] = {
+            spu_rr(0x1CCu, 2, 1, 10), // ROTQBYBI r10, r1, r2 (rotate left by 2 bytes)
+            spu_rr(0x1CDu, 2, 1, 11), // ROTQMBYBI r11, r1, r2 (0-2 = 30 -> 0s)
+            spu_rr(0x1CFu, 2, 1, 12), // SHLQBYBI r12, r1, r2 (shift left by 2 bytes)
+            spu_rr(0x1D8u, 3, 1, 13), // ROTQBI r13, r1, r3 (rotate left by 3 bits)
+            spu_rr(0x1DBu, 3, 1, 14), // SHLQBI r14, r1, r3 (shift left by 3 bits)
+            spu_rr(0x1F8u, 3, 1, 15), // ROTQBII r15, r1, 3
+        };
+        uint32_t pc = 0x00;
+        for (uint32_t insn : prog) {
+            spu.WriteLsBe32(pc, insn);
+            pc += 4;
+        }
+        for (int i = 0; i < 6; ++i) CHECK(spu.Step(), "P17 SPU qshift step succeeds");
+
+        CHECK(s.gpr[10].u8[0] == 0x1E && s.gpr[10].u8[2] == 0x10, "P17 SPU ROTQBYBI rotates 2 bytes");
+        CHECK(s.gpr[11].u8[0] == 0x00 && s.gpr[11].u8[15] == 0x00, "P17 SPU ROTQMBYBI (30-byte shift) zeros quadword");
+        CHECK(s.gpr[12].u8[0] == 0x00 && s.gpr[12].u8[2] == 0x10, "P17 SPU SHLQBYBI shifts left 2 bytes with zero fill");
+        CHECK(s.gpr[13].u8[0] == static_cast<uint8_t>((0x10u << 3) | (0x1Fu >> 5)), "P17 SPU ROTQBI wraps MSB into byte 0");
+        CHECK(s.gpr[14].u8[0] == static_cast<uint8_t>(0x10u << 3) &&
+              s.gpr[14].u8[1] == static_cast<uint8_t>((0x11u << 3) | (0x10u >> 5)),
+              "P17 SPU SHLQBI shifts left 3 bits across bytes");
+        CHECK(s.gpr[15].u8[0] == s.gpr[13].u8[0] && s.gpr[15].u8[15] == s.gpr[13].u8[15],
+              "P17 SPU ROTQBII matches ROTQBI");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1602,6 +1683,7 @@ int main() {
     test_phase14_prx_guest_exec_and_spu_atomics();
     test_phase15_opcode_parity_and_fpu_boundaries();
     test_phase16_lmw_stmw_and_spu_carry();
+    test_phase17_div_overflow_and_spu_qshift();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

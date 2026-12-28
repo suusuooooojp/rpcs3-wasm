@@ -721,6 +721,84 @@ bool SpuInterpreter::Step() {
                 state_.gpr[rt] = res;
                 break;
             }
+            case 0x1CCu: { // ROTQBYBI (rotate quadword by bytes from bit shift count)
+                const uint32_t s = (state_.gpr[rb].u32[0] >> 3) & 0xFu;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                for (uint32_t i = 0; i < 16; ++i) {
+                    res.u8[i] = a.u8[(i - s) & 0xFu];
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1CDu: { // ROTQMBYBI (rotate quadword & mask by bytes from bit shift count)
+                const uint32_t s = (0u - (state_.gpr[rb].u32[0] >> 3)) & 0x1Fu;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                for (uint32_t i = 0; i < 16; ++i) {
+                    res.u8[i] = (i + s < 16u) ? a.u8[i + s] : 0u;
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1CFu: { // SHLQBYBI (shift left quadword by bytes from bit shift count)
+                const uint32_t s = (state_.gpr[rb].u32[0] >> 3) & 0x1Fu;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                for (uint32_t i = 0; i < 16; ++i) {
+                    res.u8[i] = (i >= s) ? a.u8[i - s] : 0u;
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1D8u: { // ROTQBI (rotate quadword by bits)
+                const uint32_t s = state_.gpr[rb].u32[0] & 0x7u;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                if (s == 0) {
+                    res = a;
+                } else {
+                    for (uint32_t i = 0; i < 16; ++i) {
+                        const uint8_t cur = static_cast<uint8_t>(a.u8[i] << s);
+                        const uint8_t prv = static_cast<uint8_t>(a.u8[(i - 1u) & 0xFu] >> (8u - s));
+                        res.u8[i] = static_cast<uint8_t>(cur | prv);
+                    }
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1DBu: { // SHLQBI (shift left quadword by bits)
+                const uint32_t s = state_.gpr[rb].u32[0] & 0x7u;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                if (s == 0) {
+                    res = a;
+                } else {
+                    for (int i = 0; i < 16; ++i) {
+                        const uint8_t cur = static_cast<uint8_t>(a.u8[i] << s);
+                        const uint8_t prv = (i > 0) ? static_cast<uint8_t>(a.u8[i - 1] >> (8u - s)) : 0u;
+                        res.u8[i] = static_cast<uint8_t>(cur | prv);
+                    }
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1F8u: { // ROTQBII (rotate quadword by bits immediate)
+                const uint32_t s = rb & 0x7u;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                if (s == 0) {
+                    res = a;
+                } else {
+                    for (uint32_t i = 0; i < 16; ++i) {
+                        const uint8_t cur = static_cast<uint8_t>(a.u8[i] << s);
+                        const uint8_t prv = static_cast<uint8_t>(a.u8[(i - 1u) & 0xFu] >> (8u - s));
+                        res.u8[i] = static_cast<uint8_t>(cur | prv);
+                    }
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
             case 0x253u: { // SUMB (sum bytes into halfwords)
                 const V128 a = state_.gpr[ra];
                 const V128 b = state_.gpr[rb];

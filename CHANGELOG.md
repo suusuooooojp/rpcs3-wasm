@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.16.0-wasm] — 2026-12-28
+## [0.17.0-wasm] — 2026-12-28
+### Added
+- **PPU Division Overflow (`OE=1`) & `XER[OV]`/`XER[SO]` (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Extended `DIVDU`/`DIVWU`/`DIVD`/`DIVW` (`xo | 512`) to handle `DIVDUO`/`DIVWUO`/`DIVDO`/`DIVWO`, setting `XER[OV]` and sticky `XER[SO]` on divide-by-zero or `INT_MIN / -1` overflow and clearing `XER[OV]` on non-overflowing divides.
+- **Upstream-Verified SPU Quadword Bit/Byte Shift & Rotate Ops (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified exact `op11` encodings in `rpcs3/Emu/Cell/SPUOpcodes.h` and `SPUInterpreter.cpp` and implemented `ROTQBYBI` (`0x1CC`), `ROTQMBYBI` (`0x1CD`), `SHLQBYBI` (`0x1CF`), `ROTQBI` (`0x1D8`), `SHLQBI` (`0x1DB`), and `ROTQBII` (`0x1F8`).
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase17_div_overflow_and_spu_qshift()` verifying `DIVWO`/`DIVDO`/`DIVWUO` sticky `SO` semantics and all 6 new SPU quadword shifts/rotates.
+  - Expanded to **343 ST / 350 PT C++ assertions** and **51 JS assertions**.
+
+## [0.16.0-wasm] — 2026-12-28 (`8515e7f`)
 ### Added
 - **PPU Multi-Word Load/Store (`wasm/cpu/ppu_interpreter.cpp`)**:
   - Added `LMW` (`op=46`, load multiple word `rD..r31`) and `STMW` (`op=47`, store multiple word `rS..r31`) with exact `rA==0` base addressing semantics.

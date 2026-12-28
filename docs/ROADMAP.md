@@ -23,7 +23,8 @@ Pinned upstream RPCS3 commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`
 - [x] **M16 — 0.13.0 Full Runtime Integration (Mailbox/Signal/List DMA, PRX Lifecycle, WebGPU State Parity)** (`7ab746d`): Added SPU mailboxes/signal channels (`3`, `4`, `28`, `29`), `MFC_GETL`/`PUTL` List DMA, PRX `PrxModuleState` & export resolution, WebGPU uniform buffers/stencil/cull/colorWriteMask state, and end-to-end `test_phase13_full_runtime_integration()`.
 - [x] **M17 — 0.14.0 Guest PRX Execution, SPU Atomic Reservations & Opcode Expansion** (`4552ad4`): Added real guest PPU `module_start`/`module_stop` execution w/ rollback (`ExecuteModuleEntry`/`StartModule`/`StopModule`), thread-safe 128B `MFC_GETLLAR`/`PUTLLC`/`PUTLLUC` reservations + `MFC_RdAtomicStat`, and 5 SPU opcodes (`SFH`/`AH`/`FSM`/`SUMB`/`MPYHH`).
 - [x] **M18 — 0.15.0 PPU/SPU Opcode Parity & FPU Boundary Tests** (`caa7a32`): Added PPU `MULHDU`/`POPCNTB`/`CMPB`, SPU `FSMH`/`FSMB`/`ROTQMBY`/`ROTQMBII`/`SHLQBII`, and NaN/Inf/signed-zero FPU boundary verification (**320 ST / 327 PT C++, 51 JS**).
-- [x] **M19 — 0.16.0 PPU `LMW`/`STMW` & SPU Carry/Borrow Word Ops** (`0.16.0-wasm`): Added PPU `LMW` (`op=46`), `STMW` (`op=47`), and SPU `BG`/`CG`/`ADDX`/`SFX` (**323 ST / 330 PT C++, 51 JS**).
+- [x] **M19 — 0.16.0 PPU `LMW`/`STMW` & SPU Carry/Borrow Word Ops** (`8515e7f`): Added PPU `LMW` (`op=46`), `STMW` (`op=47`), and SPU `BG`/`CG`/`ADDX`/`SFX` (**323 ST / 330 PT C++, 51 JS**).
+- [x] **M20 — 0.17.0 PPU `DIV*O` Overflow & SPU Quadword Bit/Byte Shifts** (`0.17.0-wasm`): Added `DIVDUO`/`DIVWUO`/`DIVDO`/`DIVWO` sticky `XER[OV|SO]` and SPU `ROTQBYBI`/`ROTQMBYBI`/`SHLQBYBI`/`ROTQBI`/`SHLQBI`/`ROTQBII` (**343 ST / 350 PT C++, 51 JS**).
 
 ## Next Tasks (Resume Point)
 1. **Upstream Interpreter Parity (Phase A)**: Close remaining gaps between `wasm/cpu/{ppu,spu}_interpreter.cpp` (`1,266` / `530` LOC) and upstream `rpcs3/Emu/Cell/{PPU,SPU}Interpreter.cpp` (`7,915` / `3,363` LOC) with native RPCS3 test vectors.

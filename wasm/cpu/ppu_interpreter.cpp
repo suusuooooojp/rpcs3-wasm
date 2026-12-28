@@ -870,32 +870,60 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
-        case 457u: { // DIVDU
+        case 457u:
+        case 457u | 512u: { // DIVDU / DIVDUO
+            const bool oe = (insn.xo & 512u) != 0;
             const uint64_t a = state_.gpr[insn.ra];
             const uint64_t b = state_.gpr[insn.rb];
-            if (b != 0) state_.gpr[insn.rd] = a / b;
+            const bool overflow = (b == 0);
+            if (!overflow) state_.gpr[insn.rd] = a / b;
+            if (oe) {
+                if (overflow) state_.xer |= 0xC0000000u; // OV | SO
+                else state_.xer &= ~0x40000000u;
+            }
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
-        case 459u: { // DIVWU
+        case 459u:
+        case 459u | 512u: { // DIVWU / DIVWUO
+            const bool oe = (insn.xo & 512u) != 0;
             const uint32_t a = static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t b = static_cast<uint32_t>(state_.gpr[insn.rb]);
-            if (b != 0) state_.gpr[insn.rd] = a / b;
+            const bool overflow = (b == 0);
+            if (!overflow) state_.gpr[insn.rd] = a / b;
+            if (oe) {
+                if (overflow) state_.xer |= 0xC0000000u;
+                else state_.xer &= ~0x40000000u;
+            }
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
-        case 489u: { // DIVD
+        case 489u:
+        case 489u | 512u: { // DIVD / DIVDO
+            const bool oe = (insn.xo & 512u) != 0;
             const int64_t a = static_cast<int64_t>(state_.gpr[insn.ra]);
             const int64_t b = static_cast<int64_t>(state_.gpr[insn.rb]);
-            if (b != 0 && !(a == INT64_MIN && b == -1)) state_.gpr[insn.rd] = static_cast<uint64_t>(a / b);
+            const bool overflow = (b == 0) || (a == INT64_MIN && b == -1);
+            if (!overflow) state_.gpr[insn.rd] = static_cast<uint64_t>(a / b);
+            if (oe) {
+                if (overflow) state_.xer |= 0xC0000000u;
+                else state_.xer &= ~0x40000000u;
+            }
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
-        case 491u: { // DIVW
+        case 491u:
+        case 491u | 512u: { // DIVW / DIVWO
+            const bool oe = (insn.xo & 512u) != 0;
             const int32_t a = static_cast<int32_t>(state_.gpr[insn.ra]);
             const int32_t b = static_cast<int32_t>(state_.gpr[insn.rb]);
-            if (b != 0 && !(a == INT32_MIN && b == -1)) {
+            const bool overflow = (b == 0) || (a == INT32_MIN && b == -1);
+            if (!overflow) {
                 state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<int64_t>(a / b));
+            }
+            if (oe) {
+                if (overflow) state_.xer |= 0xC0000000u;
+                else state_.xer &= ~0x40000000u;
             }
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
