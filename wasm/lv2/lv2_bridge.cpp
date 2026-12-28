@@ -15,17 +15,22 @@ constexpr int64_t CELL_EBUSY  = static_cast<int64_t>(0x8001000ALL);
 constexpr int64_t CELL_EINVAL = static_cast<int64_t>(0x80010002LL);
 constexpr int64_t CELL_ENOMEM = static_cast<int64_t>(0x80010004LL);
 constexpr int64_t CELL_ENOENT = static_cast<int64_t>(0x80010006LL);
+constexpr int64_t CELL_EDEADLK = static_cast<int64_t>(0x80010008LL);
 constexpr int64_t CELL_EBADF  = static_cast<int64_t>(0x8001002ALL);
 
 // Standard PS3 CellOS LV2 syscall numbers (rpcs3/Emu/Cell/lv2/lv2.cpp)
 constexpr uint64_t SYS_PROCESS_GETPID            = 1;
 constexpr uint64_t SYS_PROCESS_EXIT              = 3;
 constexpr uint64_t SYS_PROCESS_GET_SDK_VERSION   = 25;
-constexpr uint64_t SYS_PPU_THREAD_GET_ID         = 41;
+constexpr uint64_t SYS_PPU_THREAD_EXIT           = 41;
 constexpr uint64_t SYS_PPU_THREAD_YIELD          = 43;
 constexpr uint64_t SYS_PPU_THREAD_JOIN           = 44;
 constexpr uint64_t SYS_PPU_THREAD_DETACH         = 45;
+constexpr uint64_t SYS_PPU_THREAD_GET_JOIN_STATE = 46;
+constexpr uint64_t SYS_PPU_THREAD_SET_PRIORITY   = 47;
+constexpr uint64_t SYS_PPU_THREAD_GET_PRIORITY   = 48;
 constexpr uint64_t SYS_PPU_THREAD_CREATE         = 52;
+constexpr uint64_t SYS_PPU_THREAD_START          = 53;
 constexpr uint64_t SYS_SEMAPHORE_CREATE          = 90;
 constexpr uint64_t SYS_SEMAPHORE_DESTROY         = 91;
 constexpr uint64_t SYS_SEMAPHORE_WAIT            = 92;
@@ -117,6 +122,7 @@ bool Lv2Bridge::PushEvent(uint32_t eq_id, const Lv2Event& ev) {
 }
 
 int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num) {
+    std::lock_guard<std::mutex> lock(mu_);
     syscall_count_++;
     switch (syscall_num) {
         case SYS_PROCESS_GETPID:
@@ -137,9 +143,9 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             return CELL_OK;
         }
 
-        case SYS_PPU_THREAD_GET_ID: {
-            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[3]);
-            if (mem && out_addr + 8 <= mem_size) write_be64(mem + out_addr, 1ULL);
+        case SYS_PPU_THREAD_EXIT: {
+            ppu.trap_reason = PpuTrapReason::Halted;
+            ppu.trap_info = static_cast<uint32_t>(ppu.gpr[3]);
             return CELL_OK;
         }
 
@@ -147,10 +153,18 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint32_t out_id_addr = static_cast<uint32_t>(ppu.gpr[3]);
             const uint64_t entry = ppu.gpr[4];
             const uint64_t arg = ppu.gpr[5];
+            const int32_t prio = static_cast<int32_t>(ppu.gpr[6]);
             const uint64_t flags = ppu.gpr[8];
             const uint64_t tid = next_thread_id_++;
-            threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0};
+            threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false};
             if (mem && out_id_addr + 8 <= mem_size) write_be64(mem + out_id_addr, tid);
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_START: {
+            auto it = threads_.find(ppu.gpr[3]);
+            if (it == threads_.end()) return CELL_EINVAL;
+            it->second.started = true;
             return CELL_OK;
         }
 
@@ -169,6 +183,30 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             auto it = threads_.find(ppu.gpr[3]);
             if (it == threads_.end()) return CELL_EINVAL;
             it->second.joinable = false;
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_GET_JOIN_STATE: {
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            if (mem && out_addr + 4 <= mem_size) write_be32(mem + out_addr, 1u);
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_SET_PRIORITY: {
+            auto it = threads_.find(ppu.gpr[3]);
+            if (it == threads_.end()) return CELL_EINVAL;
+            it->second.priority = static_cast<int32_t>(ppu.gpr[4]);
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_GET_PRIORITY: {
+            const uint64_t tid = ppu.gpr[3];
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            auto it = threads_.find(tid);
+            if (it == threads_.end()) return CELL_EINVAL;
+            if (mem && out_addr + 4 <= mem_size) {
+                write_be32(mem + out_addr, static_cast<uint32_t>(it->second.priority));
+            }
             return CELL_OK;
         }
 
@@ -223,7 +261,9 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_MUTEX_TRYLOCK: {
             auto it = mutexes_.find(static_cast<uint32_t>(ppu.gpr[3]));
             if (it == mutexes_.end()) return CELL_EINVAL;
-            if (it->second.locked) return CELL_EBUSY;
+            if (it->second.locked) {
+                return (syscall_num == SYS_MUTEX_LOCK && it->second.owner == 1) ? CELL_EDEADLK : CELL_EBUSY;
+            }
             it->second.locked = true;
             it->second.owner = 1;
             return CELL_OK;

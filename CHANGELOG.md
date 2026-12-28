@@ -6,7 +6,9 @@
 - **SPU Upstream Opcode Expansion (`wasm/cpu/spu_interpreter.cpp`)**: Verified exact opcodes from pinned `rpcs3/Emu/Cell/SPUOpcodes.h` and implemented `ABSDB` (`0x053`), `AVGB` (`0x0D3`), `GBH` (`0x1B1`), `GBB` (`0x1B2`), `CGTB` (`0x250`), `CNTB` (`0x2B4`), `CLGTB` (`0x2D0`), `FESD` (`0x3B8`), `FRDS` (`0x3B9`), and `CEQB` (`0x3D0`).
 - **WebGPU Multi-Draw & Resource Tracking (`web/js/webgpu_renderer.js`)**: Added `createVertexBuffer()`, `createIndexBuffer()`, `createRgbaTexture()`, `ensureDepthTexture()` (`depth24plus-stencil8`), `renderDraws()`, `getEstimatedGpuBytes()`, and `destroy()`.
 - **Concurrent Pthreads Execution Test**: Added real `std::thread` 2× `PpuInterpreter` concurrent execution test (`#ifdef __EMSCRIPTEN_PTHREADS__`) verifying 20,000 total instructions and exact GPR results with zero races.
-- **Tests**: Expanded to **187** (single-thread) / **188** (Pthreads) C++ WASM assertions and **38** JS assertions.
+- **LV2 Upstream Thread Syscalls & Deadlock Detection (`wasm/lv2/lv2_bridge.{h,cpp}`)**: Verified syscall IDs in `rpcs3/Emu/Cell/lv2/lv2.cpp` — corrected syscall `41` to `_sys_ppu_thread_exit`, added `sys_ppu_thread_get_join_state` (`46`), `sys_ppu_thread_set_priority` (`47`), `sys_ppu_thread_get_priority` (`48`), `sys_ppu_thread_start` (`53`), `CELL_EDEADLK` (`0x80010008`) on non-recursive mutex self-lock, and an internal `std::mutex` guarding `HandleSyscall` under Pthreads.
+- **RSX Draw-List & Clear-Color WASM Bridge**: Exported `rpcs3_wasm_rsx_get_recorded_draw_count`, `rpcs3_wasm_rsx_get_recorded_draw`, `rpcs3_wasm_rsx_clear_recorded_draws`, `rpcs3_wasm_rsx_get_clear_color`, and `HEAPU32`; added `consumeRsxDraws()` / `getRsxClearColor()` in `web/js/emulator_host.js` and wired them into `web/js/app.js` `tick()`.
+- **Tests**: Expanded to **200** (single-thread) / **201** (Pthreads) C++ WASM assertions and **43** JS assertions.
 
 ## [0.6.0-wasm] — 2026-12-28 (`29e2074`)
 ### Added

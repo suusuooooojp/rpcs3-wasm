@@ -130,7 +130,9 @@ function startLoop() {
             if (samples) audio.pushSamples(samples);
         }
         if (renderer.capabilities.available) {
-            renderer.renderFrame();
+            const draws = host.consumeRsxDraws();
+            const clearColor = host.getRsxClearColor();
+            renderer.renderDraws(draws, clearColor);
         }
         rafId = requestAnimationFrame(tick);
     };

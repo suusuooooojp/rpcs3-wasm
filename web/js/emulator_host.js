@@ -175,6 +175,49 @@ export class EmulatorHost {
         return rc === 0;
     }
 
+    getRsxClearColor() {
+        if (!this.initialized || !this.module._malloc || !this.module.HEAPF32) {
+            return { r: 0.06, g: 0.09, b: 0.14, a: 1.0 };
+        }
+        const ptr = this.module._malloc(16);
+        this.module._rpcs3_wasm_rsx_get_clear_color(ptr);
+        const f = this.module.HEAPF32;
+        const base = ptr >> 2;
+        const color = { r: f[base], g: f[base + 1], b: f[base + 2], a: f[base + 3] };
+        this.module._free(ptr);
+        return color;
+    }
+
+    consumeRsxDraws() {
+        if (!this.initialized || !this.module._malloc || !this.module.HEAPU32) return [];
+        const count = this.module._rpcs3_wasm_rsx_get_recorded_draw_count();
+        if (count === 0) return [];
+        const ptr = this.module._malloc(40);
+        const u = this.module.HEAPU32;
+        const base = ptr >> 2;
+        const draws = [];
+        for (let i = 0; i < count; i++) {
+            if (this.module._rpcs3_wasm_rsx_get_recorded_draw(i, ptr) === 0) {
+                const flags = u[base + 8];
+                draws.push({
+                    primitive: u[base + 0],
+                    firstVertex: u[base + 1],
+                    vertexCount: u[base + 2],
+                    indexed: u[base + 3] !== 0,
+                    viewport: { x: u[base + 4], y: u[base + 5], width: u[base + 6], height: u[base + 7] },
+                    depthTest: (flags & 1) !== 0,
+                    depthWrite: (flags & 2) !== 0,
+                    stencilTest: (flags & 4) !== 0,
+                    blendEnable: (flags & 8) !== 0,
+                    indexOffset: u[base + 9]
+                });
+            }
+        }
+        this.module._free(ptr);
+        this.module._rpcs3_wasm_rsx_clear_recorded_draws();
+        return draws;
+    }
+
     reset() {
         if (this.initialized) this.module._rpcs3_wasm_reset();
     }

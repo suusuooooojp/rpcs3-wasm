@@ -262,6 +262,48 @@ WASM_EXPORT uint32_t rpcs3_wasm_rsx_get_unhandled_count() {
     return static_cast<uint32_t>(inst.rsx->Commands().UnhandledMethods().size());
 }
 
+WASM_EXPORT uint32_t rpcs3_wasm_rsx_get_recorded_draw_count() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return static_cast<uint32_t>(inst.rsx->RecordedDraws().size());
+}
+
+WASM_EXPORT int rpcs3_wasm_rsx_get_recorded_draw(uint32_t idx, uint32_t* out_u32) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !out_u32) return -1;
+    const auto& draws = inst.rsx->RecordedDraws();
+    if (idx >= draws.size()) return -1;
+    const auto& d = draws[idx];
+    out_u32[0] = static_cast<uint32_t>(d.primitive);
+    out_u32[1] = d.first;
+    out_u32[2] = d.count;
+    out_u32[3] = d.indexed ? 1u : 0u;
+    out_u32[4] = d.viewport.x;
+    out_u32[5] = d.viewport.y;
+    out_u32[6] = d.viewport.width;
+    out_u32[7] = d.viewport.height;
+    out_u32[8] = (d.depth_test ? 1u : 0u) | (d.depth_write ? 2u : 0u) |
+                 (d.stencil_test ? 4u : 0u) | (d.blend_enable ? 8u : 0u);
+    out_u32[9] = d.index_offset;
+    return 0;
+}
+
+WASM_EXPORT void rpcs3_wasm_rsx_clear_recorded_draws() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return;
+    inst.rsx->ClearRecordedDraws();
+}
+
+WASM_EXPORT void rpcs3_wasm_rsx_get_clear_color(float* out_rgba) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !out_rgba) return;
+    const auto& cs = inst.rsx->Commands().ClearState();
+    out_rgba[0] = cs.color[0];
+    out_rgba[1] = cs.color[1];
+    out_rgba[2] = cs.color[2];
+    out_rgba[3] = cs.color[3];
+}
+
 WASM_EXPORT uint64_t rpcs3_wasm_ppu_get_executed() {
     auto& inst = GetInstance();
     if (!inst.initialized) return 0;

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -32,6 +33,8 @@ struct Lv2Thread {
     bool joinable = true;
     bool exited = false;
     uint64_t exit_status = 0;
+    int32_t priority = 1000;
+    bool started = false;
 };
 
 struct Lv2Event {
@@ -81,6 +84,7 @@ public:
     const std::vector<uint64_t>& UnimplementedSyscalls() const { return unimplemented_; }
 
 private:
+    mutable std::mutex mu_;
     bool exited_ = false;
     int32_t exit_code_ = 0;
     uint64_t syscall_count_ = 0;

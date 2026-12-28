@@ -83,6 +83,18 @@ async function main() {
         // Verify RSX command submit & diagnostic counters
         mod._rpcs3_wasm_rsx_submit_cmd(0x1814, (2 << 24) | 0); // NV4097_DRAW_ARRAYS count=3
         check(Number(mod._rpcs3_wasm_rsx_get_draws_issued()) >= 1, 'WASM RSX DRAW_ARRAYS increments draw counter');
+        check(mod._rpcs3_wasm_rsx_get_recorded_draw_count() >= 1, 'WASM RSX recorded draw list has >= 1 draw');
+        const drawPtr = mod._malloc(40);
+        check(mod._rpcs3_wasm_rsx_get_recorded_draw(0, drawPtr) === 0, 'WASM RSX get_recorded_draw succeeds');
+        check(mod.HEAPU32[(drawPtr >> 2) + 2] === 3, 'WASM RSX draw vertex count == 3');
+        mod._free(drawPtr);
+        mod._rpcs3_wasm_rsx_clear_recorded_draws();
+        check(mod._rpcs3_wasm_rsx_get_recorded_draw_count() === 0, 'WASM RSX clear_recorded_draws empties queue');
+        mod._rpcs3_wasm_rsx_submit_cmd(0x1D90, 0xFFFF0000); // ARGB red
+        const ccPtr = mod._malloc(16);
+        mod._rpcs3_wasm_rsx_get_clear_color(ccPtr);
+        check(Math.abs(mod.HEAPF32[(ccPtr >> 2) + 0] - 1.0) < 0.01 && mod.HEAPF32[(ccPtr >> 2) + 1] === 0.0, 'WASM RSX clear color decoded as red');
+        mod._free(ccPtr);
         mod._rpcs3_wasm_rsx_submit_cmd(0x1FF0, 0x42); // unknown NV4097 method
         check(mod._rpcs3_wasm_rsx_get_unhandled_count() >= 1, 'WASM RSX records unhandled NV4097 method');
         check(Number(mod._rpcs3_wasm_ppu_get_executed()) >= 0, 'WASM PPU executed export works');

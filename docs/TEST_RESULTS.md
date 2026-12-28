@@ -9,19 +9,19 @@ Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chro
 
 | Suite | Mode | Result | Evidence |
 | --- | --- | --- | --- |
-| C++ WASM Unit Tests | Single-Thread + SIMD128 | **187 passed, 0 failed** | `node build-wasm/rpcs3_wasm_tests.js` |
-| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **188 passed, 0 failed** (incl. real 2-thread `std::thread` PPU execution) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
-| JS Runtime & WASM Load Tests | Node.js ESM | **38 passed, 0 failed** | `node tests/js/browser_runtime.test.mjs` |
+| C++ WASM Unit Tests | Single-Thread + SIMD128 | **200 passed, 0 failed** | `node build-wasm/rpcs3_wasm_tests.js` |
+| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **201 passed, 0 failed** (incl. real 2-thread `std::thread` PPU execution) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
+| JS Runtime & WASM Load Tests | Node.js ESM | **43 passed, 0 failed** | `node tests/js/browser_runtime.test.mjs` |
 | Headless Chrome Serve & COOP/COEP | Chrome + `scripts/serve.sh` | **HTTP 200 OK (all 12 assets)** | `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` |
 
 ## CPU Interpreter Benchmarks (WASM `-O3 -msimd128`, 1,000,000 instructions)
 
 | Interpreter | Mode | Elapsed (ms) | Throughput (MIPS) | Decode Cache Hits |
 | --- | --- | --- | --- | --- |
-| PPU Interpreter | Single-Thread + SIMD128 | 39.08 ms | **25.59 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Single-Thread + SIMD128 | 31.67 ms | **31.57 MIPS** | N/A |
-| PPU Interpreter | Pthreads + SIMD128 (10 cores) | 36.71 ms | **27.24 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Pthreads + SIMD128 (10 cores) | 29.72 ms | **33.64 MIPS** | N/A |
+| PPU Interpreter | Single-Thread + SIMD128 | 40.64 ms | **24.61 MIPS** | 999,998 / 1,000,000 |
+| SPU Interpreter | Single-Thread + SIMD128 | 34.76 ms | **28.77 MIPS** | N/A |
+| PPU Interpreter | Pthreads + SIMD128 (10 cores) | 37.53 ms | **26.65 MIPS** | 999,998 / 1,000,000 |
+| SPU Interpreter | Pthreads + SIMD128 (10 cores) | 30.64 ms | **32.64 MIPS** | N/A |
 
 *Benchmark program: tight 2-instruction loop (`addi`/`b` for PPU, `a`/`br` for SPU).*
 

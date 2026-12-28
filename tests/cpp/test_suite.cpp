@@ -753,6 +753,42 @@ void run_cpu_benchmarks() {
                 static_cast<unsigned long long>(sran), sms, smips);
 }
 
+void test_phase7b_lv2_deadlock_prio_and_rsx_bridge() {
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+    PpuState s;
+    Lv2Bridge lv2;
+
+    // 1. PPU thread create, start, set/get priority, get_join_state, exit
+    s.gpr[3] = 0x700; s.gpr[4] = 0x10000; s.gpr[5] = 0x99; s.gpr[6] = 1001; s.gpr[8] = 1;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 52) == 0, "P7b sys_ppu_thread_create");
+    const uint64_t tid = read_be64(mem.data() + 0x700);
+    s.gpr[3] = tid;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 53) == 0, "P7b sys_ppu_thread_start");
+    s.gpr[3] = tid; s.gpr[4] = 500;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 47) == 0, "P7b sys_ppu_thread_set_priority");
+    s.gpr[3] = tid; s.gpr[4] = 0x708;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 48) == 0, "P7b sys_ppu_thread_get_priority");
+    CHECK(read_be32(mem.data() + 0x708) == 500u, "P7b priority updated to 500");
+    s.gpr[3] = 0x70C;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 46) == 0, "P7b sys_ppu_thread_get_join_state");
+    CHECK(read_be32(mem.data() + 0x70C) == 1u, "P7b join state is joinable");
+
+    // 2. Non-recursive mutex deadlock detection (CELL_EDEADLK = 0x80010008)
+    s.gpr[3] = 0x710;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 100) == 0, "P7b sys_mutex_create");
+    const uint32_t mtx = read_be32(mem.data() + 0x710);
+    s.gpr[3] = mtx;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 102) == 0, "P7b sys_mutex_lock #1");
+    const int64_t deadlk = lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 102);
+    CHECK(deadlk == static_cast<int64_t>(0x80010008LL), "P7b self-lock returns CELL_EDEADLK");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 104) == 0, "P7b sys_mutex_unlock");
+
+    // 3. _sys_ppu_thread_exit (41) halts guest PPU state
+    s.gpr[3] = 7;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 41) == 0, "P7b _sys_ppu_thread_exit");
+    CHECK(s.trap_reason == PpuTrapReason::Halted && s.trap_info == 7u, "P7b thread exit sets Halted + exit code");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -772,6 +808,7 @@ int main() {
     test_phase5_event_ports_and_rsx_diagnostics();
     test_phase6_vfs_stat_lseek_unlink();
     test_phase7_upstream_fp_spu_and_threads();
+    test_phase7b_lv2_deadlock_prio_and_rsx_bridge();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
