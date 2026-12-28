@@ -132,6 +132,37 @@ export class EmulatorHost {
         return { ok: true };
     }
 
+    loadPrx(uint8Bytes, loadBase = 0x00100000) {
+        if (!this.initialized || !this.module._malloc || !this.module._free) {
+            return { ok: false, error: 'WASM module not initialized or malloc/free unavailable' };
+        }
+        const ptr = this.module._malloc(uint8Bytes.byteLength);
+        this.module.HEAPU8.set(uint8Bytes, ptr);
+        const rc = this.module._rpcs3_wasm_load_prx(ptr, uint8Bytes.byteLength, loadBase >>> 0);
+        this.module._free(ptr);
+        if (rc <= 0) {
+            return {
+                ok: false,
+                isEncryptedSelf: rc === -2,
+                error: this.getString(this.module._rpcs3_wasm_get_last_error())
+            };
+        }
+        return { ok: true, handle: rc };
+    }
+
+    unloadPrx(handle) {
+        if (!this.initialized) return false;
+        return this.module._rpcs3_wasm_unload_prx(handle >>> 0) === 0;
+    }
+
+    getPrxLoadedCount() {
+        return this.initialized ? this.module._rpcs3_wasm_prx_get_loaded_count() : 0;
+    }
+
+    getHleUnresolvedCount() {
+        return this.initialized ? this.module._rpcs3_wasm_hle_get_unresolved_count() : 0;
+    }
+
     getTty() {
         return this.initialized ? this.getString(this.module._rpcs3_wasm_get_tty()) : '';
     }

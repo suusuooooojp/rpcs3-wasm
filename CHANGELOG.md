@@ -1,6 +1,14 @@
 # Changelog
 
-## [0.10.0-wasm] — 2026-12-28
+## [0.11.0-wasm] — 2026-12-28
+### Added
+- **PRX / HLE Browser WASM Exports (`wasm/wasm_exports.cpp`, `CMakeLists.txt`, `web/js/emulator_host.js`)**:
+  - Wired `PrxLoader` and `HleModuleRegistry` into `EmulatorInstance` with clean reset in `rpcs3_wasm_reset()`.
+  - Exported `rpcs3_wasm_load_prx`, `rpcs3_wasm_unload_prx`, `rpcs3_wasm_prx_get_loaded_count`, and `rpcs3_wasm_hle_get_unresolved_count`.
+  - Added `loadPrx()`, `unloadPrx()`, `getPrxLoadedCount()`, and `getHleUnresolvedCount()` JS wrappers in `EmulatorHost`.
+- **Tests**: Added JS→WASM checks verifying PRX/HLE exports, unknown handle unloading, and explicit `-2` rejection of encrypted `SPRX`/`SELF`. Expanded to **51 JS assertions** (233 ST / 240 PT C++ assertions).
+
+## [0.10.0-wasm] — 2026-12-28 (`5efc63c`)
 ### Added
 - **Unencrypted PRX / ELF64 Relocatable Loader & HLE Registry (`wasm/loader/prx_loader.{h,cpp}`)**:
   - Supports unencrypted big-endian PPC64 `ET_SCE_PPURELOCATABLEEXEC` (`0xFFA4`), `ET_DYN`, and `ET_REL` modules with `PT_LOAD` mapping, section/symtab/strtab parsing, and `SHT_RELA` relocations (`R_PPC64_RELATIVE`, `R_PPC64_ADDR64`, `R_PPC64_ADDR32`, `R_PPC64_REL32`, `R_PPC64_ADDR16_LO/HI/HA`).

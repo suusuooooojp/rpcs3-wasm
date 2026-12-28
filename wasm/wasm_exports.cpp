@@ -4,6 +4,7 @@
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
 #include "loader/elf_loader.h"
+#include "loader/prx_loader.h"
 #include "lv2/lv2_bridge.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
@@ -29,6 +30,8 @@ struct EmulatorInstance {
     std::unique_ptr<rpcs3_wasm::AudioBridge> audio;
     std::unique_ptr<rpcs3_wasm::InputBridge> input;
     std::unique_ptr<rpcs3_wasm::Lv2Bridge> lv2;
+    std::unique_ptr<rpcs3_wasm::PrxLoader> prx;
+    std::unique_ptr<rpcs3_wasm::HleModuleRegistry> hle;
     std::string last_wgsl;
     std::string last_tty;
     std::string last_error;
@@ -55,6 +58,8 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
     inst.audio = std::make_unique<rpcs3_wasm::AudioBridge>();
     inst.input = std::make_unique<rpcs3_wasm::InputBridge>();
     inst.lv2 = std::make_unique<rpcs3_wasm::Lv2Bridge>();
+    inst.prx = std::make_unique<rpcs3_wasm::PrxLoader>();
+    inst.hle = std::make_unique<rpcs3_wasm::HleModuleRegistry>();
 
     inst.lv2->SetTtyCallback([&inst](const std::string& msg) {
         inst.last_tty += msg;
@@ -101,6 +106,8 @@ WASM_EXPORT void rpcs3_wasm_reset() {
     inst.audio->Clear();
     inst.input->DisconnectAll();
     inst.lv2->Reset();
+    inst.prx->Clear();
+    inst.hle->Clear();
     inst.last_tty.clear();
 }
 
@@ -223,6 +230,40 @@ WASM_EXPORT int rpcs3_wasm_load_elf(const uint8_t* data, uint32_t size) {
         return res.is_encrypted_self ? -2 : -1;
     }
     return 0;
+}
+
+WASM_EXPORT int rpcs3_wasm_load_prx(const uint8_t* data, uint32_t size, uint32_t load_base) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.prx) {
+        inst.last_error = "Emulator not initialized.";
+        return -1;
+    }
+    inst.last_error.clear();
+    const auto res = inst.prx->LoadModule(
+        inst.ppu->MemoryData(), inst.ppu->MemorySize(), load_base, data, size);
+    if (!res.success) {
+        inst.last_error = res.error;
+        return res.is_encrypted_self ? -2 : -1;
+    }
+    return static_cast<int>(res.handle);
+}
+
+WASM_EXPORT int rpcs3_wasm_unload_prx(uint32_t handle) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.prx) return -1;
+    return inst.prx->UnloadModule(handle, inst.ppu->MemoryData(), inst.ppu->MemorySize()) ? 0 : -1;
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_prx_get_loaded_count() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.prx) return 0;
+    return static_cast<uint32_t>(inst.prx->LoadedModuleCount());
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_hle_get_unresolved_count() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.hle) return 0;
+    return static_cast<uint32_t>(inst.hle->UnresolvedLog().size());
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_last_error() {
@@ -362,5 +403,5 @@ WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.10.0-wasm";
+    return "0.11.0-wasm";
 }
