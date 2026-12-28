@@ -76,6 +76,18 @@ async function main() {
         check(Number(mod._rpcs3_wasm_rsx_end_frame()) === 1, 'WASM RSX end frame fence == 1');
         const commit = mod.UTF8ToString(mod._rpcs3_wasm_get_upstream_commit());
         check(commit === '127867be7ace3eb40b2bdc0ac0b2e75bfedce18b', 'WASM pinned upstream commit matches');
+        const ver = mod.UTF8ToString(mod._rpcs3_wasm_get_version());
+        check(ver === '0.3.0-wasm', 'WASM version is 0.3.0-wasm');
+        // Verify SELF magic rejection via real JS->WASM malloc/HEAPU8/free path
+        const selfBytes = new Uint8Array(128);
+        selfBytes[0] = 0x53; selfBytes[1] = 0x43; selfBytes[2] = 0x45; selfBytes[3] = 0x00;
+        const ptr = mod._malloc(selfBytes.byteLength);
+        mod.HEAPU8.set(selfBytes, ptr);
+        const rc = mod._rpcs3_wasm_load_elf(ptr, selfBytes.byteLength);
+        mod._free(ptr);
+        check(rc === -2, 'WASM _rpcs3_wasm_load_elf explicitly rejects SELF (-2)');
+        const errMsg = mod.UTF8ToString(mod._rpcs3_wasm_get_last_error());
+        check(errMsg.includes('SELF'), 'WASM last_error describes SELF rejection');
     } else {
         console.log('[WARN] web/wasm/rpcs3_wasm.js not present; skipped WASM load check');
     }

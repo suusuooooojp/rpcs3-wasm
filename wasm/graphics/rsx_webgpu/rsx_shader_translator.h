@@ -21,6 +21,10 @@ enum class RsxShaderOp : uint32_t {
     MAD,
     DP3,
     DP4,
+    DPH,
+    DST,
+    SSG,
+    LIT,
     MIN,
     MAX,
     SLT,
@@ -36,6 +40,9 @@ enum class RsxShaderOp : uint32_t {
     TEX,
     TXP,
     KIL,
+    IF,
+    ELSE,
+    ENDIF,
     UNSUPPORTED
 };
 

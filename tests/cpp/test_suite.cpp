@@ -420,6 +420,51 @@ void test_phase2_ppu_spu_elf_lv2() {
     CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 348) == 0, "sys_memory_allocate");
     const uint32_t alloc_addr = read_be32(mem.data() + 0x108);
     CHECK(alloc_addr >= 0x00200000u && (alloc_addr & 0xFFFFu) == 0, "LV2 allocated 64KB-aligned block");
+    // 6. Phase 3: LV2 condition variables (105-109) & VFS sys_fs_open/read/write/close (801-804)
+    s.gpr[3] = 0x110; s.gpr[4] = mtx_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 105) == 0, "sys_cond_create");
+    const uint32_t cond_id = read_be32(mem.data() + 0x110);
+    s.gpr[3] = cond_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 108) == 0, "sys_cond_signal");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 107) == 0, "sys_cond_wait");
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 106) == 0, "sys_cond_destroy");
+
+    const char* vpath = "/dev_hdd0/test.txt";
+    std::memcpy(mem.data() + 0x200, vpath, std::strlen(vpath) + 1);
+    const char* payload = "RPCS3-WASM-VFS";
+    std::memcpy(mem.data() + 0x240, payload, std::strlen(payload));
+    s.gpr[3] = 0x200; s.gpr[4] = 0x42; s.gpr[5] = 0x280; // O_CREAT | O_RDWR
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 801) == 0, "sys_fs_open create");
+    const uint32_t fd = read_be32(mem.data() + 0x280);
+    s.gpr[3] = fd; s.gpr[4] = 0x240; s.gpr[5] = 14; s.gpr[6] = 0x288;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 803) == 0, "sys_fs_write");
+    CHECK(read_be64(mem.data() + 0x288) == 14, "sys_fs_write wrote 14 bytes");
+    s.gpr[3] = fd;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 804) == 0, "sys_fs_close");
+
+    // Reopen and read back
+    s.gpr[3] = 0x200; s.gpr[4] = 0; s.gpr[5] = 0x280;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 801) == 0, "sys_fs_open read");
+    const uint32_t fd2 = read_be32(mem.data() + 0x280);
+    s.gpr[3] = fd2; s.gpr[4] = 0x2C0; s.gpr[5] = 32; s.gpr[6] = 0x290;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 802) == 0, "sys_fs_read");
+    CHECK(read_be64(mem.data() + 0x290) == 14, "sys_fs_read returned 14 bytes");
+    CHECK(std::memcmp(mem.data() + 0x2C0, payload, 14) == 0, "sys_fs_read content matches");
+    s.gpr[3] = fd2;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 804) == 0, "sys_fs_close read fd");
+
+    // 7. Phase 3: RSX WGSL structural control flow (IF/ELSE/ENDIF) + DPH/DST/SSG/LIT
+    RsxShaderTranslator tr;
+    RsxShaderInsn i_if;    i_if.op = RsxShaderOp::IF; i_if.num_src = 1; i_if.src[0].type = RsxSrcRegType::Input; i_if.src[0].index = 1;
+    RsxShaderInsn i_dph;   i_dph.op = RsxShaderOp::DPH; i_dph.dst_index = 0; i_dph.num_src = 2;
+    RsxShaderInsn i_else;  i_else.op = RsxShaderOp::ELSE;
+    RsxShaderInsn i_lit;   i_lit.op = RsxShaderOp::LIT; i_lit.dst_index = 1; i_lit.num_src = 1;
+    RsxShaderInsn i_end;   i_end.op = RsxShaderOp::ENDIF; i_end.is_end = true;
+    auto cf_res = tr.TranslateIR(RsxShaderStage::Fragment, {i_if, i_dph, i_else, i_lit, i_end}, 0x55AA55AAu);
+    CHECK(cf_res.success, "WGSL control flow translation succeeded");
+    CHECK(cf_res.wgsl.find("} else {") != std::string::npos, "WGSL contains else block");
+    CHECK(cf_res.wgsl.find("vec4<f32>(dot(vec4<f32>(") != std::string::npos, "WGSL contains DPH");
+    CHECK(cf_res.wgsl.find("pow(max(") != std::string::npos, "WGSL contains LIT");
 }
 
 void run_cpu_benchmarks() {

@@ -3,6 +3,7 @@ export class AudioManager {
     constructor() {
         this.ctx = null;
         this.gain = null;
+        this.workletNode = null;
         this.state = 'Standby';
         this.sampleRate = 48000;
     }
@@ -29,10 +30,37 @@ export class AudioManager {
         }
     }
 
+    async enableWorklet(moduleUrl = 'js/audio_worklet_processor.js') {
+        if (!this.ctx || !this.ctx.audioWorklet) {
+            return { ok: false, reason: 'AudioWorklet unavailable in this browser/context' };
+        }
+        try {
+            await this.ctx.audioWorklet.addModule(moduleUrl);
+            this.workletNode = new AudioWorkletNode(this.ctx, 'rpcs3-audio-processor', {
+                numberOfInputs: 0,
+                numberOfOutputs: 1,
+                outputChannelCount: [2]
+            });
+            this.workletNode.connect(this.gain);
+            this.state = `Worklet Active (${this.sampleRate} Hz)`;
+            return { ok: true };
+        } catch (err) {
+            return { ok: false, reason: String(err) };
+        }
+    }
+
+    pushSamples(interleavedFloat32) {
+        if (!this.workletNode || !interleavedFloat32 || interleavedFloat32.length === 0) return false;
+        this.workletNode.port.postMessage({ type: 'samples', samples: interleavedFloat32 });
+        return true;
+    }
+
     async resume() {
         if (this.ctx && this.ctx.state === 'suspended') {
             await this.ctx.resume();
-            this.state = `Active (${this.sampleRate} Hz)`;
+            this.state = this.workletNode
+                ? `Worklet Active (${this.sampleRate} Hz)`
+                : `Active (${this.sampleRate} Hz)`;
         }
     }
 
@@ -43,6 +71,10 @@ export class AudioManager {
     }
 
     close() {
+        if (this.workletNode) {
+            this.workletNode.disconnect();
+            this.workletNode = null;
+        }
         if (this.ctx) {
             this.ctx.close().catch(() => {});
             this.ctx = null;

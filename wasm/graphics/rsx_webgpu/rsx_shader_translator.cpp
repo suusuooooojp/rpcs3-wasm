@@ -94,6 +94,15 @@ std::string RsxShaderTranslator::EmitInstruction(
     if (insn.op == RsxShaderOp::KIL) {
         return "    if (any(" + FormatSrc(insn.src[0], stage, uses_const) + " < vec4<f32>(0.0))) { discard; }\n";
     }
+    if (insn.op == RsxShaderOp::IF) {
+        return "    if ((" + FormatSrc(insn.src[0], stage, uses_const) + ").x != 0.0) {\n";
+    }
+    if (insn.op == RsxShaderOp::ELSE) {
+        return "    } else {\n";
+    }
+    if (insn.op == RsxShaderOp::ENDIF) {
+        return "    }\n";
+    }
 
     const std::string dst = FormatDst(insn.dst_index, insn.dst_is_output, stage);
     const std::string mask = FormatWritemask(insn.writemask);
@@ -109,6 +118,10 @@ std::string RsxShaderTranslator::EmitInstruction(
         case RsxShaderOp::MAD: rhs = "fma(" + s0 + ", " + s1 + ", " + s2 + ")"; break;
         case RsxShaderOp::DP3: rhs = "vec4<f32>(dot((" + s0 + ").xyz, (" + s1 + ").xyz))"; break;
         case RsxShaderOp::DP4: rhs = "vec4<f32>(dot(" + s0 + ", " + s1 + "))"; break;
+        case RsxShaderOp::DPH: rhs = "vec4<f32>(dot(vec4<f32>((" + s0 + ").xyz, 1.0), " + s1 + "))"; break;
+        case RsxShaderOp::DST: rhs = "vec4<f32>(1.0, (" + s0 + ").y * (" + s1 + ").y, (" + s0 + ").z, (" + s1 + ").w)"; break;
+        case RsxShaderOp::SSG: rhs = "sign(" + s0 + ")"; break;
+        case RsxShaderOp::LIT: rhs = "vec4<f32>(1.0, max((" + s0 + ").x, 0.0), select(0.0, pow(max((" + s0 + ").y, 0.0), clamp((" + s0 + ").w, -128.0, 128.0)), (" + s0 + ").x > 0.0), 1.0)"; break;
         case RsxShaderOp::MIN: rhs = "min(" + s0 + ", " + s1 + ")"; break;
         case RsxShaderOp::MAX: rhs = "max(" + s0 + ", " + s1 + ")"; break;
         case RsxShaderOp::SLT: rhs = "select(vec4<f32>(0.0), vec4<f32>(1.0), " + s0 + " < " + s1 + ")"; break;

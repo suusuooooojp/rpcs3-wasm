@@ -114,6 +114,36 @@ export class EmulatorHost {
         };
     }
 
+    loadElf(uint8Bytes) {
+        if (!this.initialized || !this.module._malloc || !this.module._free) {
+            return { ok: false, error: 'WASM module not initialized or malloc/free unavailable' };
+        }
+        const ptr = this.module._malloc(uint8Bytes.byteLength);
+        this.module.HEAPU8.set(uint8Bytes, ptr);
+        const rc = this.module._rpcs3_wasm_load_elf(ptr, uint8Bytes.byteLength);
+        this.module._free(ptr);
+        if (rc !== 0) {
+            return {
+                ok: false,
+                isEncryptedSelf: rc === -2,
+                error: this.getString(this.module._rpcs3_wasm_get_last_error())
+            };
+        }
+        return { ok: true };
+    }
+
+    getTty() {
+        return this.initialized ? this.getString(this.module._rpcs3_wasm_get_tty()) : '';
+    }
+
+    clearTty() {
+        if (this.initialized) this.module._rpcs3_wasm_clear_tty();
+    }
+
+    setAudioSampleRate(rate) {
+        if (this.initialized) this.module._rpcs3_wasm_set_audio_sample_rate(rate >>> 0);
+    }
+
     reset() {
         if (this.initialized) this.module._rpcs3_wasm_reset();
     }

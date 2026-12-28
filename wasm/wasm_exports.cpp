@@ -3,6 +3,7 @@
 #include "cpu/spu_interpreter.h"
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
+#include "loader/elf_loader.h"
 #include "lv2/lv2_bridge.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
@@ -30,6 +31,7 @@ struct EmulatorInstance {
     std::unique_ptr<rpcs3_wasm::Lv2Bridge> lv2;
     std::string last_wgsl;
     std::string last_tty;
+    std::string last_error;
     bool initialized = false;
 };
 
@@ -189,10 +191,52 @@ WASM_EXPORT uint64_t rpcs3_wasm_rsx_end_frame() {
     return inst.rsx->EndFrame();
 }
 
+WASM_EXPORT int rpcs3_wasm_load_elf(const uint8_t* data, uint32_t size) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) {
+        inst.last_error = "Emulator not initialized.";
+        return -1;
+    }
+    inst.last_error.clear();
+    inst.ppu->Reset();
+    inst.lv2->Reset();
+    const auto res = rpcs3_wasm::Elf64Loader::LoadIntoPpu(*inst.ppu, data, size);
+    if (!res.success) {
+        inst.last_error = res.error;
+        return res.is_encrypted_self ? -2 : -1;
+    }
+    return 0;
+}
+
+WASM_EXPORT const char* rpcs3_wasm_get_last_error() {
+    return GetInstance().last_error.c_str();
+}
+
+WASM_EXPORT const char* rpcs3_wasm_get_tty() {
+    return GetInstance().last_tty.c_str();
+}
+
+WASM_EXPORT void rpcs3_wasm_clear_tty() {
+    GetInstance().last_tty.clear();
+}
+
+WASM_EXPORT void rpcs3_wasm_set_audio_sample_rate(uint32_t sample_rate) {
+    auto& inst = GetInstance();
+    if (inst.initialized && inst.audio) {
+        inst.audio->SetOutputSampleRate(sample_rate);
+    }
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_pull_audio(float* out_stereo, uint32_t frames) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.audio) return 0;
+    return inst.audio->PullFrames(out_stereo, frames);
+}
+
 WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
     return "127867be7ace3eb40b2bdc0ac0b2e75bfedce18b";
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.1.0-wasm";
+    return "0.3.0-wasm";
 }

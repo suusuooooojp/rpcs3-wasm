@@ -20,6 +20,17 @@ struct Lv2Semaphore {
     int32_t max_count = 1;
 };
 
+struct Lv2Cond {
+    uint32_t mutex_id = 0;
+    uint32_t signal_count = 0;
+};
+
+struct Lv2OpenFile {
+    std::string path;
+    uint32_t flags = 0;
+    uint64_t pos = 0;
+};
+
 // PS3 CellOS LV2 syscall dispatch table matching upstream rpcs3/Emu/Cell/lv2/lv2.cpp.
 class Lv2Bridge {
 public:
@@ -27,6 +38,10 @@ public:
 
     void SetTtyCallback(TtyCallback cb) { on_tty_ = std::move(cb); }
     void Reset();
+
+    // Register a file inside the in-memory VFS backing sys_fs_open/read/write.
+    void MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data);
+    bool HasMountedFile(const std::string& vfs_path) const;
 
     int64_t HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num);
 
@@ -40,11 +55,15 @@ private:
     int32_t exit_code_ = 0;
     uint64_t syscall_count_ = 0;
     uint32_t next_id_ = 1;
+    uint32_t next_fd_ = 3;
     uint32_t bump_alloc_ptr_ = 0x00200000u;
 
     std::unordered_map<uint32_t, Lv2Mutex> mutexes_;
     std::unordered_map<uint32_t, Lv2Semaphore> semaphores_;
+    std::unordered_map<uint32_t, Lv2Cond> conds_;
     std::unordered_map<uint32_t, uint32_t> allocations_;
+    std::unordered_map<std::string, std::vector<uint8_t>> vfs_files_;
+    std::unordered_map<uint32_t, Lv2OpenFile> open_fds_;
     std::vector<uint64_t> unimplemented_;
     TtyCallback on_tty_;
 };

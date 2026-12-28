@@ -123,6 +123,8 @@ function startLoop() {
         if (!running) return;
         const pad = input.pollPad(0);
         host.stepFrame(pad);
+        const tty = host.getTty();
+        if (tty) el('tty-pane').textContent = tty;
         if (renderer.capabilities.available) {
             renderer.renderClear(0.06, 0.09, 0.14, 1.0);
         }
@@ -253,10 +255,22 @@ el('file-picker').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
-    await storage.saveFile(file.name, bytes, { type: 'User File', category: file.name.toLowerCase().endsWith('.elf') ? 'ELF' : 'Disc/PKG' });
+    const isElf = file.name.toLowerCase().endsWith('.elf') || file.name.toLowerCase().endsWith('.self');
+    await storage.saveFile(file.name, bytes, { type: 'User File', category: isElf ? 'ELF' : 'Disc/PKG' });
     games = await storage.listFiles();
     renderGames();
     log(`Mounted user file into ${storage.backend}: ${file.name} (${formatMB(file.size)})`, 'ok');
+
+    if (isElf && host.initialized) {
+        host.clearTty();
+        el('tty-pane').textContent = '';
+        const res = host.loadElf(bytes);
+        if (res.ok) {
+            log(`ELF64 loaded into PPU memory: ${file.name}. Press Play to execute.`, 'ok');
+        } else {
+            log(`ELF load failed: ${res.error}`, res.isEncryptedSelf ? 'warn' : 'err');
+        }
+    }
     e.target.value = '';
 });
 

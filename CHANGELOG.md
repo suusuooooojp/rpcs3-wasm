@@ -1,6 +1,14 @@
 # Changelog
 
-## [0.2.0-wasm] — 2026-12-28
+## [0.3.0-wasm] — 2026-12-28
+### Added
+- **ELF64 Browser Hookup**: Exported `rpcs3_wasm_load_elf`, `rpcs3_wasm_get_last_error`, `rpcs3_wasm_get_tty`, `rpcs3_wasm_clear_tty`, `rpcs3_wasm_set_audio_sample_rate`, and `rpcs3_wasm_pull_audio` (`_malloc`/`_free`/`HEAPU8`). Wired `.elf`/`.self` loading directly into `web/js/app.js` with live TTY dock output and explicit SELF rejection diagnostics.
+- **LV2 Kernel**: Added condition variables (`sys_cond_create`/`destroy`/`wait`/`signal`/`signal_all` 105–109) and in-memory VFS file syscalls (`sys_fs_open`/`read`/`write`/`close` 801–804).
+- **RSX → WGSL Translator**: Added `DPH`, `DST`, `SSG`, `LIT`, and structural control flow (`IF`/`ELSE`/`ENDIF`) WGSL emission.
+- **AudioWorklet Integration**: Added `enableWorklet()` and `pushSamples()` in `web/js/audio_manager.js`.
+- **Tests**: Expanded to **119 C++ WASM assertions** (single-thread & Pthreads) and **32 JS assertions**.
+
+## [0.2.0-wasm] — 2026-12-28 (`407fac3`)
 ### Added
 - **MemoryBudget**: Added **95% allocation throttle threshold** (`kMemoryThrottleThreshold = 2,185,000,000` B, `MemoryStatus::Throttle95`) in C++ and JS `MemoryMonitor`.
 - **PPU Interpreter**: Added CR logical ops (`MCRF`, `CRAND`, `CROR`, `CRXOR`, `CRNAND`, `CRNOR`, `CRANDC`, `CRORC`, `CREQV`), 64-bit rotates (`RLDICL`, `RLDICR`, `RLDIC`, `RLDIMI`, `RLDCL`, `RLDCR`), atomic LL/SC (`LWARX`/`STWCX.`, `LDARX`/`STDCX.`), `CNTLZW`/`CNTLZD`, sign extension (`EXTSB`/`EXTSH`/`EXTSW`), byte-reverse & indexed loads/stores, update loads/stores, extended FPU, and extended VMX SIMD128 ops.

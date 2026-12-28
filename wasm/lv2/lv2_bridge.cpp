@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 
 namespace rpcs3_wasm {
 
@@ -13,6 +14,8 @@ constexpr int64_t CELL_EFAULT = static_cast<int64_t>(0x8001000DLL);
 constexpr int64_t CELL_EBUSY  = static_cast<int64_t>(0x8001000ALL);
 constexpr int64_t CELL_EINVAL = static_cast<int64_t>(0x80010002LL);
 constexpr int64_t CELL_ENOMEM = static_cast<int64_t>(0x80010004LL);
+constexpr int64_t CELL_ENOENT = static_cast<int64_t>(0x80010006LL);
+constexpr int64_t CELL_EBADF  = static_cast<int64_t>(0x8001002ALL);
 
 // Standard PS3 CellOS LV2 syscall numbers (rpcs3/Emu/Cell/lv2/lv2.cpp)
 constexpr uint64_t SYS_PROCESS_GETPID            = 1;
@@ -29,6 +32,11 @@ constexpr uint64_t SYS_MUTEX_DESTROY             = 101;
 constexpr uint64_t SYS_MUTEX_LOCK                = 102;
 constexpr uint64_t SYS_MUTEX_TRYLOCK             = 103;
 constexpr uint64_t SYS_MUTEX_UNLOCK              = 104;
+constexpr uint64_t SYS_COND_CREATE               = 105;
+constexpr uint64_t SYS_COND_DESTROY              = 106;
+constexpr uint64_t SYS_COND_WAIT                 = 107;
+constexpr uint64_t SYS_COND_SIGNAL               = 108;
+constexpr uint64_t SYS_COND_SIGNAL_ALL           = 109;
 constexpr uint64_t SYS_TIMER_USLEEP              = 141;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
@@ -38,8 +46,22 @@ constexpr uint64_t SYS_MEMORY_FREE               = 349;
 constexpr uint64_t SYS_MEMORY_GET_USER_MEM_SIZE  = 352;
 constexpr uint64_t SYS_TTY_READ                  = 402;
 constexpr uint64_t SYS_TTY_WRITE                 = 403;
+constexpr uint64_t SYS_FS_OPEN                   = 801;
+constexpr uint64_t SYS_FS_READ                   = 802;
+constexpr uint64_t SYS_FS_WRITE                  = 803;
+constexpr uint64_t SYS_FS_CLOSE                  = 804;
 
 constexpr uint64_t kPs3TimebaseFrequencyHz = 79'800'000ULL;
+
+std::string read_cstr(const uint8_t* mem, uint32_t mem_size, uint32_t addr) {
+    std::string out;
+    if (!mem) return out;
+    for (uint32_t i = addr; i < mem_size && out.size() < 1024; ++i) {
+        if (mem[i] == 0) break;
+        out.push_back(static_cast<char>(mem[i]));
+    }
+    return out;
+}
 } // namespace
 
 void Lv2Bridge::Reset() {
@@ -47,11 +69,22 @@ void Lv2Bridge::Reset() {
     exit_code_ = 0;
     syscall_count_ = 0;
     next_id_ = 1;
+    next_fd_ = 3;
     bump_alloc_ptr_ = 0x00200000u;
     mutexes_.clear();
     semaphores_.clear();
+    conds_.clear();
     allocations_.clear();
+    open_fds_.clear();
     unimplemented_.clear();
+}
+
+void Lv2Bridge::MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data) {
+    vfs_files_[vfs_path] = data;
+}
+
+bool Lv2Bridge::HasMountedFile(const std::string& vfs_path) const {
+    return vfs_files_.find(vfs_path) != vfs_files_.end();
 }
 
 int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num) {
@@ -190,6 +223,93 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             }
             return CELL_OK;
         }
+
+        case SYS_COND_CREATE: {
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t mutex_id = static_cast<uint32_t>(ppu.gpr[4]);
+            if (mutexes_.find(mutex_id) == mutexes_.end()) return CELL_EINVAL;
+            const uint32_t id = next_id_++;
+            conds_[id] = Lv2Cond{mutex_id, 0};
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
+            return CELL_OK;
+        }
+
+        case SYS_COND_DESTROY:
+            return conds_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+
+        case SYS_COND_WAIT: {
+            auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
+            if (it == conds_.end()) return CELL_EINVAL;
+            if (it->second.signal_count > 0) it->second.signal_count--;
+            return CELL_OK;
+        }
+
+        case SYS_COND_SIGNAL:
+        case SYS_COND_SIGNAL_ALL: {
+            auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
+            if (it == conds_.end()) return CELL_EINVAL;
+            it->second.signal_count++;
+            return CELL_OK;
+        }
+
+        case SYS_FS_OPEN: {
+            const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            const uint32_t flags = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t fd_out = static_cast<uint32_t>(ppu.gpr[5]);
+            const bool create = (flags & 0x40u) != 0; // CELL_FS_O_CREAT
+            auto it = vfs_files_.find(path);
+            if (it == vfs_files_.end()) {
+                if (!create) return CELL_ENOENT;
+                vfs_files_[path] = {};
+            }
+            const uint32_t fd = next_fd_++;
+            open_fds_[fd] = Lv2OpenFile{path, flags, 0};
+            if (mem && fd_out + 4 <= mem_size) write_be32(mem + fd_out, fd);
+            return CELL_OK;
+        }
+
+        case SYS_FS_READ: {
+            const uint32_t fd = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t buf_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint64_t nbytes = ppu.gpr[5];
+            const uint32_t nread_out = static_cast<uint32_t>(ppu.gpr[6]);
+            auto it = open_fds_.find(fd);
+            if (it == open_fds_.end()) return CELL_EBADF;
+            auto fit = vfs_files_.find(it->second.path);
+            if (fit == vfs_files_.end()) return CELL_ENOENT;
+            if (!mem || buf_addr + nbytes > mem_size) return CELL_EFAULT;
+            const uint64_t avail = it->second.pos < fit->second.size() ? (fit->second.size() - it->second.pos) : 0;
+            const uint64_t to_read = std::min(nbytes, avail);
+            if (to_read > 0) {
+                std::memcpy(mem + buf_addr, fit->second.data() + it->second.pos, static_cast<size_t>(to_read));
+                it->second.pos += to_read;
+            }
+            if (nread_out + 8 <= mem_size) write_be64(mem + nread_out, to_read);
+            return CELL_OK;
+        }
+
+        case SYS_FS_WRITE: {
+            const uint32_t fd = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t buf_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint64_t nbytes = ppu.gpr[5];
+            const uint32_t nwrite_out = static_cast<uint32_t>(ppu.gpr[6]);
+            auto it = open_fds_.find(fd);
+            if (it == open_fds_.end()) return CELL_EBADF;
+            if (!mem || buf_addr + nbytes > mem_size) return CELL_EFAULT;
+            auto& file = vfs_files_[it->second.path];
+            if (it->second.pos + nbytes > file.size()) {
+                file.resize(static_cast<size_t>(it->second.pos + nbytes));
+            }
+            if (nbytes > 0) {
+                std::memcpy(file.data() + it->second.pos, mem + buf_addr, static_cast<size_t>(nbytes));
+                it->second.pos += nbytes;
+            }
+            if (nwrite_out + 8 <= mem_size) write_be64(mem + nwrite_out, nbytes);
+            return CELL_OK;
+        }
+
+        case SYS_FS_CLOSE:
+            return open_fds_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EBADF;
 
         default:
             if (std::find(unimplemented_.begin(), unimplemented_.end(), syscall_num) == unimplemented_.end()) {
