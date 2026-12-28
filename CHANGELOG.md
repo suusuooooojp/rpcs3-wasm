@@ -1,6 +1,15 @@
 # Changelog
 
-## [0.11.0-wasm] — 2026-12-28
+## [0.12.0-wasm] — 2026-12-28
+### Added
+- **SPU Thread Group Runtime Integration (`wasm/lv2/lv2_bridge.{h,cpp}`)**:
+  - Added `Lv2SpuThread` owning an independent `SpuInterpreter` (256 KiB Local Store + 128 GPRs + MFC channel state) per thread, attached to shared PPU guest memory.
+  - Implemented exact upstream syscalls verified in `rpcs3/Emu/Cell/lv2/lv2.cpp`: `SYS_SPU_THREAD_GET_EXIT_STATUS` (`165`), `SYS_SPU_THREAD_SET_ARGUMENT` (`166`), `SYS_SPU_THREAD_INITIALIZE` (`172`), `SYS_SPU_THREAD_WRITE_LS` (`181`), and `SYS_SPU_THREAD_READ_LS` (`182`).
+  - Wired real `SpuInterpreter::Run()` execution into `SYS_SPU_THREAD_GROUP_START` (`173`) — concurrent `std::thread` workers under Emscripten Pthreads and cooperative fallback on single-thread — with blocking `spu_cv_` wait & lock-free join in `SYS_SPU_THREAD_GROUP_JOIN` (`178`) and safe teardown in `DESTROY` (`171`), `Reset()`, and `~Lv2Bridge()`.
+  - Added `ActiveSpuWorkerCount()` and `GetSpuInterpreter()`.
+- **Tests**: Added `test_phase12_spu_thread_groups_and_mfc()` verifying 2 concurrent SPU threads executing `AI`/`STQD`/`STOP` with distinct args & exit codes (`0x11`, `0x22`), `MFC_GET_CMD`/`MFC_PUT_CMD` DMA round-trip and out-of-bounds EA fault rejection, `write_ls`/`read_ls` bounds checks, and zero leaked workers. Expanded to **257 ST / 264 PT C++ assertions** and **51 JS assertions**.
+
+## [0.11.0-wasm] — 2026-12-28 (`fc1ab78`)
 ### Added
 - **PRX / HLE Browser WASM Exports (`wasm/wasm_exports.cpp`, `CMakeLists.txt`, `web/js/emulator_host.js`)**:
   - Wired `PrxLoader` and `HleModuleRegistry` into `EmulatorInstance` with clean reset in `rpcs3_wasm_reset()`.

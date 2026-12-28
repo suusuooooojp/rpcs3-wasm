@@ -60,10 +60,15 @@ constexpr uint64_t SYS_TIMER_USLEEP              = 141;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
 constexpr uint64_t SYS_TIME_GET_TIMEBASE_FREQ    = 147;
-constexpr uint64_t SYS_SPU_THREAD_GROUP_CREATE   = 170;
-constexpr uint64_t SYS_SPU_THREAD_GROUP_DESTROY  = 171;
-constexpr uint64_t SYS_SPU_THREAD_GROUP_START    = 173;
-constexpr uint64_t SYS_SPU_THREAD_GROUP_JOIN     = 178;
+constexpr uint64_t SYS_SPU_THREAD_GET_EXIT_STATUS  = 165;
+constexpr uint64_t SYS_SPU_THREAD_SET_ARGUMENT     = 166;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_CREATE     = 170;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_DESTROY    = 171;
+constexpr uint64_t SYS_SPU_THREAD_INITIALIZE       = 172;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_START      = 173;
+constexpr uint64_t SYS_SPU_THREAD_GROUP_JOIN       = 178;
+constexpr uint64_t SYS_SPU_THREAD_WRITE_LS         = 181;
+constexpr uint64_t SYS_SPU_THREAD_READ_LS          = 182;
 constexpr uint64_t SYS_MEMORY_ALLOCATE           = 348;
 constexpr uint64_t SYS_MEMORY_FREE               = 349;
 constexpr uint64_t SYS_MEMORY_GET_USER_MEM_SIZE  = 352;
@@ -112,15 +117,24 @@ uint64_t Lv2Bridge::CurrentThreadId() {
 
 Lv2Bridge::~Lv2Bridge() {
     std::unordered_map<uint64_t, std::thread> workers;
+    std::unordered_map<uint32_t, std::thread> spu_workers;
     {
         std::lock_guard<std::mutex> lock(threads_mu_);
         exited_.store(true);
         workers.swap(guest_workers_);
     }
+    {
+        std::lock_guard<std::mutex> lock(spu_mu_);
+        spu_workers.swap(spu_workers_);
+    }
     sync_cv_.notify_all();
     eq_cv_.notify_all();
     threads_cv_.notify_all();
+    spu_cv_.notify_all();
     for (auto& kv : workers) {
+        if (kv.second.joinable()) kv.second.join();
+    }
+    for (auto& kv : spu_workers) {
         if (kv.second.joinable()) kv.second.join();
     }
 }
@@ -130,18 +144,38 @@ size_t Lv2Bridge::ActiveGuestThreadCount() const {
     return guest_workers_.size();
 }
 
+size_t Lv2Bridge::ActiveSpuWorkerCount() const {
+    std::lock_guard<std::mutex> lock(spu_mu_);
+    return spu_workers_.size();
+}
+
+SpuInterpreter* Lv2Bridge::GetSpuInterpreter(uint32_t spu_tid) {
+    std::lock_guard<std::mutex> lock(spu_mu_);
+    auto it = spu_threads_.find(spu_tid);
+    return (it != spu_threads_.end() && it->second) ? it->second->spu.get() : nullptr;
+}
+
 void Lv2Bridge::Reset() {
     exited_.store(true);
     sync_cv_.notify_all();
     eq_cv_.notify_all();
     threads_cv_.notify_all();
+    spu_cv_.notify_all();
 
     std::unordered_map<uint64_t, std::thread> workers;
+    std::unordered_map<uint32_t, std::thread> spu_workers;
     {
         std::lock_guard<std::mutex> lock(threads_mu_);
         workers.swap(guest_workers_);
     }
+    {
+        std::lock_guard<std::mutex> lock(spu_mu_);
+        spu_workers.swap(spu_workers_);
+    }
     for (auto& kv : workers) {
+        if (kv.second.joinable()) kv.second.join();
+    }
+    for (auto& kv : spu_workers) {
         if (kv.second.joinable()) kv.second.join();
     }
 
@@ -158,7 +192,9 @@ void Lv2Bridge::Reset() {
     }
     {
         std::lock_guard<std::mutex> lock(spu_mu_);
+        spu_threads_.clear();
         spu_groups_.clear();
+        spu_cv_.notify_all();
     }
     {
         std::lock_guard<std::mutex> lock(sync_mu_);
@@ -789,6 +825,40 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_TIME_GET_TIMEBASE_FREQ:
             return static_cast<int64_t>(kPs3TimebaseFrequencyHz);
 
+        case SYS_SPU_THREAD_GET_EXIT_STATUS: {
+            const uint32_t spu_tid = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t status_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            uint32_t status = 0;
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                auto it = spu_threads_.find(spu_tid);
+                if (it == spu_threads_.end() || !it->second) return CELL_EINVAL;
+                if (!it->second->exited) return CELL_EBUSY;
+                status = it->second->exit_status;
+            }
+            if (mem && status_addr + 4 <= mem_size) write_be32(mem + status_addr, status);
+            return CELL_OK;
+        }
+
+        case SYS_SPU_THREAD_SET_ARGUMENT: {
+            const uint32_t spu_tid = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t arg_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            if (!mem || arg_addr + 32 > mem_size) return CELL_EFAULT;
+            std::lock_guard<std::mutex> lock(spu_mu_);
+            auto it = spu_threads_.find(spu_tid);
+            if (it == spu_threads_.end() || !it->second || !it->second->spu) return CELL_EINVAL;
+            for (int i = 0; i < 4; ++i) {
+                const uint64_t val = read_be64(mem + arg_addr + i * 8);
+                it->second->args[i] = val;
+                auto& reg = it->second->spu->State().gpr[3 + i];
+                reg.u32[0] = static_cast<uint32_t>(val >> 32);
+                reg.u32[1] = static_cast<uint32_t>(val & 0xFFFFFFFFu);
+                reg.u32[2] = 0u;
+                reg.u32[3] = 0u;
+            }
+            return CELL_OK;
+        }
+
         case SYS_SPU_THREAD_GROUP_CREATE: {
             const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
             const uint32_t num = static_cast<uint32_t>(ppu.gpr[4]);
@@ -797,23 +867,146 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint32_t gid = next_id_.fetch_add(1);
             {
                 std::lock_guard<std::mutex> lock(spu_mu_);
-                spu_groups_[gid] = Lv2SpuThreadGroup{gid, num, prio, false, false, 0};
+                spu_groups_[gid] = Lv2SpuThreadGroup{gid, num, prio, false, false, 0, {}};
             }
             if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, gid);
             return CELL_OK;
         }
 
         case SYS_SPU_THREAD_GROUP_DESTROY: {
-            std::lock_guard<std::mutex> lock(spu_mu_);
-            return spu_groups_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+            const uint32_t gid = static_cast<uint32_t>(ppu.gpr[3]);
+            std::vector<std::thread> to_join;
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                auto git = spu_groups_.find(gid);
+                if (git == spu_groups_.end()) return CELL_EINVAL;
+                for (uint32_t tid : git->second.thread_ids) {
+                    auto tit = spu_threads_.find(tid);
+                    if (tit != spu_threads_.end() && tit->second && tit->second->started && !tit->second->exited) {
+                        return CELL_EBUSY;
+                    }
+                }
+                for (uint32_t tid : git->second.thread_ids) {
+                    auto wit = spu_workers_.find(tid);
+                    if (wit != spu_workers_.end()) {
+                        to_join.push_back(std::move(wit->second));
+                        spu_workers_.erase(wit);
+                    }
+                    spu_threads_.erase(tid);
+                }
+                spu_groups_.erase(git);
+            }
+            for (auto& w : to_join) {
+                if (w.joinable()) w.join();
+            }
+            return CELL_OK;
+        }
+
+        case SYS_SPU_THREAD_INITIALIZE: {
+            // (u32* thread, u32 group, u32 spu_num, sys_spu_image* img, attr*, arg*)
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t gid = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t spu_num = static_cast<uint32_t>(ppu.gpr[5]);
+            const uint32_t img_addr = static_cast<uint32_t>(ppu.gpr[6]);
+            const uint32_t arg_addr = static_cast<uint32_t>(ppu.gpr[8]);
+            const uint32_t spu_tid = next_id_.fetch_add(1);
+
+            auto t = std::make_unique<Lv2SpuThread>();
+            t->id = spu_tid;
+            t->group_id = gid;
+            t->spu_num = spu_num;
+            t->spu = std::make_unique<SpuInterpreter>();
+            t->spu->AttachMainMemory(mem, mem_size);
+
+            // Extract optional entry_point from sys_spu_image (offset +4, big-endian u32)
+            if (mem && img_addr != 0 && img_addr + 8 <= mem_size) {
+                t->entry = read_be32(mem + img_addr + 4) & kSpuLsMask;
+                t->spu->State().pc = t->entry;
+            }
+            // Extract optional sys_spu_thread_argument (4x u64 big-endian)
+            if (mem && arg_addr != 0 && arg_addr + 32 <= mem_size) {
+                for (int i = 0; i < 4; ++i) {
+                    const uint64_t val = read_be64(mem + arg_addr + i * 8);
+                    t->args[i] = val;
+                    auto& reg = t->spu->State().gpr[3 + i];
+                    reg.u32[0] = static_cast<uint32_t>(val >> 32);
+                    reg.u32[1] = static_cast<uint32_t>(val & 0xFFFFFFFFu);
+                    reg.u32[2] = 0u;
+                    reg.u32[3] = 0u;
+                }
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                auto git = spu_groups_.find(gid);
+                if (git == spu_groups_.end()) return CELL_EINVAL;
+                if (git->second.started) return CELL_EBUSY;
+                if (git->second.thread_ids.size() >= git->second.num_threads) return CELL_EINVAL;
+                git->second.thread_ids.push_back(spu_tid);
+                spu_threads_[spu_tid] = std::move(t);
+            }
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, spu_tid);
+            return CELL_OK;
         }
 
         case SYS_SPU_THREAD_GROUP_START: {
-            std::lock_guard<std::mutex> lock(spu_mu_);
-            auto it = spu_groups_.find(static_cast<uint32_t>(ppu.gpr[3]));
-            if (it == spu_groups_.end()) return CELL_EINVAL;
-            if (it->second.started) return CELL_EBUSY;
-            it->second.started = true;
+            const uint32_t gid = static_cast<uint32_t>(ppu.gpr[3]);
+            std::vector<uint32_t> tids;
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                auto git = spu_groups_.find(gid);
+                if (git == spu_groups_.end()) return CELL_EINVAL;
+                if (git->second.started) return CELL_EBUSY;
+                git->second.started = true;
+                tids = git->second.thread_ids;
+                for (uint32_t tid : tids) {
+                    auto tit = spu_threads_.find(tid);
+                    if (tit != spu_threads_.end() && tit->second) {
+                        tit->second->started = true;
+                        tit->second->exited = false;
+                    }
+                }
+            }
+
+            auto run_one = [this](uint32_t tid) {
+                SpuInterpreter* interp = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(spu_mu_);
+                    auto tit = spu_threads_.find(tid);
+                    if (tit == spu_threads_.end() || !tit->second) return;
+                    interp = tit->second->spu.get();
+                }
+                if (interp) {
+                    interp->Run(1'000'000ULL);
+                }
+                {
+                    std::lock_guard<std::mutex> lock(spu_mu_);
+                    auto tit = spu_threads_.find(tid);
+                    if (tit != spu_threads_.end() && tit->second && tit->second->spu) {
+                        tit->second->exit_status = tit->second->spu->State().stop_code;
+                        tit->second->stop_reason = tit->second->spu->State().stop_reason;
+                        tit->second->exited = true;
+                        auto git = spu_groups_.find(tit->second->group_id);
+                        if (git != spu_groups_.end() && tit->second->exit_status != 0) {
+                            git->second.exit_status = tit->second->exit_status;
+                        }
+                    }
+                }
+                spu_cv_.notify_all();
+            };
+
+#ifdef __EMSCRIPTEN_PTHREADS__
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                for (uint32_t tid : tids) {
+                    spu_workers_[tid] = std::thread(run_one, tid);
+                }
+            }
+#else
+            for (uint32_t tid : tids) {
+                run_one(tid);
+            }
+#endif
             return CELL_OK;
         }
 
@@ -822,15 +1015,78 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint32_t cause_addr = static_cast<uint32_t>(ppu.gpr[4]);
             const uint32_t status_addr = static_cast<uint32_t>(ppu.gpr[5]);
             uint32_t status = 0;
+            std::vector<std::thread> to_join;
             {
-                std::lock_guard<std::mutex> lock(spu_mu_);
-                auto it = spu_groups_.find(gid);
-                if (it == spu_groups_.end()) return CELL_EINVAL;
-                it->second.terminated = true;
-                status = it->second.exit_status;
+                std::unique_lock<std::mutex> lock(spu_mu_);
+                auto git = spu_groups_.find(gid);
+                if (git == spu_groups_.end()) return CELL_EINVAL;
+                const auto tids = git->second.thread_ids;
+                spu_cv_.wait(lock, [&]() {
+                    if (exited_.load()) return true;
+                    for (uint32_t tid : tids) {
+                        auto tit = spu_threads_.find(tid);
+                        if (tit != spu_threads_.end() && tit->second && tit->second->started && !tit->second->exited) {
+                            return false;
+                        }
+                    }
+                    return true;
+                });
+                for (uint32_t tid : tids) {
+                    auto wit = spu_workers_.find(tid);
+                    if (wit != spu_workers_.end()) {
+                        to_join.push_back(std::move(wit->second));
+                        spu_workers_.erase(wit);
+                    }
+                }
+                git->second.terminated = true;
+                status = git->second.exit_status;
+            }
+            for (auto& w : to_join) {
+                if (w.joinable()) w.join();
             }
             if (mem && cause_addr + 4 <= mem_size) write_be32(mem + cause_addr, 1u); // GROUP_EXIT
             if (mem && status_addr + 4 <= mem_size) write_be32(mem + status_addr, status);
+            return CELL_OK;
+        }
+
+        case SYS_SPU_THREAD_WRITE_LS: {
+            const uint32_t spu_tid = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t ls_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint64_t val = ppu.gpr[5];
+            const uint32_t type = static_cast<uint32_t>(ppu.gpr[6]);
+            if (type != 1 && type != 2 && type != 4 && type != 8) return CELL_EINVAL;
+            if (ls_addr + type > kSpuLocalStoreSize) return CELL_EINVAL;
+            std::lock_guard<std::mutex> lock(spu_mu_);
+            auto it = spu_threads_.find(spu_tid);
+            if (it == spu_threads_.end() || !it->second || !it->second->spu) return CELL_EINVAL;
+            uint8_t* ls = it->second->spu->LocalStore();
+            if (type == 1) ls[ls_addr] = static_cast<uint8_t>(val);
+            else if (type == 2) write_be16(ls + ls_addr, static_cast<uint16_t>(val));
+            else if (type == 4) write_be32(ls + ls_addr, static_cast<uint32_t>(val));
+            else write_be64(ls + ls_addr, val);
+            return CELL_OK;
+        }
+
+        case SYS_SPU_THREAD_READ_LS: {
+            const uint32_t spu_tid = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t ls_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[5]);
+            const uint32_t type = static_cast<uint32_t>(ppu.gpr[6]);
+            if (type != 1 && type != 2 && type != 4 && type != 8) return CELL_EINVAL;
+            if (ls_addr + type > kSpuLocalStoreSize) return CELL_EINVAL;
+            if (!mem || out_addr + 8 > mem_size) return CELL_EFAULT;
+            uint64_t val = 0;
+            {
+                std::lock_guard<std::mutex> lock(spu_mu_);
+                auto it = spu_threads_.find(spu_tid);
+                if (it == spu_threads_.end() || !it->second || !it->second->spu) return CELL_EINVAL;
+                const uint8_t* ls = it->second->spu->LocalStore();
+                if (type == 1) val = ls[ls_addr];
+                else if (type == 2) val = read_be16(ls + ls_addr);
+                else if (type == 4) val = read_be32(ls + ls_addr);
+                else val = read_be64(ls + ls_addr);
+            }
+            write_be64(mem + out_addr, val);
             return CELL_OK;
         }
 

@@ -1015,6 +1015,118 @@ void test_phase10_prx_hle_and_spu_groups() {
     CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 170) != 0, "P10 invalid SPU group size rejected");
 }
 
+static void test_phase12_spu_thread_groups_and_mfc() {
+    std::vector<uint8_t> mem(2u * 1024u * 1024u, 0);
+    Lv2Bridge lv2;
+    PpuState s;
+
+    // 1. Create SPU thread group with 2 threads
+    s.gpr[3] = 0x1000; s.gpr[4] = 2; s.gpr[5] = 100;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 170) == 0,
+          "P12 sys_spu_thread_group_create (2 threads)");
+    const uint32_t gid = read_be32(mem.data() + 0x1000);
+
+    // Prepare sys_spu_image (entry_point at offset +4) and sys_spu_thread_argument (4x u64)
+    write_be32(mem.data() + 0x1100 + 4, 0x0000u);
+    write_be64(mem.data() + 0x1200 + 0, 0x0000002000000000ULL); // arg0 = 32 in w[0]
+    write_be64(mem.data() + 0x1200 + 8, 0x0000000500000000ULL); // arg1 = 5 in w[0]
+
+    // Initialize SPU thread A
+    s.gpr[3] = 0x1004; s.gpr[4] = gid; s.gpr[5] = 0; s.gpr[6] = 0x1100; s.gpr[7] = 0; s.gpr[8] = 0x1200;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 172) == 0,
+          "P12 sys_spu_thread_initialize A");
+    const uint32_t tid_a = read_be32(mem.data() + 0x1004);
+
+    // Initialize SPU thread B
+    s.gpr[3] = 0x1008; s.gpr[4] = gid; s.gpr[5] = 1; s.gpr[6] = 0x1100; s.gpr[7] = 0; s.gpr[8] = 0;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 172) == 0,
+          "P12 sys_spu_thread_initialize B");
+    const uint32_t tid_b = read_be32(mem.data() + 0x1008);
+    CHECK(tid_a != tid_b && lv2.GetSpuInterpreter(tid_a) != nullptr && lv2.GetSpuInterpreter(tid_b) != nullptr,
+          "P12 independent SpuInterpreter instances allocated per thread");
+
+    // Third initialize must fail because group capacity == 2
+    s.gpr[3] = 0x100C; s.gpr[4] = gid; s.gpr[5] = 2; s.gpr[6] = 0x1100; s.gpr[7] = 0; s.gpr[8] = 0;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 172) != 0,
+          "P12 SPU thread initialize rejects exceeding group capacity");
+
+    // Load real SPU programs via sys_spu_thread_write_ls (181)
+    auto spu_ai = [](uint32_t rt, uint32_t ra, int32_t i10) -> uint32_t {
+        return (0x1Cu << 24) | ((static_cast<uint32_t>(i10) & 0x3FFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    auto spu_stqd = [](uint32_t rt, uint32_t ra, int32_t byte_off) -> uint32_t {
+        return (0x24u << 24) | ((static_cast<uint32_t>(byte_off >> 4) & 0x3FFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    auto spu_stop = [](uint32_t code) -> uint32_t {
+        return code & 0x3FFFu;
+    };
+
+    // Thread A: AI r3, r3, 10 (32+10=42); STQD r3, 0x100(r0); STOP 0x11
+    s.gpr[3] = tid_a; s.gpr[4] = 0x0000; s.gpr[5] = spu_ai(3, 3, 10); s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 181) == 0, "P12 write_ls A[0]");
+    s.gpr[3] = tid_a; s.gpr[4] = 0x0004; s.gpr[5] = spu_stqd(3, 0, 0x100); s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 181) == 0, "P12 write_ls A[1]");
+    s.gpr[3] = tid_a; s.gpr[4] = 0x0008; s.gpr[5] = spu_stop(0x11); s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 181) == 0, "P12 write_ls A[2]");
+
+    // Thread B: STOP 0x22
+    s.gpr[3] = tid_b; s.gpr[4] = 0x0000; s.gpr[5] = spu_stop(0x22); s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 181) == 0, "P12 write_ls B[0]");
+
+    // Bounds check on write_ls / read_ls
+    s.gpr[3] = tid_a; s.gpr[4] = kSpuLocalStoreSize; s.gpr[5] = 0x1234; s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 181) != 0,
+          "P12 write_ls rejects out-of-bounds LS address");
+
+    // 2. MFC DMA GET between main memory and SPU thread A Local Store
+    write_be32(mem.data() + 0x2000, 0xCAFEBABEu);
+    MfcCommand get_cmd{};
+    get_cmd.lsa = 0x200u; get_cmd.ea_low = 0x2000u; get_cmd.size = 16u; get_cmd.tag = 1u; get_cmd.cmd = MFC_GET_CMD;
+    CHECK(lv2.GetSpuInterpreter(tid_a)->ExecuteMfcDma(get_cmd), "P12 MFC_GET_CMD succeeded");
+    s.gpr[3] = tid_a; s.gpr[4] = 0x200u; s.gpr[5] = 0x1300; s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 182) == 0, "P12 read_ls after MFC_GET");
+    CHECK(static_cast<uint32_t>(read_be64(mem.data() + 0x1300)) == 0xCAFEBABEu, "P12 MFC_GET transferred exact bytes");
+
+    // 3. Start & Join SPU Thread Group (real Pthreads workers when enabled, cooperative on ST)
+    s.gpr[3] = gid;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 173) == 0,
+          "P12 sys_spu_thread_group_start");
+    s.gpr[3] = gid; s.gpr[4] = 0x1400; s.gpr[5] = 0x1404;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 178) == 0,
+          "P12 sys_spu_thread_group_join");
+    CHECK(read_be32(mem.data() + 0x1400) == 1u, "P12 SPU group join cause == GROUP_EXIT");
+    CHECK(lv2.ActiveSpuWorkerCount() == 0, "P12 zero leaked SPU workers after join");
+
+    // Verify per-thread exit status via sys_spu_thread_get_exit_status (165)
+    s.gpr[3] = tid_a; s.gpr[4] = 0x1410;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 165) == 0 &&
+          read_be32(mem.data() + 0x1410) == 0x11u, "P12 SPU thread A exit status == 0x11");
+    s.gpr[3] = tid_b; s.gpr[4] = 0x1414;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 165) == 0 &&
+          read_be32(mem.data() + 0x1414) == 0x22u, "P12 SPU thread B exit status == 0x22");
+
+    // Verify thread A computed 32 + 10 = 42 and stored to LS 0x100
+    s.gpr[3] = tid_a; s.gpr[4] = 0x100; s.gpr[5] = 0x1420; s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 182) == 0 &&
+          static_cast<uint32_t>(read_be64(mem.data() + 0x1420)) == 42u, "P12 SPU thread A computed 42 via AI+STQD");
+
+    // MFC_PUT computed result back to PPU main memory
+    MfcCommand put_cmd{};
+    put_cmd.lsa = 0x100u; put_cmd.ea_low = 0x2100u; put_cmd.size = 16u; put_cmd.tag = 1u; put_cmd.cmd = MFC_PUT_CMD;
+    CHECK(lv2.GetSpuInterpreter(tid_a)->ExecuteMfcDma(put_cmd), "P12 MFC_PUT_CMD succeeded");
+    CHECK(read_be32(mem.data() + 0x2100) == 42u, "P12 MFC_PUT wrote SPU result 42 to PPU main memory");
+
+    // Out-of-bounds MFC DMA fault check
+    MfcCommand bad_cmd = get_cmd;
+    bad_cmd.ea_low = static_cast<uint32_t>(mem.size()); // out of bounds
+    CHECK(!lv2.GetSpuInterpreter(tid_a)->ExecuteMfcDma(bad_cmd), "P12 MFC DMA rejects out-of-bounds EA");
+
+    // Clean destroy
+    s.gpr[3] = gid;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 171) == 0,
+          "P12 sys_spu_thread_group_destroy cleans up group & threads");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1038,6 +1150,7 @@ int main() {
     test_phase8_lv2_blocking_sync_and_audio_tone();
     test_phase9_guest_ppu_threads_and_shared_mem();
     test_phase10_prx_hle_and_spu_groups();
+    test_phase12_spu_thread_groups_and_mfc();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

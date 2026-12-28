@@ -1,11 +1,13 @@
 #pragma once
 
 #include "cpu/ppu_interpreter.h"
+#include "cpu/spu_interpreter.h"
 
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -61,6 +63,19 @@ struct Lv2EventPort {
     uint64_t name = 0;
 };
 
+struct Lv2SpuThread {
+    uint32_t id = 0;
+    uint32_t group_id = 0;
+    uint32_t spu_num = 0;
+    uint32_t entry = 0;
+    uint64_t args[4] = {};
+    bool started = false;
+    bool exited = false;
+    uint32_t exit_status = 0;
+    SpuStopReason stop_reason = SpuStopReason::None;
+    std::unique_ptr<SpuInterpreter> spu;
+};
+
 struct Lv2SpuThreadGroup {
     uint32_t id = 0;
     uint32_t num_threads = 0;
@@ -68,6 +83,7 @@ struct Lv2SpuThreadGroup {
     bool started = false;
     bool terminated = false;
     uint32_t exit_status = 0;
+    std::vector<uint32_t> thread_ids;
 };
 
 struct Lv2OpenFile {
@@ -95,6 +111,8 @@ public:
     static uint64_t CurrentThreadId();
 
     size_t ActiveGuestThreadCount() const;
+    size_t ActiveSpuWorkerCount() const;
+    SpuInterpreter* GetSpuInterpreter(uint32_t spu_tid);
 
     // Register a file inside the in-memory VFS backing sys_fs_open/read/write.
     void MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data);
@@ -125,7 +143,10 @@ private:
     GuestThreadRunner guest_runner_;
 
     mutable std::mutex spu_mu_;
+    std::condition_variable spu_cv_;
     std::unordered_map<uint32_t, Lv2SpuThreadGroup> spu_groups_;
+    std::unordered_map<uint32_t, std::unique_ptr<Lv2SpuThread>> spu_threads_;
+    std::unordered_map<uint32_t, std::thread> spu_workers_;
 
     mutable std::mutex sync_mu_;
     std::condition_variable sync_cv_;
