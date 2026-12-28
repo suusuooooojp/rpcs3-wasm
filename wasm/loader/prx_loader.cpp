@@ -1,4 +1,5 @@
 #include "loader/prx_loader.h"
+#include "cpu/ppu_interpreter.h"
 #include "loader/elf_loader.h"
 #include "platform/platform_runtime.h"
 
@@ -332,6 +333,112 @@ bool PrxLoader::InitializeModule(uint32_t handle) {
 bool PrxLoader::FinalizeModule(uint32_t handle) {
     auto it = modules_.find(handle);
     if (it == modules_.end() || it->second.state != PrxModuleState::Initialized) return false;
+    it->second.state = PrxModuleState::Finalized;
+    return true;
+}
+
+bool PrxLoader::ExecuteModuleEntry(PpuInterpreter& ppu, uint32_t handle, uint32_t entry_addr,
+                                   uint64_t arg0, uint64_t arg1, uint64_t& out_ret,
+                                   std::string& out_error, uint64_t max_insns) {
+    out_ret = 0;
+    out_error.clear();
+    auto it = modules_.find(handle);
+    if (it == modules_.end()) {
+        out_error = "PRX module handle not found.";
+        return false;
+    }
+    const auto& mod = it->second;
+    const uint64_t mod_end = static_cast<uint64_t>(mod.load_base) + mod.mapped_size;
+    if ((entry_addr & 3u) != 0 || entry_addr < mod.load_base ||
+        static_cast<uint64_t>(entry_addr) + 4u > mod_end || mod_end > ppu.MemorySize()) {
+        out_error = "PRX entry point is misaligned or outside mapped module memory.";
+        return false;
+    }
+
+    constexpr uint32_t kReturnSentinel = 0xFFFFFFF0u;
+    auto& st = ppu.State();
+    const uint32_t saved_cia = st.cia;
+    const uint64_t saved_lr = st.lr;
+    const uint64_t saved_r3 = st.gpr[3];
+    const uint64_t saved_r4 = st.gpr[4];
+    const PpuTrapReason saved_trap = st.trap_reason;
+    const int64_t saved_trap_info = st.trap_info;
+
+    st.cia = entry_addr;
+    st.lr = kReturnSentinel;
+    st.gpr[3] = arg0;
+    st.gpr[4] = arg1;
+    st.trap_reason = PpuTrapReason::None;
+    st.trap_info = 0;
+
+    bool returned_cleanly = false;
+    for (uint64_t i = 0; i < max_insns; ++i) {
+        if (st.cia == kReturnSentinel) {
+            out_ret = st.gpr[3];
+            returned_cleanly = true;
+            break;
+        }
+        if (!ppu.Step()) {
+            if (st.trap_reason == PpuTrapReason::Halted) {
+                out_ret = static_cast<uint64_t>(st.trap_info);
+                returned_cleanly = true;
+            } else {
+                out_error = "PRX guest entry trapped before returning.";
+            }
+            break;
+        }
+    }
+    if (!returned_cleanly && out_error.empty()) {
+        out_error = "PRX guest entry exceeded instruction budget.";
+    }
+
+    st.cia = saved_cia;
+    st.lr = saved_lr;
+    st.gpr[3] = saved_r3;
+    st.gpr[4] = saved_r4;
+    st.trap_reason = saved_trap;
+    st.trap_info = saved_trap_info;
+    return returned_cleanly;
+}
+
+bool PrxLoader::StartModule(PpuInterpreter& ppu, uint32_t handle, uint64_t arg0, uint64_t arg1,
+                            uint64_t& out_ret, std::string& out_error) {
+    out_ret = 0;
+    out_error.clear();
+    auto it = modules_.find(handle);
+    if (it == modules_.end() || it->second.state != PrxModuleState::Loaded) {
+        out_error = "PRX module must be in Loaded state to start.";
+        return false;
+    }
+    if (it->second.init_entry == 0) {
+        it->second.state = PrxModuleState::Initialized;
+        return true;
+    }
+    if (!ExecuteModuleEntry(ppu, handle, it->second.init_entry, arg0, arg1, out_ret, out_error)) {
+        return false; // Rollback: stays Loaded
+    }
+    if (out_ret != 0) {
+        out_error = "PRX module_start returned non-zero status.";
+        return false; // Rollback: stays Loaded
+    }
+    it->second.state = PrxModuleState::Initialized;
+    return true;
+}
+
+bool PrxLoader::StopModule(PpuInterpreter& ppu, uint32_t handle, uint64_t arg0, uint64_t arg1,
+                           uint64_t& out_ret, std::string& out_error) {
+    out_ret = 0;
+    out_error.clear();
+    auto it = modules_.find(handle);
+    if (it == modules_.end() || it->second.state != PrxModuleState::Initialized) {
+        out_error = "PRX module must be in Initialized state to stop.";
+        return false;
+    }
+    if (it->second.fini_entry != 0) {
+        if (!ExecuteModuleEntry(ppu, handle, it->second.fini_entry, arg0, arg1, out_ret, out_error)) {
+            return false;
+        }
+    }
     it->second.state = PrxModuleState::Finalized;
     return true;
 }

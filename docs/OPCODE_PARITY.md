@@ -24,13 +24,13 @@ Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` 
 
 | Category | Implemented (WASM) | Upstream Reference (`SPUInterpreter.cpp`) | Unit Tested | Native Parity Verified | Boundary Values Tested | Notes / Remaining Gaps |
 | --- | --- | --- | --- | --- | --- | --- |
-| Integer | `AI`/`SFI`/`A`/`SF`/`MPY`/`MPYI`/`MPYU`/`MPYH`/`ABSDB`/`AVGB`/`CNTB`/`CLZ`, `CEQ`/`CEQB`/`CEQI`/`CGT`/`CGTB`/`CGTI`/`CLGT`/`CLGTB`/`CLGTI`, `AND`/`ANDC`/`OR`/`ORC`/`XOR`/`EQV`/`NAND`/`NOR`, `IL`/`ILA`/`ILHU`/`IOHL` | SPU integer ALU handlers | Yes | No | Partial | `SFH`/`AH`/`MPYHH`/`SUMB`/`FSMB`/`FSMH`/`FSM` pending. |
+| Integer | `AI`/`SFI`/`A`/`SF`/`AH`/`SFH`/`MPY`/`MPYI`/`MPYU`/`MPYH`/`MPYHH`/`SUMB`/`ABSDB`/`AVGB`/`CNTB`/`CLZ`, `CEQ`/`CEQB`/`CEQI`/`CGT`/`CGTB`/`CGTI`/`CLGT`/`CLGTB`/`CLGTI`, `AND`/`ANDC`/`OR`/`ORC`/`XOR`/`EQV`/`NAND`/`NOR`, `IL`/`ILA`/`ILHU`/`IOHL` | SPU integer ALU handlers | Yes | No | Partial | `FSMB`/`FSMH` and additional carry/borrow word ops pending. |
 | Floating Point | `FA`/`FS`/`FM`/`FMA`/`FNMS`/`FMS`/`FREST`/`FRSQEST`/`FCGT`/`FESD`/`FRDS` | SPU SIMD float handlers | Yes | No | Partial | Extended-range SPU rounding (no denormals / truncate-toward-zero) parity pending. |
-| Vector / Shuffle | `SELB`/`SHUFB`, `GBB`/`GBH`, `SHLQBY`/`SHLQBYI`/`ROTQBY`/`ROTQBYI` | SPU quadword permute & shift handlers | Yes | No | Partial | `ROTQMBY`/`ROTQMBII`/`ROTQBII`/`SHLQBII` bit-level shifts pending. |
+| Vector / Shuffle | `SELB`/`SHUFB`, `GBB`/`GBH`/`FSM`, `SHLQBY`/`SHLQBYI`/`ROTQBY`/`ROTQBYI` | SPU quadword permute & shift handlers | Yes | No | Partial | `ROTQMBY`/`ROTQMBII`/`ROTQBII`/`SHLQBII` bit-level shifts pending. |
 | Branch | `BR`/`BRA`/`BRSL`/`BRASL`/`BI`/`BRZ`/`BRNZ`/`BRHZ`/`BRHNZ`/`BISL`/`IRET` (core) | SPU branch handlers | Yes | No | Partial | Hint-for-branch (`HBR*`) and interrupt-safe variants pending. |
 | Load / Store | `LQD`/`STQD`/`LQX`/`STQX` (256 KiB LS masked & 16B aligned) | SPU Local Store handlers | Yes | No | Yes | Verified via `test_spu_interpreter()` & `test_phase12_spu_thread_groups_and_mfc()`. |
-| Channel | `RDCH`/`WRCH`/`RCHCNT` (MFC staging `16–22`, `event_mask`, `SPU_RdSigNotify1`/`2` `3–4`, `SPU_WrOutMbox` `28`, `SPU_RdInMbox` `29`) | SPU channel handlers | Yes | No | Yes | Mailbox FIFO depth=4 (in) / 1 (out), full/empty checks & signal delivery verified in `test_phase13_full_runtime_integration()`. |
-| DMA / MFC | `MFC_GET_CMD` (`0x40`), `MFC_PUT_CMD` (`0x20`), `MFC_GETL_CMD` (`0x44–0x46`), `MFC_PUTL_CMD` (`0x24–0x26`) w/ strict EA/LS bounds checks | MFC DMA handlers | Yes | No | Yes | Barrier/fence ordering semantics and atomic `GETLLAR`/`PUTLLC` pending. |
+| Channel | `RDCH`/`WRCH`/`RCHCNT` (MFC staging `16–22`, `event_mask`, `SPU_RdSigNotify1`/`2` `3–4`, `MFC_RdAtomicStat` `27`, `SPU_WrOutMbox` `28`, `SPU_RdInMbox` `29`) | SPU channel handlers | Yes | No | Yes | Mailbox FIFO depth=4 (in) / 1 (out), signal delivery & atomic status read verified. |
+| DMA / MFC | `MFC_GET`/`PUT`, List DMA `MFC_GETL`/`PUTL` (`0x44–0x46`/`0x24–0x26`), Atomic `MFC_GETLLAR` (`0xD0`), `MFC_PUTLLC` (`0xB4`), `MFC_PUTLLUC` (`0xB0`) | MFC DMA & reservation handlers | Yes | No | Yes | 128B thread-safe reservation contention verified in `test_phase14_prx_guest_exec_and_spu_atomics()`. |
 | Control | `STOP` (records `stop_code` as thread exit status) | SPU control handlers | Yes | No | Yes | Verified across 2 concurrent SPU threads (`0x11`, `0x22`). |
 
 ## Browser E2E Status

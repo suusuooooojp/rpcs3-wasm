@@ -3,12 +3,21 @@
 #include "platform/platform_runtime.h"
 
 #include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 #if defined(__wasm_simd128__)
 #include <wasm_simd128.h>
 #endif
 
 namespace rpcs3_wasm {
+
+namespace {
+// Shared 128-byte cache-line reservation table for SPU MFC_GETLLAR / MFC_PUTLLC / MFC_PUTLLUC.
+// Keyed by (ea_low & ~0x7Fu); stores the owning SpuInterpreter pointer.
+std::mutex g_spu_res_mu;
+std::unordered_map<uint32_t, const void*> g_spu_reservations;
+} // namespace
 
 namespace {
 
@@ -227,6 +236,56 @@ bool SpuInterpreter::ExecuteMfcDma(const MfcCommand& cmd) {
     if (cmd.cmd == MFC_GETL_CMD || cmd.cmd == MFC_GETLB_CMD || cmd.cmd == MFC_GETLF_CMD ||
         cmd.cmd == MFC_PUTL_CMD || cmd.cmd == MFC_PUTLB_CMD || cmd.cmd == MFC_PUTLF_CMD) {
         return ExecuteMfcListDma(cmd);
+    }
+
+    if (cmd.cmd == MFC_GETLLAR_CMD || cmd.cmd == MFC_PUTLLC_CMD || cmd.cmd == MFC_PUTLLUC_CMD) {
+        constexpr uint32_t kLineSize = 128u;
+        if (!main_mem_ || (cmd.lsa & 0x7Fu) != 0 || (cmd.ea_low & 0x7Fu) != 0) {
+            state_.stop_reason = SpuStopReason::DmaFault;
+            return false;
+        }
+        const uint32_t lsa = cmd.lsa & kSpuLsMask;
+        if (lsa + kLineSize > kSpuLocalStoreSize || cmd.ea_low + kLineSize > main_mem_size_ ||
+            cmd.ea_low + kLineSize < cmd.ea_low) {
+            state_.stop_reason = SpuStopReason::DmaFault;
+            return false;
+        }
+        const uint32_t ea_line = cmd.ea_low;
+        std::lock_guard<std::mutex> lock(g_spu_res_mu);
+        state_.atomic_ops++;
+        if (cmd.cmd == MFC_GETLLAR_CMD) {
+            std::memcpy(local_store_.data() + lsa, main_mem_ + ea_line, kLineSize);
+            g_spu_reservations[ea_line] = this;
+            state_.mfc_atomic_status = MFC_GETLLAR_SUCCESS;
+            state_.mfc_atomic_status_pending = true;
+            state_.dma_bytes_transferred += kLineSize;
+            state_.dma_transfers++;
+            return true;
+        }
+        if (cmd.cmd == MFC_PUTLLUC_CMD) {
+            std::memcpy(main_mem_ + ea_line, local_store_.data() + lsa, kLineSize);
+            g_spu_reservations.erase(ea_line); // invalidate all reservations on this line
+            state_.mfc_atomic_status = MFC_PUTLLUC_SUCCESS;
+            state_.mfc_atomic_status_pending = true;
+            state_.dma_bytes_transferred += kLineSize;
+            state_.dma_transfers++;
+            return true;
+        }
+        // MFC_PUTLLC_CMD: conditional store only if this SPU still holds the reservation
+        auto it = g_spu_reservations.find(ea_line);
+        if (it != g_spu_reservations.end() && it->second == this) {
+            std::memcpy(main_mem_ + ea_line, local_store_.data() + lsa, kLineSize);
+            g_spu_reservations.erase(it); // invalidate reservation on success
+            state_.mfc_atomic_status = MFC_PUTLLC_SUCCESS;
+            state_.mfc_atomic_status_pending = true;
+            state_.dma_bytes_transferred += kLineSize;
+            state_.dma_transfers++;
+        } else {
+            state_.mfc_atomic_status = MFC_PUTLLC_FAILURE;
+            state_.mfc_atomic_status_pending = true;
+            state_.atomic_failures++;
+        }
+        return true;
     }
 
     if (!main_mem_ || cmd.size == 0) {
@@ -561,6 +620,44 @@ bool SpuInterpreter::Step() {
                 state_.gpr[rt].u32[0] = res;
                 break;
             }
+            case 0x048u: { // SFH (subtract from halfword)
+                for (int i = 0; i < 8; ++i) {
+                    state_.gpr[rt].u16[i] = static_cast<uint16_t>(state_.gpr[rb].u16[i] - state_.gpr[ra].u16[i]);
+                }
+                break;
+            }
+            case 0x0C8u: { // AH (add halfword)
+                for (int i = 0; i < 8; ++i) {
+                    state_.gpr[rt].u16[i] = static_cast<uint16_t>(state_.gpr[ra].u16[i] + state_.gpr[rb].u16[i]);
+                }
+                break;
+            }
+            case 0x1B4u: { // FSM (form select mask for words)
+                const uint32_t mask = state_.gpr[ra].u32[0] & 0xFu;
+                for (int i = 0; i < 4; ++i) {
+                    state_.gpr[rt].u32[i] = ((mask >> i) & 1u) ? 0xFFFFFFFFu : 0x00000000u;
+                }
+                break;
+            }
+            case 0x253u: { // SUMB (sum bytes into halfwords)
+                const V128 a = state_.gpr[ra];
+                const V128 b = state_.gpr[rb];
+                for (int i = 0; i < 4; ++i) {
+                    const uint16_t sb = static_cast<uint16_t>(b.u8[i * 4] + b.u8[i * 4 + 1] + b.u8[i * 4 + 2] + b.u8[i * 4 + 3]);
+                    const uint16_t sa = static_cast<uint16_t>(a.u8[i * 4] + a.u8[i * 4 + 1] + a.u8[i * 4 + 2] + a.u8[i * 4 + 3]);
+                    state_.gpr[rt].u16[i * 2 + 0] = sb;
+                    state_.gpr[rt].u16[i * 2 + 1] = sa;
+                }
+                break;
+            }
+            case 0x3C6u: { // MPYHH (multiply high-high halfwords -> signed word)
+                for (int i = 0; i < 4; ++i) {
+                    const int16_t ha = static_cast<int16_t>(state_.gpr[ra].u32[i] >> 16);
+                    const int16_t hb = static_cast<int16_t>(state_.gpr[rb].u32[i] >> 16);
+                    state_.gpr[rt].s32[i] = static_cast<int32_t>(ha) * static_cast<int32_t>(hb);
+                }
+                break;
+            }
             case 0x250u: { // CGTB (compare greater than signed byte)
                 for (int i = 0; i < 16; ++i) {
                     state_.gpr[rt].u8[i] = static_cast<int8_t>(state_.gpr[ra].u8[i]) > static_cast<int8_t>(state_.gpr[rb].u8[i]) ? 0xFFu : 0x00u;
@@ -624,6 +721,7 @@ bool SpuInterpreter::Step() {
                     case 3u:  cnt = state_.sig_notify1_pending ? 1u : 0u; break;
                     case 4u:  cnt = state_.sig_notify2_pending ? 1u : 0u; break;
                     case 24u: cnt = state_.mfc_tag_status ? 1u : 0u; break;
+                    case 27u: cnt = state_.mfc_atomic_status_pending ? 1u : 0u; break;
                     case 28u: cnt = (state_.out_mbox_count < kSpuOutMboxDepth) ? 1u : 0u; break; // free slots
                     case 29u: cnt = state_.in_mbox_count; break;
                     default:  cnt = 0; break;
@@ -647,6 +745,10 @@ bool SpuInterpreter::Step() {
                         state_.sig_notify2_pending = false;
                         break;
                     case 24u: val = state_.mfc_tag_status; break;
+                    case 27u:
+                        val = state_.mfc_atomic_status;
+                        state_.mfc_atomic_status_pending = false;
+                        break;
                     case 29u: // SPU_RdInMbox
                         if (state_.in_mbox_count > 0) {
                             val = state_.in_mbox[state_.in_mbox_head];

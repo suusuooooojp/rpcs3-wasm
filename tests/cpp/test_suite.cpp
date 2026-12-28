@@ -1307,6 +1307,164 @@ static void test_phase13_full_runtime_integration() {
           "P13 SPU group destroyed with zero leaked workers");
 }
 
+static void test_phase14_prx_guest_exec_and_spu_atomics() {
+    // 1. Real PRX module_start / module_stop guest PowerPC64 execution + rollback
+    PpuInterpreter ppu(2u * 1024u * 1024u);
+    uint8_t* mem = ppu.MemoryData();
+    const uint32_t mem_sz = ppu.MemorySize();
+    PrxLoader loader;
+
+    auto ppc_addi = [](uint32_t rt, uint32_t ra, int16_t imm) -> uint32_t {
+        return (14u << 26) | (rt << 21) | (ra << 16) | (static_cast<uint16_t>(imm));
+    };
+    auto ppc_stw = [](uint32_t rs, uint32_t ra, int16_t d) -> uint32_t {
+        return (36u << 26) | (rs << 21) | (ra << 16) | (static_cast<uint16_t>(d));
+    };
+    constexpr uint32_t PPC_BLR = 0x4E800020u;
+
+    std::vector<uint8_t> prx(0x300, 0);
+    prx[0] = 0x7F; prx[1] = 'E'; prx[2] = 'L'; prx[3] = 'F';
+    prx[4] = 2; prx[5] = 2; prx[6] = 1;
+    write_be16(prx.data() + 16, 0xFFA4u); // ET_SCE_PPURELOCATABLEEXEC
+    write_be16(prx.data() + 18, 21u);     // EM_PPC64
+    write_be32(prx.data() + 20, 1u);
+    write_be64(prx.data() + 32, 64u);
+    write_be64(prx.data() + 40, 128u);
+    write_be16(prx.data() + 54, 56u);
+    write_be16(prx.data() + 56, 1u);
+    write_be16(prx.data() + 58, 64u);
+    write_be16(prx.data() + 60, 3u);
+
+    // PT_LOAD vaddr=0, offset=0x200, size=0x40
+    write_be32(prx.data() + 64 + 0, 1u);
+    write_be64(prx.data() + 64 + 8, 0x200u);
+    write_be64(prx.data() + 64 + 32, 0x40u);
+    write_be64(prx.data() + 64 + 40, 0x40u);
+
+    // module_start at +0x00: STW r4, 0x30(r0); ADDI r3, r0, 0; BLR
+    write_be32(prx.data() + 0x200 + 0, ppc_stw(4, 0, 0x30));
+    write_be32(prx.data() + 0x200 + 4, ppc_addi(3, 0, 0));
+    write_be32(prx.data() + 0x200 + 8, PPC_BLR);
+    // module_stop at +0x10: ADDI r4, r0, 0x77; STW r4, 0x34(r0); ADDI r3, r0, 0; BLR
+    write_be32(prx.data() + 0x200 + 16, ppc_addi(4, 0, 0x77));
+    write_be32(prx.data() + 0x200 + 20, ppc_stw(4, 0, 0x34));
+    write_be32(prx.data() + 0x200 + 24, ppc_addi(3, 0, 0));
+    write_be32(prx.data() + 0x200 + 28, PPC_BLR);
+
+    // .symtab (2 syms) + .strtab
+    write_be32(prx.data() + 128 + 64 + 4, 2u);
+    write_be64(prx.data() + 128 + 64 + 24, 0x240u);
+    write_be64(prx.data() + 128 + 64 + 32, 48u);
+    write_be32(prx.data() + 128 + 64 + 40, 2u);
+    write_be32(prx.data() + 128 + 128 + 4, 3u);
+    write_be64(prx.data() + 128 + 128 + 24, 0x280u);
+    write_be64(prx.data() + 128 + 128 + 32, 32u);
+    std::memcpy(prx.data() + 0x281, "module_start", 12);
+    std::memcpy(prx.data() + 0x28E, "module_stop", 11);
+    write_be32(prx.data() + 0x240 + 0, 1u);
+    prx[0x240 + 4] = (1u << 4);
+    write_be16(prx.data() + 0x240 + 6, 1u);
+    write_be64(prx.data() + 0x240 + 8, 0x0u);
+    write_be32(prx.data() + 0x240 + 24 + 0, 14u);
+    prx[0x240 + 24 + 4] = (1u << 4);
+    write_be16(prx.data() + 0x240 + 24 + 6, 1u);
+    write_be64(prx.data() + 0x240 + 24 + 8, 0x10u);
+
+    auto load = loader.LoadModule(mem, mem_sz, 0x140000u, prx.data(), prx.size(), "guest_init.prx");
+    CHECK(load.success, "P14 PRX loaded");
+    uint64_t ret = 99;
+    std::string err;
+    // Out-of-bounds entry jump refused
+    CHECK(!loader.ExecuteModuleEntry(ppu, load.handle, 0x1000u, 0, 0, ret, err),
+          "P14 ExecuteModuleEntry rejects jump outside mapped module");
+    // Real guest module_start execution
+    CHECK(loader.StartModule(ppu, load.handle, 0, 0x4242u, ret, err) && ret == 0,
+          "P14 StartModule executed guest module_start and returned 0");
+    CHECK(read_be32(mem + 0x30) == 0x4242u, "P14 module_start modified guest memory[0x30] == 0x4242");
+    CHECK(loader.GetModule(load.handle)->state == PrxModuleState::Initialized,
+          "P14 module transitioned Loaded -> Initialized");
+    // Real guest module_stop execution
+    CHECK(loader.StopModule(ppu, load.handle, 0, 0, ret, err) && ret == 0,
+          "P14 StopModule executed guest module_stop and returned 0");
+    CHECK(read_be32(mem + 0x34) == 0x77u, "P14 module_stop modified guest memory[0x34] == 0x77");
+    CHECK(loader.UnloadModule(load.handle, mem, mem_sz), "P14 UnloadModule cleaned up");
+
+    // Failing module_start rollback test (returns 1 instead of 0)
+    write_be32(prx.data() + 0x200 + 4, ppc_addi(3, 0, 1));
+    auto fail_load = loader.LoadModule(mem, mem_sz, 0x140000u, prx.data(), prx.size(), "fail_init.prx");
+    CHECK(fail_load.success && !loader.StartModule(ppu, fail_load.handle, 0, 0, ret, err) && ret == 1,
+          "P14 failing module_start rejected with ret=1");
+    CHECK(loader.GetModule(fail_load.handle)->state == PrxModuleState::Loaded,
+          "P14 failing module_start rolled back state to Loaded");
+    loader.UnloadModule(fail_load.handle, mem, mem_sz);
+
+    // 2. Real SPU Atomic MFC_GETLLAR / MFC_PUTLLC / MFC_PUTLLUC contention across 2 SPUs
+    SpuInterpreter spu_a, spu_b;
+    spu_a.AttachMainMemory(mem, mem_sz);
+    spu_b.AttachMainMemory(mem, mem_sz);
+    const uint32_t line_ea = 0x5000u; // 128B aligned
+    write_be32(mem + line_ea, 0xAAAAAAAAu);
+
+    MfcCommand get_a{0x1000u, line_ea, 0, 128u, 0, MFC_GETLLAR_CMD};
+    MfcCommand get_b{0x1000u, line_ea, 0, 128u, 0, MFC_GETLLAR_CMD};
+    CHECK(spu_a.ExecuteMfcDma(get_a) && spu_a.State().mfc_atomic_status == MFC_GETLLAR_SUCCESS,
+          "P14 SPU A MFC_GETLLAR succeeded");
+    CHECK(spu_b.ExecuteMfcDma(get_b) && spu_b.State().mfc_atomic_status == MFC_GETLLAR_SUCCESS,
+          "P14 SPU B MFC_GETLLAR succeeded");
+
+    // SPU B modifies its LS copy and commits first -> succeeds & invalidates SPU A's reservation
+    spu_b.WriteLsBe32(0x1000u, 0xBBBBBBBBu);
+    MfcCommand put_b{0x1000u, line_ea, 0, 128u, 0, MFC_PUTLLC_CMD};
+    CHECK(spu_b.ExecuteMfcDma(put_b) && spu_b.State().mfc_atomic_status == MFC_PUTLLC_SUCCESS,
+          "P14 SPU B MFC_PUTLLC won race (SUCCESS=0)");
+    CHECK(read_be32(mem + line_ea) == 0xBBBBBBBBu, "P14 main memory updated by SPU B");
+
+    // SPU A tries to commit stale reservation -> MUST FAIL & preserve SPU B's value
+    spu_a.WriteLsBe32(0x1000u, 0xCCCCCCCCu);
+    MfcCommand put_a{0x1000u, line_ea, 0, 128u, 0, MFC_PUTLLC_CMD};
+    CHECK(spu_a.ExecuteMfcDma(put_a) && spu_a.State().mfc_atomic_status == MFC_PUTLLC_FAILURE,
+          "P14 SPU A MFC_PUTLLC lost reservation (FAILURE=1)");
+    CHECK(read_be32(mem + line_ea) == 0xBBBBBBBBu, "P14 failed PUTLLC did not clobber memory");
+    CHECK(spu_a.State().atomic_failures == 1, "P14 SPU A atomic_failures == 1");
+
+    // PUTLLUC unconditional store succeeds & writes
+    spu_a.WriteLsBe32(0x1000u, 0xDDDDDDDDu);
+    MfcCommand putluc{0x1000u, line_ea, 0, 128u, 0, MFC_PUTLLUC_CMD};
+    CHECK(spu_a.ExecuteMfcDma(putluc) && spu_a.State().mfc_atomic_status == MFC_PUTLLUC_SUCCESS &&
+          read_be32(mem + line_ea) == 0xDDDDDDDDu, "P14 MFC_PUTLLUC succeeded unconditionally");
+
+    // Unaligned GETLLAR rejected
+    MfcCommand bad_get{0x1000u, line_ea + 4u, 0, 128u, 0, MFC_GETLLAR_CMD};
+    CHECK(!spu_a.ExecuteMfcDma(bad_get), "P14 unaligned MFC_GETLLAR rejected with DmaFault");
+
+    // 3. 5 new upstream-verified SPU opcodes: SFH, AH, FSM, SUMB, MPYHH + boundary checks
+    auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return ((op11 & 0x7FFu) << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    SpuInterpreter s;
+    s.State().gpr[1].u16[0] = 0xFFFFu; s.State().gpr[2].u16[0] = 0x0002u; // wraparound test
+    s.State().gpr[3].u32[0] = 0x0005u; // FSM bits 0 and 2
+    s.State().gpr[4].u8[0] = 1; s.State().gpr[4].u8[1] = 2; s.State().gpr[4].u8[2] = 3; s.State().gpr[4].u8[3] = 4; // sum=10
+    s.State().gpr[5].u8[0] = 10; s.State().gpr[5].u8[1] = 20; s.State().gpr[5].u8[2] = 30; s.State().gpr[5].u8[3] = 40; // sum=100
+    s.State().gpr[6].u32[0] = 0xFFFE0000u; // -2 in high halfword
+    s.State().gpr[7].u32[0] = 0xFFFD0000u; // -3 in high halfword
+
+    s.WriteLsBe32(0x00, spu_rr(0x0C8u, 2, 1, 10)); // AH r10, r1, r2 -> 0xFFFF + 2 = 1
+    s.WriteLsBe32(0x04, spu_rr(0x048u, 1, 2, 11)); // SFH r11, r2, r1 -> 0xFFFF - 2 = 0xFFFD
+    s.WriteLsBe32(0x08, spu_rr(0x1B4u, 0, 3, 12)); // FSM r12, r3 -> [all, 0, all, 0]
+    s.WriteLsBe32(0x0C, spu_rr(0x253u, 5, 4, 13)); // SUMB r13, r4, r5 -> u16[0]=100, u16[1]=10
+    s.WriteLsBe32(0x10, spu_rr(0x3C6u, 7, 6, 14)); // MPYHH r14, r6, r7 -> (-2)*(-3) = 6
+    s.WriteLsBe32(0x14, 0x44u); // STOP 0x44
+    s.Run(32);
+
+    CHECK(s.State().gpr[10].u16[0] == 1u, "P14 SPU AH 16-bit wraparound 0xFFFF+2==1");
+    CHECK(s.State().gpr[11].u16[0] == 0xFFFDu, "P14 SPU SFH 0xFFFF-2==0xFFFD");
+    CHECK(s.State().gpr[12].u32[0] == 0xFFFFFFFFu && s.State().gpr[12].u32[1] == 0u &&
+          s.State().gpr[12].u32[2] == 0xFFFFFFFFu && s.State().gpr[12].u32[3] == 0u, "P14 SPU FSM mask");
+    CHECK(s.State().gpr[13].u16[0] == 100u && s.State().gpr[13].u16[1] == 10u, "P14 SPU SUMB byte sums");
+    CHECK(s.State().gpr[14].s32[0] == 6, "P14 SPU MPYHH (-2)*(-3)==6");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1332,6 +1490,7 @@ int main() {
     test_phase10_prx_hle_and_spu_groups();
     test_phase12_spu_thread_groups_and_mfc();
     test_phase13_full_runtime_integration();
+    test_phase14_prx_guest_exec_and_spu_atomics();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

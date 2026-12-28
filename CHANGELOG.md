@@ -1,6 +1,18 @@
 # Changelog
 
-## [0.13.0-wasm] — 2026-12-28
+## [0.14.0-wasm] — 2026-12-28
+### Added
+- **PRX `module_start` / `module_stop` Real Guest PPU Execution (`wasm/loader/prx_loader.{h,cpp}`)**:
+  - Added `ExecuteModuleEntry()` validating 4-byte alignment and module memory bounds, saving/restoring PPU `CIA`/`LR`/`r3`/`r4`/trap state, executing real PowerPC64 instructions up to `kReturnSentinel` (`0xFFFFFFF0`), and capturing return value or trap error.
+  - Added `StartModule()` (executes `init_entry`, rolls back state to `Loaded` if guest traps or returns non-zero) and `StopModule()` (executes `fini_entry`, transitions `Initialized -> Finalized`).
+- **Real SPU Atomic Reservation DMA (`wasm/cpu/spu_interpreter.{h,cpp}`)**:
+  - Verified exact upstream constants in `rpcs3/Emu/Cell/MFC.h`: `MFC_GETLLAR_CMD` (`0xD0`), `MFC_PUTLLC_CMD` (`0xB4`), `MFC_PUTLLUC_CMD` (`0xB0`), status codes (`0`, `1`, `2`, `4`), and `MFC_RdAtomicStat` channel `27`.
+  - Added thread-safe shared 128-byte cache-line reservation table guarded by `std::mutex`, real reservation invalidation on `PUTLLC`/`PUTLLUC`, failure preservation (never clobbering main memory on lost reservation), and unaligned/out-of-bounds `DmaFault` rejection.
+- **5 Upstream-Verified SPU Opcodes (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified exact `op11` encodings in `rpcs3/Emu/Cell/SPUOpcodes.h`: `SFH` (`0x048`), `AH` (`0x0C8`), `FSM` (`0x1B4`), `SUMB` (`0x253`), and `MPYHH` (`0x3C6`).
+- **Tests**: Added `test_phase14_prx_guest_exec_and_spu_atomics()` verifying real guest PRX `module_start`/`module_stop` memory writes & rollback, out-of-bounds entry rejection, 2-SPU `GETLLAR`/`PUTLLC` race loss & `PUTLLUC`, unaligned `GETLLAR` fault, and all 5 new SPU opcodes with boundary values. Expanded to **308 ST / 315 PT C++ assertions** and **51 JS assertions**.
+
+## [0.13.0-wasm] — 2026-12-28 (`7ab746d`)
 ### Added
 - **SPU Mailbox, Signal Channels & List DMA (`wasm/cpu/spu_interpreter.{h,cpp}`)**:
   - Verified exact upstream constants in `rpcs3/Emu/Cell/SPUThread.h` and `MFC.h`: `SPU_RdSigNotify1` (`3`), `SPU_RdSigNotify2` (`4`), `SPU_WrOutMbox` (`28`), `SPU_RdInMbox` (`29`), `MFC_PUTL_CMD`/`PUTLB`/`PUTLF` (`0x24–0x26`), `MFC_GETL_CMD`/`GETLB`/`GETLF` (`0x44–0x46`).

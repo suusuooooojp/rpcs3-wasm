@@ -8,6 +8,8 @@
 
 namespace rpcs3_wasm {
 
+class PpuInterpreter;
+
 struct PrxSectionInfo {
     std::string name;
     uint32_t type = 0;
@@ -90,6 +92,13 @@ public:
     bool ResolveExport(uint32_t handle, const std::string& symbol_name, uint32_t& out_addr) const;
     bool InitializeModule(uint32_t handle);
     bool FinalizeModule(uint32_t handle);
+    bool ExecuteModuleEntry(PpuInterpreter& ppu, uint32_t handle, uint32_t entry_addr,
+                            uint64_t arg0, uint64_t arg1, uint64_t& out_ret, std::string& out_error,
+                            uint64_t max_insns = 100000ULL);
+    bool StartModule(PpuInterpreter& ppu, uint32_t handle, uint64_t arg0, uint64_t arg1,
+                     uint64_t& out_ret, std::string& out_error);
+    bool StopModule(PpuInterpreter& ppu, uint32_t handle, uint64_t arg0, uint64_t arg1,
+                    uint64_t& out_ret, std::string& out_error);
     bool UnloadModule(uint32_t handle, uint8_t* mem, uint32_t mem_size);
     const PrxModule* GetModule(uint32_t handle) const;
     size_t LoadedModuleCount() const { return modules_.size(); }

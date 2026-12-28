@@ -1,24 +1,22 @@
 # Next Session Resume Guide
 
-Current HEAD: `0.13.0-wasm` (branch `main`, base `bc125b0`)  
+Current HEAD: `0.14.0-wasm` (branch `main`, base `7ab746d`)  
 Pinned upstream RPCS3 commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`
 
-## Completed in `0.13.0-wasm`
-- **SPU Mailbox, Signal Channels & List DMA (`wasm/cpu/spu_interpreter.{h,cpp}`)**:
-  - `SPU_RdSigNotify1`/`2` (`3`, `4`), `SPU_WrOutMbox` (`28`), `SPU_RdInMbox` (`29`) wired into `RCHCNT`/`RDCH`/`WRCH`.
-  - `MFC_GETL_CMD`/`PUTL_CMD` (and B/F variants) scatter/gather List DMA with strict bounds checks and zero-size entry fault rejection.
-- **PRX Lifecycle & Export Resolution (`wasm/loader/prx_loader.{h,cpp}`)**:
-  - `PrxModuleState` (`Unloaded`/`Loaded`/`Initialized`/`Finalized`), `ResolveExport()`, `InitializeModule()`, `FinalizeModule()`, `init_entry`/`fini_entry`.
-- **RSX WebGPU State Parity (`web/js/webgpu_renderer.js`)**:
-  - `createUniformBuffer()`/`updateUniformBuffer()` (256-byte aligned), pipeline cache extended for `topology`/`cullMode`/`frontFace`/`depthCompare`/`stencilTest`/`colorWriteMask`, `setStencilReference()`.
-- **Full Runtime Integration Test**:
-  - `test_phase13_full_runtime_integration()` verified end-to-end (**284 ST / 291 PT C++ tests, 51 JS tests**, 0 C++ warnings).
+## Completed in `0.14.0-wasm`
+- **PRX `module_start` / `module_stop` Real Guest PPU Execution (`wasm/loader/prx_loader.{h,cpp}`)**:
+  - `ExecuteModuleEntry()` validates alignment & module bounds, saves/restores PPU state, runs real PowerPC64 instructions up to `kReturnSentinel` (`0xFFFFFFF0`).
+  - `StartModule()` rolls back to `Loaded` on trap or non-zero return; `StopModule()` executes `fini_entry` before transitioning to `Finalized`.
+- **Real SPU Atomic Reservation DMA (`wasm/cpu/spu_interpreter.{h,cpp}`)**:
+  - `MFC_GETLLAR_CMD` (`0xD0`), `MFC_PUTLLC_CMD` (`0xB4`), `MFC_PUTLLUC_CMD` (`0xB0`), `MFC_RdAtomicStat` (`27`), thread-safe 128B reservation table (`g_spu_res_mu`), real invalidation & conflict detection.
+- **5 Upstream-Verified SPU Opcodes (`wasm/cpu/spu_interpreter.cpp`)**:
+  - `SFH` (`0x048`), `AH` (`0x0C8`), `FSM` (`0x1B4`), `SUMB` (`0x253`), `MPYHH` (`0x3C6`).
+- **Verification**: **308 ST / 315 PT C++ assertions passing, 51 JS assertions passing, 0 C++ warnings.**
 
 ## Concrete Next Tasks (Resume Point)
-1. **Upstream PPU/SPU Parity Expansion**: Add remaining integer halfword/byte (`SFH`/`AH`/`MPYHH`/`SUMB`/`FSM`), FPU rounding/NaN/Inf edge cases, and atomic `GETLLAR`/`PUTLLC` DMA.
-2. **PRX Init/Fini Guest Execution**: Dispatch real `PpuInterpreter` calls to resolved `module_start`/`module_stop` guest entry points.
-3. **Playwright Chromium E2E**: Install Playwright + Chromium in CI/dev environment and capture real WebGPU Canvas screenshots, `crossOriginIsolated`, `SharedArrayBuffer`, AudioWorklet, and OPFS persistence evidence.
-4. **Commercial Game Compatibility Tracking**: Test legally obtained unencrypted homebrew ELFs/PRXs and record boot/CPU/GPU/audio results.
+1. **Upstream PPU/SPU Parity Expansion**: Add remaining `FSMB`/`FSMH`, bit-level quadword shifts (`ROTQMBY`/`SHLQBII`), and PPU/SPU FPU NaN/Inf/denormal/rounding-mode boundary tests.
+2. **Playwright Chromium E2E**: Install Playwright + Chromium in CI/dev environment and capture real WebGPU Canvas screenshots, `crossOriginIsolated`, `SharedArrayBuffer`, AudioWorklet, and OPFS persistence evidence.
+3. **Commercial Game Compatibility Tracking**: Test legally obtained unencrypted homebrew ELFs/PRXs and record boot/CPU/GPU/audio results.
 
 ## Known Limitations
 - Playwright is not installed in the sandbox environment; live WebGPU screenshots and AudioWorklet speaker output remain unverified here.
