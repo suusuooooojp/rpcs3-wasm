@@ -1465,6 +1465,73 @@ static void test_phase14_prx_guest_exec_and_spu_atomics() {
     CHECK(s.State().gpr[14].s32[0] == 6, "P14 SPU MPYHH (-2)*(-3)==6");
 }
 
+static void test_phase15_opcode_parity_and_fpu_boundaries() {
+    // 1. PPU MULHDU (xo=9), POPCNTB (xo=122), CMPB (xo=508)
+    PpuInterpreter ppu(64u * 1024u);
+    auto ppc_xo10 = [](uint32_t rt, uint32_t ra, uint32_t rb, uint32_t xo) -> uint32_t {
+        return (31u << 26) | (rt << 21) | (ra << 16) | (rb << 11) | (xo << 1);
+    };
+    auto ppc_fop = [](uint32_t op, uint32_t frt, uint32_t fra, uint32_t frb, uint32_t frc, uint32_t xo) -> uint32_t {
+        return (op << 26) | (frt << 21) | (fra << 16) | (frb << 11) | (frc << 6) | (xo << 1);
+    };
+    ppu.State().gpr[1] = 0xFFFFFFFFFFFFFFFFULL;
+    ppu.State().gpr[2] = 0xFFFFFFFFFFFFFFFFULL;
+    ppu.State().gpr[3] = 0xFF00AA5501800F7FULL;
+    ppu.State().gpr[4] = 0x1122334455667788ULL;
+    ppu.State().gpr[5] = 0x11FF33EE55CC77AAULL;
+
+    ppu.WriteBe32(0x00, ppc_xo10(10, 1, 2, 9));   // MULHDU r10, r1, r2 -> 0xFFFFFFFFFFFFFFFE
+    ppu.WriteBe32(0x04, ppc_xo10(3, 11, 0, 122)); // POPCNTB r11, r3
+    ppu.WriteBe32(0x08, ppc_xo10(4, 12, 5, 508)); // CMPB r12, r4, r5 -> 0xFF00FF00FF00FF00
+    ppu.WriteBe32(0x0C, ppc_fop(63, 3, 1, 2, 0, 21)); // FADD f3, f1, f2 (+Inf + -Inf = NaN)
+    ppu.WriteBe32(0x10, ppc_fop(63, 4, 0, 1, 0, 264)); // FABS f4, f1
+    ppu.WriteBe32(0x14, ppc_fop(63, 5, 0, 6, 0, 40));  // FNEG f5, f6 (-0.0 -> +0.0)
+    ppu.WriteBe32(0x18, 0x44000002u); // SC (halts via no handler? use loop step)
+
+    ppu.State().fpr[1] = std::numeric_limits<double>::infinity();
+    ppu.State().fpr[2] = -std::numeric_limits<double>::infinity();
+    ppu.State().fpr[6] = -0.0;
+
+    for (int i = 0; i < 6; ++i) ppu.Step();
+    CHECK(ppu.State().gpr[10] == 0xFFFFFFFFFFFFFFFEULL, "P15 PPU MULHDU max*max high 64");
+    CHECK(ppu.State().gpr[11] == 0x0800040401010407ULL, "P15 PPU POPCNTB per-byte counts");
+    CHECK(ppu.State().gpr[12] == 0xFF00FF00FF00FF00ULL, "P15 PPU CMPB alternating byte matches");
+    CHECK(std::isnan(ppu.State().fpr[3]), "P15 PPU FADD (+Inf + -Inf) == NaN");
+    CHECK(std::isinf(ppu.State().fpr[4]) && ppu.State().fpr[4] > 0, "P15 PPU FABS(+Inf) == +Inf");
+    CHECK(ppu.State().fpr[5] == 0.0 && !std::signbit(ppu.State().fpr[5]), "P15 PPU FNEG(-0.0) == +0.0");
+
+    // 2. SPU FSMH (0x1B5), FSMB (0x1B6), ROTQMBY (0x1DD), ROTQMBII (0x1F9), SHLQBII (0x1FB)
+    auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return ((op11 & 0x7FFu) << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    SpuInterpreter s;
+    s.State().gpr[1].u32[0] = 0x00A5u; // bits 0,2,5,7
+    s.State().gpr[2].u8[0] = 0x01; s.State().gpr[2].u8[1] = 0x02; s.State().gpr[2].u8[2] = 0x03; s.State().gpr[2].u8[3] = 0x04;
+    s.State().gpr[3].u32[0] = static_cast<uint32_t>(-1); // ROTQMBY shift right by 1 byte
+    s.State().gpr[4].f32[0] = std::numeric_limits<float>::infinity();
+    s.State().gpr[5].f32[0] = -std::numeric_limits<float>::infinity();
+    s.State().gpr[6].u8[0] = 0x81; s.State().gpr[6].u8[1] = 0x42;
+
+    s.WriteLsBe32(0x00, spu_rr(0x1B5u, 0, 1, 10)); // FSMH r10, r1
+    s.WriteLsBe32(0x04, spu_rr(0x1B6u, 0, 1, 11)); // FSMB r11, r1
+    s.WriteLsBe32(0x08, spu_rr(0x1DDu, 3, 2, 12)); // ROTQMBY r12, r2, r3
+    s.WriteLsBe32(0x0C, spu_rr(0x1FBu, 1, 6, 13)); // SHLQBII r13, r6, 1
+    s.WriteLsBe32(0x10, spu_rr(0x1F9u, 7, 6, 14)); // ROTQMBII r14, r6, 7 (shift right by 1 bit)
+    s.WriteLsBe32(0x14, spu_rr(0x2C4u, 5, 4, 15)); // FA r15, r4, r5 (+Inf + -Inf = NaN)
+    s.WriteLsBe32(0x18, 0x55u); // STOP 0x55
+    s.Run(32);
+
+    CHECK(s.State().gpr[10].u16[0] == 0xFFFFu && s.State().gpr[10].u16[1] == 0u &&
+          s.State().gpr[10].u16[2] == 0xFFFFu && s.State().gpr[10].u16[7] == 0xFFFFu, "P15 SPU FSMH mask");
+    CHECK(s.State().gpr[11].u8[0] == 0xFFu && s.State().gpr[11].u8[1] == 0u &&
+          s.State().gpr[11].u8[5] == 0xFFu && s.State().gpr[11].u8[7] == 0xFFu, "P15 SPU FSMB mask");
+    CHECK(s.State().gpr[12].u8[0] == 0x02 && s.State().gpr[12].u8[1] == 0x03 &&
+          s.State().gpr[12].u8[2] == 0x04 && s.State().gpr[12].u8[15] == 0x00, "P15 SPU ROTQMBY shift right 1 byte");
+    CHECK(s.State().gpr[13].u8[0] == 0x02 && s.State().gpr[13].u8[1] == 0x85, "P15 SPU SHLQBII shift left 1 bit w/ carry");
+    CHECK(s.State().gpr[14].u8[0] == 0x40 && s.State().gpr[14].u8[1] == 0x21, "P15 SPU ROTQMBII shift right 1 bit w/ carry");
+    CHECK(std::isnan(s.State().gpr[15].f32[0]), "P15 SPU FA (+Inf + -Inf) == NaN");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1491,6 +1558,7 @@ int main() {
     test_phase12_spu_thread_groups_and_mfc();
     test_phase13_full_runtime_integration();
     test_phase14_prx_guest_exec_and_spu_atomics();
+    test_phase15_opcode_parity_and_fpu_boundaries();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

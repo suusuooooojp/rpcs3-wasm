@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.14.0-wasm] — 2026-12-28
+## [0.15.0-wasm] — 2026-12-28
+### Added
+- **Upstream-Verified PPU Opcodes (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Added `MULHDU` (`op31 xo=9`, unsigned 64×64→high 64 via `__uint128_t`), `POPCNTB` (`op31 xo=122`, per-byte population count), and `CMPB` (`op31 xo=508`, per-byte compare).
+- **Upstream-Verified SPU Opcodes (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified exact `op11` encodings in `rpcs3/Emu/Cell/SPUOpcodes.h` and implemented `FSMH` (`0x1B5`), `FSMB` (`0x1B6`), `ROTQMBY` (`0x1DD`), `ROTQMBII` (`0x1F9`), and `SHLQBII` (`0x1FB`).
+- **FPU Boundary & Special-Value Verification (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase15_opcode_parity_and_fpu_boundaries()` covering `MULHDU` max×max, `POPCNTB`, `CMPB`, PPU `FADD(+Inf + -Inf == NaN)` / `FABS(+Inf)` / `FNEG(-0.0 == +0.0)`, SPU `FSMH`/`FSMB`/`ROTQMBY`/`SHLQBII`/`ROTQMBII`, and SPU `FA(+Inf + -Inf == NaN)`.
+  - Expanded to **320 ST / 327 PT C++ assertions** and **51 JS assertions**.
+
+## [0.14.0-wasm] — 2026-12-28 (`4552ad4`)
 ### Added
 - **PRX `module_start` / `module_stop` Real Guest PPU Execution (`wasm/loader/prx_loader.{h,cpp}`)**:
   - Added `ExecuteModuleEntry()` validating 4-byte alignment and module memory bounds, saving/restoring PPU `CIA`/`LR`/`r3`/`r4`/trap state, executing real PowerPC64 instructions up to `kReturnSentinel` (`0xFFFFFFF0`), and capturing return value or trap error.

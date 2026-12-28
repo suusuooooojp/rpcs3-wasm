@@ -639,6 +639,62 @@ bool SpuInterpreter::Step() {
                 }
                 break;
             }
+            case 0x1B5u: { // FSMH (form select mask for halfwords)
+                const uint32_t mask = state_.gpr[ra].u32[0] & 0xFFu;
+                for (int i = 0; i < 8; ++i) {
+                    state_.gpr[rt].u16[i] = ((mask >> i) & 1u) ? 0xFFFFu : 0x0000u;
+                }
+                break;
+            }
+            case 0x1B6u: { // FSMB (form select mask for bytes)
+                const uint32_t mask = state_.gpr[ra].u32[0] & 0xFFFFu;
+                for (int i = 0; i < 16; ++i) {
+                    state_.gpr[rt].u8[i] = ((mask >> i) & 1u) ? 0xFFu : 0x00u;
+                }
+                break;
+            }
+            case 0x1DDu: { // ROTQMBY (rotate quadword & mask by bytes)
+                const uint32_t s = (0u - state_.gpr[rb].u32[0]) & 0x1Fu;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                for (uint32_t i = 0; i < 16; ++i) {
+                    res.u8[i] = (i + s < 16u) ? a.u8[i + s] : 0u;
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1F9u: { // ROTQMBII (rotate quadword & mask by bits immediate)
+                const uint32_t s = (0u - rb) & 0x7u;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                if (s == 0) {
+                    res = a;
+                } else {
+                    for (int i = 0; i < 16; ++i) {
+                        const uint8_t cur = a.u8[i] >> s;
+                        const uint8_t nxt = (i + 1 < 16) ? static_cast<uint8_t>(a.u8[i + 1] << (8u - s)) : 0u;
+                        res.u8[i] = static_cast<uint8_t>(cur | nxt);
+                    }
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x1FBu: { // SHLQBII (shift left quadword by bits immediate)
+                const uint32_t s = rb & 0x7u;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                if (s == 0) {
+                    res = a;
+                } else {
+                    for (int i = 0; i < 16; ++i) {
+                        const uint8_t cur = static_cast<uint8_t>(a.u8[i] << s);
+                        const uint8_t prv = (i > 0) ? static_cast<uint8_t>(a.u8[i - 1] >> (8u - s)) : 0u;
+                        res.u8[i] = static_cast<uint8_t>(cur | prv);
+                    }
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
             case 0x253u: { // SUMB (sum bytes into halfwords)
                 const V128 a = state_.gpr[ra];
                 const V128 b = state_.gpr[rb];

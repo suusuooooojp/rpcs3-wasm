@@ -788,6 +788,37 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
+        case 9u: { // MULHDU (unsigned 64x64 -> high 64)
+            const unsigned __int128 prod = static_cast<unsigned __int128>(state_.gpr[insn.ra]) *
+                                           static_cast<unsigned __int128>(state_.gpr[insn.rb]);
+            state_.gpr[insn.rd] = static_cast<uint64_t>(prod >> 64);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 122u: { // POPCNTB (per-byte popcount: RS=insn.rd, RA=insn.ra)
+            const uint64_t s = state_.gpr[insn.rd];
+            uint64_t res = 0;
+            for (int b = 0; b < 8; ++b) {
+                const uint8_t byte_val = static_cast<uint8_t>((s >> (b * 8)) & 0xFFu);
+                res |= static_cast<uint64_t>(__builtin_popcount(byte_val)) << (b * 8);
+            }
+            state_.gpr[insn.ra] = res;
+            return true;
+        }
+        case 508u: { // CMPB (compare bytes: RS=insn.rd, RA=insn.ra, RB=insn.rb)
+            const uint64_t s = state_.gpr[insn.rd];
+            const uint64_t b = state_.gpr[insn.rb];
+            uint64_t res = 0;
+            for (int i = 0; i < 8; ++i) {
+                const uint8_t sb = static_cast<uint8_t>((s >> (i * 8)) & 0xFFu);
+                const uint8_t bb = static_cast<uint8_t>((b >> (i * 8)) & 0xFFu);
+                if (sb == bb) {
+                    res |= 0xFFULL << (i * 8);
+                }
+            }
+            state_.gpr[insn.ra] = res;
+            return true;
+        }
         case 11u: { // MULHWU
             const uint64_t a = static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint64_t b = static_cast<uint32_t>(state_.gpr[insn.rb]);
