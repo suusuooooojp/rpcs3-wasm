@@ -63,6 +63,10 @@ constexpr uint64_t SYS_FS_OPEN                   = 801;
 constexpr uint64_t SYS_FS_READ                   = 802;
 constexpr uint64_t SYS_FS_WRITE                  = 803;
 constexpr uint64_t SYS_FS_CLOSE                  = 804;
+constexpr uint64_t SYS_FS_STAT                   = 808;
+constexpr uint64_t SYS_FS_FSTAT                  = 809;
+constexpr uint64_t SYS_FS_UNLINK                 = 814;
+constexpr uint64_t SYS_FS_LSEEK                  = 818;
 
 constexpr uint64_t kPs3TimebaseFrequencyHz = 79'800'000ULL;
 
@@ -436,6 +440,60 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
 
         case SYS_FS_CLOSE:
             return open_fds_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EBADF;
+
+        case SYS_FS_STAT: {
+            const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            const uint32_t stat_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            auto fit = vfs_files_.find(path);
+            if (fit == vfs_files_.end()) return CELL_ENOENT;
+            if (!mem || stat_addr + 56 > mem_size) return CELL_EFAULT;
+            std::memset(mem + stat_addr, 0, 56);
+            write_be32(mem + stat_addr + 0, 0100644u); // regular file S_IFREG | 0644
+            write_be64(mem + stat_addr + 40, static_cast<uint64_t>(fit->second.size()));
+            write_be64(mem + stat_addr + 48, 4096ULL);
+            return CELL_OK;
+        }
+
+        case SYS_FS_FSTAT: {
+            const uint32_t fd = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t stat_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            auto it = open_fds_.find(fd);
+            if (it == open_fds_.end()) return CELL_EBADF;
+            auto fit = vfs_files_.find(it->second.path);
+            if (fit == vfs_files_.end()) return CELL_ENOENT;
+            if (!mem || stat_addr + 56 > mem_size) return CELL_EFAULT;
+            std::memset(mem + stat_addr, 0, 56);
+            write_be32(mem + stat_addr + 0, 0100644u);
+            write_be64(mem + stat_addr + 40, static_cast<uint64_t>(fit->second.size()));
+            write_be64(mem + stat_addr + 48, 4096ULL);
+            return CELL_OK;
+        }
+
+        case SYS_FS_UNLINK: {
+            const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            return vfs_files_.erase(path) ? CELL_OK : CELL_ENOENT;
+        }
+
+        case SYS_FS_LSEEK: {
+            const uint32_t fd = static_cast<uint32_t>(ppu.gpr[3]);
+            const int64_t offset = static_cast<int64_t>(ppu.gpr[4]);
+            const uint32_t whence = static_cast<uint32_t>(ppu.gpr[5]);
+            const uint32_t pos_out = static_cast<uint32_t>(ppu.gpr[6]);
+            auto it = open_fds_.find(fd);
+            if (it == open_fds_.end()) return CELL_EBADF;
+            auto fit = vfs_files_.find(it->second.path);
+            if (fit == vfs_files_.end()) return CELL_ENOENT;
+            int64_t base = 0;
+            if (whence == 0) base = 0; // SEEK_SET
+            else if (whence == 1) base = static_cast<int64_t>(it->second.pos); // SEEK_CUR
+            else if (whence == 2) base = static_cast<int64_t>(fit->second.size()); // SEEK_END
+            else return CELL_EINVAL;
+            const int64_t next = base + offset;
+            if (next < 0) return CELL_EINVAL;
+            it->second.pos = static_cast<uint64_t>(next);
+            if (mem && pos_out + 8 <= mem_size) write_be64(mem + pos_out, it->second.pos);
+            return CELL_OK;
+        }
 
         default:
             if (std::find(unimplemented_.begin(), unimplemented_.end(), syscall_num) == unimplemented_.end()) {

@@ -578,6 +578,54 @@ void test_phase5_event_ports_and_rsx_diagnostics() {
     CHECK(cp.UnhandledMethods().size() == 1 && cp.UnhandledMethods()[0] == 0x1FF0u, "P5 unknown NV4097 method recorded once");
 }
 
+void test_phase6_vfs_stat_lseek_unlink() {
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+    PpuState s;
+    Lv2Bridge lv2;
+
+    const char* path = "/dev_hdd0/seek.bin";
+    const std::vector<uint8_t> data = {'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'};
+    lv2.MountFile(path, data);
+    std::memcpy(mem.data() + 0x600, path, std::strlen(path) + 1);
+
+    // sys_fs_stat (808)
+    s.gpr[3] = 0x600; s.gpr[4] = 0x640;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 808) == 0, "P6 sys_fs_stat");
+    CHECK(read_be64(mem.data() + 0x640 + 40) == 8, "P6 sys_fs_stat size == 8");
+
+    // sys_fs_open (801)
+    s.gpr[3] = 0x600; s.gpr[4] = 0; s.gpr[5] = 0x680;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 801) == 0, "P6 sys_fs_open");
+    const uint32_t fd = read_be32(mem.data() + 0x680);
+
+    // sys_fs_fstat (809)
+    s.gpr[3] = fd; s.gpr[4] = 0x640;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 809) == 0, "P6 sys_fs_fstat");
+    CHECK(read_be64(mem.data() + 0x640 + 40) == 8, "P6 sys_fs_fstat size == 8");
+
+    // sys_fs_lseek (818) SEEK_SET=4
+    s.gpr[3] = fd; s.gpr[4] = 4; s.gpr[5] = 0; s.gpr[6] = 0x688;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 818) == 0, "P6 sys_fs_lseek SET");
+    CHECK(read_be64(mem.data() + 0x688) == 4, "P6 lseek pos == 4");
+
+    // Read remaining 4 bytes ("EFGH")
+    s.gpr[3] = fd; s.gpr[4] = 0x690; s.gpr[5] = 4; s.gpr[6] = 0x698;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 802) == 0, "P6 sys_fs_read after seek");
+    CHECK(std::memcmp(mem.data() + 0x690, "EFGH", 4) == 0, "P6 read after seek == EFGH");
+
+    // sys_fs_lseek SEEK_END=-2 -> 6
+    s.gpr[3] = fd; s.gpr[4] = static_cast<uint64_t>(-2LL); s.gpr[5] = 2; s.gpr[6] = 0x688;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 818) == 0, "P6 sys_fs_lseek END");
+    CHECK(read_be64(mem.data() + 0x688) == 6, "P6 lseek END pos == 6");
+
+    // sys_fs_close (804) & sys_fs_unlink (814)
+    s.gpr[3] = fd;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 804) == 0, "P6 sys_fs_close");
+    s.gpr[3] = 0x600;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 814) == 0, "P6 sys_fs_unlink");
+    CHECK(!lv2.HasMountedFile(path), "P6 file removed after unlink");
+}
+
 void run_cpu_benchmarks() {
     MemoryBudget::Instance().Reset();
     PpuInterpreter ppu(256 * 1024);
@@ -625,6 +673,7 @@ int main() {
     test_phase2_ppu_spu_elf_lv2();
     test_phase4_parity_and_lv2_threads();
     test_phase5_event_ports_and_rsx_diagnostics();
+    test_phase6_vfs_stat_lseek_unlink();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

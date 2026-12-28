@@ -244,10 +244,40 @@ WASM_EXPORT int rpcs3_wasm_mount_vfs_file(const char* path, const uint8_t* data,
     return 0;
 }
 
+WASM_EXPORT void rpcs3_wasm_rsx_submit_cmd(uint32_t method, uint32_t arg) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return;
+    inst.rsx->Commands().ProcessMethod(method, arg);
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_rsx_get_draws_issued() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.rsx->Commands().DrawsIssued();
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_rsx_get_unhandled_count() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return static_cast<uint32_t>(inst.rsx->Commands().UnhandledMethods().size());
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_ppu_get_executed() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.ppu->State().executed_instructions;
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_spu_get_executed() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.spu->State().executed_instructions;
+}
+
 WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
     return "127867be7ace3eb40b2bdc0ac0b2e75bfedce18b";
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.5.0-wasm";
+    return "0.6.0-wasm";
 }

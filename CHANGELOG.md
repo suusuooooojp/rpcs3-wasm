@@ -1,6 +1,12 @@
 # Changelog
 
-## [0.5.0-wasm] — 2026-12-28
+## [0.6.0-wasm] — 2026-12-28
+### Added
+- **LV2 VFS Metadata & Seeking**: Verified exact syscall IDs from upstream `rpcs3/Emu/Cell/lv2/lv2.cpp` and implemented `sys_fs_stat` (`808`), `sys_fs_fstat` (`809`), `sys_fs_unlink` (`814`), and `sys_fs_lseek` (`818`, `SEEK_SET`/`SEEK_CUR`/`SEEK_END`) in `wasm/lv2/lv2_bridge.cpp`.
+- **RSX & CPU Live Telemetry Exports**: Exported `rpcs3_wasm_rsx_submit_cmd`, `rpcs3_wasm_rsx_get_draws_issued`, `rpcs3_wasm_rsx_get_unhandled_count`, `rpcs3_wasm_ppu_get_executed`, and `rpcs3_wasm_spu_get_executed` in `wasm/wasm_exports.cpp` & `CMakeLists.txt`.
+- **Tests**: Expanded to **167 C++ WASM assertions** (single-thread & Pthreads) and **38 JS assertions**.
+
+## [0.5.0-wasm] — 2026-12-28 (`c53c96e`)
 ### Added
 - **LV2 Event Ports & Queue Drain**: Added `Lv2EventPort`, `Lv2Bridge::PushEvent()`, `SYS_EVENT_QUEUE_DRAIN` (`133`), `SYS_EVENT_PORT_CONNECT_LOCAL` (`134`), `SYS_EVENT_PORT_CREATE` (`138`), `SYS_EVENT_PORT_DESTROY` (`139`), and `SYS_EVENT_PORT_SEND` (`140`).
 - **RSX NV4097 Diagnostics**: Added `RsxCommandProcessor::UnhandledMethods()` to deduplicate and record unknown NV4097 methods instead of ignoring them silently, and explicitly recognized surface, depth/stencil, blend, clear rect, and shader state registers.
