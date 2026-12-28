@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.15.0-wasm] — 2026-12-28
+## [0.16.0-wasm] — 2026-12-28
+### Added
+- **PPU Multi-Word Load/Store (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Added `LMW` (`op=46`, load multiple word `rD..r31`) and `STMW` (`op=47`, store multiple word `rS..r31`) with exact `rA==0` base addressing semantics.
+- **Upstream-Verified SPU Carry/Borrow Word Ops (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified exact `op11` encodings in `rpcs3/Emu/Cell/SPUOpcodes.h` and implemented `BG` (`0x042`), `CG` (`0x0C2`), `ADDX` (`0x340`), and `SFX` (`0x341`) across all four 32-bit lanes.
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase16_lmw_stmw_and_spu_carry()` covering multi-word round-trip and multi-lane carry/borrow propagation.
+  - Expanded to **323 ST / 330 PT C++ assertions** and **51 JS assertions**.
+
+## [0.15.0-wasm] — 2026-12-28 (`caa7a32`)
 ### Added
 - **Upstream-Verified PPU Opcodes (`wasm/cpu/ppu_interpreter.cpp`)**:
   - Added `MULHDU` (`op31 xo=9`, unsigned 64×64→high 64 via `__uint128_t`), `POPCNTB` (`op31 xo=122`, per-byte population count), and `CMPB` (`op31 xo=508`, per-byte compare).

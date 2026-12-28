@@ -1264,6 +1264,24 @@ bool PpuInterpreter::Step() {
             write_be16(MemPtr() + addr, static_cast<uint16_t>(state_.gpr[insn.rd] & 0xFFFFu));
             break;
         }
+        case 46u: { // LMW rt, d(ra)
+            uint32_t ea = static_cast<uint32_t>((insn.ra == 0 ? 0ULL : state_.gpr[insn.ra]) + static_cast<int64_t>(insn.simm));
+            for (uint32_t r = insn.rd; r < 32u; ++r, ea += 4u) {
+                uint32_t val = 0;
+                if (!ReadBe32(ea, val)) return false;
+                if (!(r == insn.ra && insn.ra != 0)) {
+                    state_.gpr[r] = val;
+                }
+            }
+            break;
+        }
+        case 47u: { // STMW rs, d(ra)
+            uint32_t ea = static_cast<uint32_t>((insn.ra == 0 ? 0ULL : state_.gpr[insn.ra]) + static_cast<int64_t>(insn.simm));
+            for (uint32_t r = insn.rd; r < 32u; ++r, ea += 4u) {
+                if (!WriteBe32(ea, static_cast<uint32_t>(state_.gpr[r]))) return false;
+            }
+            break;
+        }
         case 48u: { // LFS
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(insn.simm);

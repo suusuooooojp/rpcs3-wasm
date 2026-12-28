@@ -1532,6 +1532,48 @@ static void test_phase15_opcode_parity_and_fpu_boundaries() {
     CHECK(std::isnan(s.State().gpr[15].f32[0]), "P15 SPU FA (+Inf + -Inf) == NaN");
 }
 
+static void test_phase16_lmw_stmw_and_spu_carry() {
+    // 1. PPU STMW (op=47) / LMW (op=46)
+    PpuInterpreter ppu(64u * 1024u);
+    auto ppc_d = [](uint32_t op, uint32_t rt, uint32_t ra, int16_t d) -> uint32_t {
+        return (op << 26) | (rt << 21) | (ra << 16) | static_cast<uint16_t>(d);
+    };
+    ppu.State().gpr[28] = 0x11111111u;
+    ppu.State().gpr[29] = 0x22222222u;
+    ppu.State().gpr[30] = 0x33333333u;
+    ppu.State().gpr[31] = 0x44444444u;
+    ppu.WriteBe32(0x00, ppc_d(47, 28, 0, 0x200)); // STMW r28, 0x200(r0)
+    ppu.WriteBe32(0x04, ppc_d(46, 28, 0, 0x200)); // LMW  r28, 0x200(r0)
+    ppu.Step();
+    ppu.State().gpr[28] = ppu.State().gpr[29] = ppu.State().gpr[30] = ppu.State().gpr[31] = 0;
+    ppu.Step();
+    CHECK(ppu.State().gpr[28] == 0x11111111u && ppu.State().gpr[29] == 0x22222222u &&
+          ppu.State().gpr[30] == 0x33333333u && ppu.State().gpr[31] == 0x44444444u,
+          "P16 PPU STMW/LMW round-trip r28..r31");
+
+    // 2. SPU CG (0x0C2), ADDX (0x340), BG (0x042), SFX (0x341)
+    auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return ((op11 & 0x7FFu) << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    SpuInterpreter s;
+    s.State().gpr[1].u32[0] = 0xFFFFFFFFu;
+    s.State().gpr[2].u32[0] = 0x00000002u;
+    s.State().gpr[3].u32[0] = 0x00000010u; // high word a
+    s.State().gpr[4].u32[0] = 0x00000020u; // high word b
+    s.State().gpr[5].u32[0] = 5u;
+    s.State().gpr[6].u32[0] = 3u;
+
+    s.WriteLsBe32(0x00, spu_rr(0x0C2u, 2, 1, 10)); // CG   r10, r1, r2 -> carry = 1
+    s.WriteLsBe32(0x04, spu_rr(0x340u, 4, 3, 10)); // ADDX r10, r3, r4 -> 0x10 + 0x20 + 1 = 0x31
+    s.WriteLsBe32(0x08, spu_rr(0x042u, 5, 6, 11)); // BG   r11, r6, r5 -> (5 >= 3) = 1
+    s.WriteLsBe32(0x0C, spu_rr(0x341u, 5, 6, 11)); // SFX  r11, r6, r5 -> 5 + ~3 + 1 = 2
+    s.WriteLsBe32(0x10, 0x66u); // STOP 0x66
+    s.Run(16);
+
+    CHECK(s.State().gpr[10].u32[0] == 0x31u, "P16 SPU CG+ADDX carry propagation");
+    CHECK(s.State().gpr[11].u32[0] == 2u, "P16 SPU BG+SFX borrow propagation");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1559,6 +1601,7 @@ int main() {
     test_phase13_full_runtime_integration();
     test_phase14_prx_guest_exec_and_spu_atomics();
     test_phase15_opcode_parity_and_fpu_boundaries();
+    test_phase16_lmw_stmw_and_spu_carry();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

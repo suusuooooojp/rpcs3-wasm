@@ -632,6 +632,32 @@ bool SpuInterpreter::Step() {
                 }
                 break;
             }
+            case 0x042u: { // BG (borrow generate)
+                for (int i = 0; i < 4; ++i) {
+                    state_.gpr[rt].u32[i] = (state_.gpr[rb].u32[i] >= state_.gpr[ra].u32[i]) ? 1u : 0u;
+                }
+                break;
+            }
+            case 0x0C2u: { // CG (carry generate)
+                for (int i = 0; i < 4; ++i) {
+                    const uint64_t sum = static_cast<uint64_t>(state_.gpr[ra].u32[i]) +
+                                         static_cast<uint64_t>(state_.gpr[rb].u32[i]);
+                    state_.gpr[rt].u32[i] = static_cast<uint32_t>(sum >> 32);
+                }
+                break;
+            }
+            case 0x340u: { // ADDX (add extended)
+                for (int i = 0; i < 4; ++i) {
+                    state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] + state_.gpr[rb].u32[i] + (state_.gpr[rt].u32[i] & 1u);
+                }
+                break;
+            }
+            case 0x341u: { // SFX (subtract from extended)
+                for (int i = 0; i < 4; ++i) {
+                    state_.gpr[rt].u32[i] = state_.gpr[rb].u32[i] + ~state_.gpr[ra].u32[i] + (state_.gpr[rt].u32[i] & 1u);
+                }
+                break;
+            }
             case 0x1B4u: { // FSM (form select mask for words)
                 const uint32_t mask = state_.gpr[ra].u32[0] & 0xFu;
                 for (int i = 0; i < 4; ++i) {
