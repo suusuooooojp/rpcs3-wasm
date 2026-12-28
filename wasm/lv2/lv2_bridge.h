@@ -2,6 +2,8 @@
 
 #include "cpu/ppu_interpreter.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -24,6 +26,7 @@ struct Lv2Semaphore {
 struct Lv2Cond {
     uint32_t mutex_id = 0;
     uint32_t signal_count = 0;
+    uint32_t broadcast_gen = 0;
 };
 
 struct Lv2Thread {
@@ -62,6 +65,7 @@ struct Lv2OpenFile {
 };
 
 // PS3 CellOS LV2 syscall dispatch table matching upstream rpcs3/Emu/Cell/lv2/lv2.cpp.
+// Uses fine-grained locking so unrelated syscalls never contend and blocking waits release locks.
 class Lv2Bridge {
 public:
     using TtyCallback = std::function<void(const std::string&)>;
@@ -69,39 +73,55 @@ public:
     void SetTtyCallback(TtyCallback cb) { on_tty_ = std::move(cb); }
     void Reset();
 
+    // Per-thread caller TID (used for mutex ownership & deadlock detection under Pthreads).
+    static void SetCurrentThreadId(uint64_t tid);
+    static uint64_t CurrentThreadId();
+
     // Register a file inside the in-memory VFS backing sys_fs_open/read/write.
     void MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data);
     bool HasMountedFile(const std::string& vfs_path) const;
 
-    // Push an event directly into an event queue (used by event ports and tests).
+    // Push an event directly into an event queue and wake any blocked receiver.
     bool PushEvent(uint32_t eq_id, const Lv2Event& ev);
 
     int64_t HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num);
 
-    bool ProcessExited() const { return exited_; }
-    int32_t ExitCode() const { return exit_code_; }
-    uint64_t SyscallCount() const { return syscall_count_; }
+    bool ProcessExited() const { return exited_.load(); }
+    int32_t ExitCode() const { return exit_code_.load(); }
+    uint64_t SyscallCount() const { return syscall_count_.load(); }
     const std::vector<uint64_t>& UnimplementedSyscalls() const { return unimplemented_; }
 
 private:
-    mutable std::mutex mu_;
-    bool exited_ = false;
-    int32_t exit_code_ = 0;
-    uint64_t syscall_count_ = 0;
-    uint32_t next_id_ = 1;
-    uint64_t next_thread_id_ = 2;
-    uint32_t next_fd_ = 3;
-    uint32_t bump_alloc_ptr_ = 0x00200000u;
+    std::atomic<bool> exited_{false};
+    std::atomic<int32_t> exit_code_{0};
+    std::atomic<uint64_t> syscall_count_{0};
+    std::atomic<uint32_t> next_id_{1};
+    std::atomic<uint64_t> next_thread_id_{2};
+    std::atomic<uint32_t> next_fd_{3};
 
+    mutable std::mutex threads_mu_;
+    std::unordered_map<uint64_t, Lv2Thread> threads_;
+
+    mutable std::mutex sync_mu_;
+    std::condition_variable sync_cv_;
     std::unordered_map<uint32_t, Lv2Mutex> mutexes_;
     std::unordered_map<uint32_t, Lv2Semaphore> semaphores_;
     std::unordered_map<uint32_t, Lv2Cond> conds_;
-    std::unordered_map<uint64_t, Lv2Thread> threads_;
+
+    mutable std::mutex eq_mu_;
+    std::condition_variable eq_cv_;
     std::unordered_map<uint32_t, Lv2EventQueue> event_queues_;
     std::unordered_map<uint32_t, Lv2EventPort> event_ports_;
+
+    mutable std::mutex mem_mu_;
+    uint32_t bump_alloc_ptr_ = 0x00200000u;
     std::unordered_map<uint32_t, uint32_t> allocations_;
+
+    mutable std::mutex vfs_mu_;
     std::unordered_map<std::string, std::vector<uint8_t>> vfs_files_;
     std::unordered_map<uint32_t, Lv2OpenFile> open_fds_;
+
+    mutable std::mutex diag_mu_;
     std::vector<uint64_t> unimplemented_;
     TtyCallback on_tty_;
 };

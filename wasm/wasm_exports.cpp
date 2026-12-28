@@ -233,6 +233,30 @@ WASM_EXPORT uint32_t rpcs3_wasm_pull_audio(float* out_stereo, uint32_t frames) {
     return inst.audio->PullFrames(out_stereo, frames);
 }
 
+WASM_EXPORT uint32_t rpcs3_wasm_push_test_tone(float freq_hz, uint32_t frames) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.audio) return 0;
+    return inst.audio->PushTestTone(freq_hz, frames, 0.25f);
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_get_audio_available() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.audio) return 0;
+    return inst.audio->AvailableFrames();
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_get_audio_underruns() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.audio) return 0;
+    return inst.audio->Underruns();
+}
+
+WASM_EXPORT uint64_t rpcs3_wasm_get_audio_overruns() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.audio) return 0;
+    return inst.audio->Overruns();
+}
+
 WASM_EXPORT int rpcs3_wasm_mount_vfs_file(const char* path, const uint8_t* data, uint32_t size) {
     auto& inst = GetInstance();
     if (!inst.initialized || !path) return -1;
@@ -321,5 +345,5 @@ WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.7.0-wasm";
+    return "0.8.0-wasm";
 }

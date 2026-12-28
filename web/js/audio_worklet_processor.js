@@ -10,6 +10,8 @@ class Rpcs3AudioWorkletProcessor extends AudioWorkletProcessor {
         this.writePos = 0;
         this.count = 0;
         this.underruns = 0;
+        this.overruns = 0;
+        this.blocksProcessed = 0;
 
         this.port.onmessage = (event) => {
             const data = event.data;
@@ -17,7 +19,10 @@ class Rpcs3AudioWorkletProcessor extends AudioWorkletProcessor {
             const interleaved = data.samples;
             const frames = interleaved.length >> 1;
             for (let i = 0; i < frames; i++) {
-                if (this.count >= this.capacity) break;
+                if (this.count >= this.capacity) {
+                    this.overruns++;
+                    break;
+                }
                 this.bufferL[this.writePos] = interleaved[i * 2];
                 this.bufferR[this.writePos] = interleaved[i * 2 + 1];
                 this.writePos = (this.writePos + 1) % this.capacity;
@@ -44,6 +49,16 @@ class Rpcs3AudioWorkletProcessor extends AudioWorkletProcessor {
                 if (outR) outR[i] = 0;
                 this.underruns++;
             }
+        }
+        this.blocksProcessed++;
+        if ((this.blocksProcessed & 63) === 0) {
+            this.port.postMessage({
+                type: 'stats',
+                underruns: this.underruns,
+                overruns: this.overruns,
+                buffered: this.count,
+                blocks: this.blocksProcessed
+            });
         }
         return true;
     }

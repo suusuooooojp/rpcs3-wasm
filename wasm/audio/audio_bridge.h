@@ -19,6 +19,9 @@ public:
     // Push interleaved stereo float samples at 48kHz. Returns frames accepted.
     uint32_t PushFrames(const float* interleaved_stereo, uint32_t num_frames);
 
+    // Synthesize a continuous stereo sine wave at 48kHz for AudioWorklet end-to-end verification.
+    uint32_t PushTestTone(float freq_hz, uint32_t num_frames, float amplitude = 0.25f);
+
     // Pull interleaved stereo float samples resampled to output_sample_rate_.
     uint32_t PullFrames(float* out_stereo, uint32_t requested_frames);
 

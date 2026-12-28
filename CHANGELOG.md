@@ -1,6 +1,13 @@
 # Changelog
 
-## [0.7.0-wasm] — 2026-12-28
+## [0.8.0-wasm] — 2026-12-28
+### Added
+- **LV2 Fine-Grained Locking & Blocking Wait/Wakeup (`wasm/lv2/lv2_bridge.{h,cpp}`)**: Replaced the single coarse global mutex with fine-grained locks (`threads_mu_`, `sync_mu_`, `eq_mu_`, `mem_mu_`, `vfs_mu_`, `diag_mu_`), `std::condition_variable` wait/wakeup, `CELL_ETIMEDOUT` (`0x8001000B`) bounded timeouts, and per-thread `SetCurrentThreadId()`/`CurrentThreadId()`.
+- **AudioWorklet Real PCM Test Tone & Stats**: Added `AudioBridge::PushTestTone()`, exported `rpcs3_wasm_push_test_tone`, `rpcs3_wasm_get_audio_available`, `rpcs3_wasm_get_audio_underruns`, `rpcs3_wasm_get_audio_overruns`, and added overrun/stats reporting in `web/js/audio_worklet_processor.js`.
+- **Resume Guide**: Added `docs/NEXT_SESSION.md`.
+- **Tests**: Expanded to **207** (single-thread) / **214** (Pthreads, incl. cross-thread event-port wakeup & 2-thread LV2 mutex contention) C++ WASM assertions and **47** JS assertions (incl. non-silent 440Hz PCM round-trip).
+
+## [0.7.0-wasm] — 2026-12-28 (`ccd908b`)
 ### Added
 - **PPU FPU Expansion (`wasm/cpu/ppu_interpreter.cpp`)**: Added `FRES` (op59 xo5=24), `FRE` (op63 xo5=24), `FRSQRTE` (op63 xo5=26), `FCTIW` (op63 xo=14), `FCTID` (op63 xo=814), `MFFS` (op63 xo=583), and `MTFSF` (op63 xo=711).
 - **SPU Upstream Opcode Expansion (`wasm/cpu/spu_interpreter.cpp`)**: Verified exact opcodes from pinned `rpcs3/Emu/Cell/SPUOpcodes.h` and implemented `ABSDB` (`0x053`), `AVGB` (`0x0D3`), `GBH` (`0x1B1`), `GBB` (`0x1B2`), `CGTB` (`0x250`), `CNTB` (`0x2B4`), `CLGTB` (`0x2D0`), `FESD` (`0x3B8`), `FRDS` (`0x3B9`), and `CEQB` (`0x3D0`).

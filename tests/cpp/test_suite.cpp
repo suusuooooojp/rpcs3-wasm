@@ -789,6 +789,81 @@ void test_phase7b_lv2_deadlock_prio_and_rsx_bridge() {
     CHECK(s.trap_reason == PpuTrapReason::Halted && s.trap_info == 7u, "P7b thread exit sets Halted + exit code");
 }
 
+void test_phase8_lv2_blocking_sync_and_audio_tone() {
+    std::vector<uint8_t> mem(4 * 1024 * 1024, 0);
+    PpuState s;
+    Lv2Bridge lv2;
+    Lv2Bridge::SetCurrentThreadId(1);
+
+    // 1. AudioBridge::PushTestTone emits non-silent stereo sine wave
+    AudioBridge audio(1024);
+    CHECK(audio.PushTestTone(440.0f, 256, 0.25f) == 256, "P8 PushTestTone pushed 256 frames");
+    std::vector<float> pcm(256 * 2, 0.0f);
+    CHECK(audio.PullFrames(pcm.data(), 256) == 256, "P8 PullFrames read 256 frames");
+    float peak = 0.0f;
+    for (float v : pcm) peak = std::max(peak, std::fabs(v));
+    CHECK(peak > 0.1f && peak <= 0.26f, "P8 PCM sine wave peak in valid range");
+
+    // 2. Bounded timeout returns CELL_ETIMEDOUT (0x8001000B) on empty event queue
+    s.gpr[3] = 0x800; s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 128) == 0, "P8 eq create");
+    const uint32_t eq_id = read_be32(mem.data() + 0x800);
+    s.gpr[3] = eq_id; s.gpr[4] = 0x820; s.gpr[5] = 10'000; // 10ms timeout
+    const int64_t trc = lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 130);
+    CHECK(trc == static_cast<int64_t>(0x8001000BLL), "P8 event_queue_receive times out with CELL_ETIMEDOUT");
+
+    // 3. Semaphore wait times out when count == 0
+    s.gpr[3] = 0x804; s.gpr[5] = 0; s.gpr[6] = 4;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 90) == 0, "P8 sem create count=0");
+    const uint32_t sem_id = read_be32(mem.data() + 0x804);
+    s.gpr[3] = sem_id; s.gpr[4] = 10'000;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 92) == static_cast<int64_t>(0x8001000BLL), "P8 sem_wait times out");
+
+#ifdef __EMSCRIPTEN_PTHREADS__
+    // 4. Real cross-thread blocking event_queue_receive woken by event_port_send
+    s.gpr[3] = 0x808; s.gpr[5] = 0xABCDEF01ULL;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 138) == 0, "P8 port create");
+    const uint32_t port_id = read_be32(mem.data() + 0x808);
+    s.gpr[3] = port_id; s.gpr[4] = eq_id;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 134) == 0, "P8 port connect");
+
+    std::atomic<int64_t> recv_rc{-1};
+    std::thread waiter([&]() {
+        Lv2Bridge::SetCurrentThreadId(2);
+        PpuState ws;
+        ws.gpr[3] = eq_id; ws.gpr[4] = 0x840; ws.gpr[5] = 500'000; // 500ms timeout
+        recv_rc.store(lv2.HandleSyscall(ws, mem.data(), static_cast<uint32_t>(mem.size()), 130));
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    s.gpr[3] = port_id; s.gpr[4] = 0x4242; s.gpr[5] = 0; s.gpr[6] = 0;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 140) == 0, "P8 port send wakes waiter");
+    waiter.join();
+    CHECK(recv_rc.load() == 0 && read_be64(mem.data() + 0x848) == 0x4242ULL, "P8 waiter received event from sender thread");
+
+    // 5. Real cross-thread mutex contention with distinct TIDs
+    s.gpr[3] = 0x80C;
+    CHECK(lv2.HandleSyscall(s, mem.data(), static_cast<uint32_t>(mem.size()), 100) == 0, "P8 mutex create");
+    const uint32_t mtx_id = read_be32(mem.data() + 0x80C);
+    std::atomic<int> shared_counter{0};
+    auto worker = [&](uint64_t tid) {
+        Lv2Bridge::SetCurrentThreadId(tid);
+        PpuState ts;
+        for (int i = 0; i < 50; ++i) {
+            ts.gpr[3] = mtx_id; ts.gpr[4] = 500'000;
+            if (lv2.HandleSyscall(ts, mem.data(), static_cast<uint32_t>(mem.size()), 102) == 0) {
+                shared_counter.fetch_add(1);
+                lv2.HandleSyscall(ts, mem.data(), static_cast<uint32_t>(mem.size()), 104);
+            }
+        }
+    };
+    std::thread t1(worker, 10), t2(worker, 11);
+    t1.join();
+    t2.join();
+    CHECK(shared_counter.load() == 100, "P8 2-thread LV2 mutex contention reached 100");
+    Lv2Bridge::SetCurrentThreadId(1);
+#endif
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -809,6 +884,7 @@ int main() {
     test_phase6_vfs_stat_lseek_unlink();
     test_phase7_upstream_fp_spu_and_threads();
     test_phase7b_lv2_deadlock_prio_and_rsx_bridge();
+    test_phase8_lv2_blocking_sync_and_audio_tone();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

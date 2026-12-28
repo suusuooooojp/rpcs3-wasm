@@ -8,15 +8,16 @@
 namespace rpcs3_wasm {
 
 namespace {
-constexpr int64_t CELL_OK     = 0;
-constexpr int64_t CELL_ENOSYS = static_cast<int64_t>(0x80010003LL);
-constexpr int64_t CELL_EFAULT = static_cast<int64_t>(0x8001000DLL);
-constexpr int64_t CELL_EBUSY  = static_cast<int64_t>(0x8001000ALL);
-constexpr int64_t CELL_EINVAL = static_cast<int64_t>(0x80010002LL);
-constexpr int64_t CELL_ENOMEM = static_cast<int64_t>(0x80010004LL);
-constexpr int64_t CELL_ENOENT = static_cast<int64_t>(0x80010006LL);
-constexpr int64_t CELL_EDEADLK = static_cast<int64_t>(0x80010008LL);
-constexpr int64_t CELL_EBADF  = static_cast<int64_t>(0x8001002ALL);
+constexpr int64_t CELL_OK        = 0;
+constexpr int64_t CELL_EINVAL    = static_cast<int64_t>(0x80010002LL);
+constexpr int64_t CELL_ENOSYS    = static_cast<int64_t>(0x80010003LL);
+constexpr int64_t CELL_ENOMEM    = static_cast<int64_t>(0x80010004LL);
+constexpr int64_t CELL_ENOENT    = static_cast<int64_t>(0x80010006LL);
+constexpr int64_t CELL_EDEADLK   = static_cast<int64_t>(0x80010008LL);
+constexpr int64_t CELL_EBUSY     = static_cast<int64_t>(0x8001000ALL);
+constexpr int64_t CELL_ETIMEDOUT = static_cast<int64_t>(0x8001000BLL);
+constexpr int64_t CELL_EFAULT    = static_cast<int64_t>(0x8001000DLL);
+constexpr int64_t CELL_EBADF     = static_cast<int64_t>(0x8001002ALL);
 
 // Standard PS3 CellOS LV2 syscall numbers (rpcs3/Emu/Cell/lv2/lv2.cpp)
 constexpr uint64_t SYS_PROCESS_GETPID            = 1;
@@ -75,6 +76,11 @@ constexpr uint64_t SYS_FS_LSEEK                  = 818;
 
 constexpr uint64_t kPs3TimebaseFrequencyHz = 79'800'000ULL;
 
+// Default bounded wait timeout so single-threaded/browser loops never deadlock forever.
+constexpr auto kDefaultWaitTimeout = std::chrono::milliseconds(50);
+
+thread_local uint64_t g_current_lv2_tid = 1ULL;
+
 std::string read_cstr(const uint8_t* mem, uint32_t mem_size, uint32_t addr) {
     std::string out;
     if (!mem) return out;
@@ -84,55 +90,99 @@ std::string read_cstr(const uint8_t* mem, uint32_t mem_size, uint32_t addr) {
     }
     return out;
 }
+
+std::chrono::milliseconds resolve_timeout(uint64_t timeout_us) {
+    if (timeout_us == 0) return kDefaultWaitTimeout;
+    const uint64_t ms = (timeout_us + 999ULL) / 1000ULL;
+    return std::chrono::milliseconds(std::min<uint64_t>(ms, 5000ULL));
+}
 } // namespace
 
+void Lv2Bridge::SetCurrentThreadId(uint64_t tid) {
+    g_current_lv2_tid = tid ? tid : 1ULL;
+}
+
+uint64_t Lv2Bridge::CurrentThreadId() {
+    return g_current_lv2_tid;
+}
+
 void Lv2Bridge::Reset() {
-    exited_ = false;
-    exit_code_ = 0;
-    syscall_count_ = 0;
-    next_id_ = 1;
-    next_thread_id_ = 2;
-    next_fd_ = 3;
-    bump_alloc_ptr_ = 0x00200000u;
-    mutexes_.clear();
-    semaphores_.clear();
-    conds_.clear();
-    threads_.clear();
-    event_queues_.clear();
-    event_ports_.clear();
-    allocations_.clear();
-    open_fds_.clear();
-    unimplemented_.clear();
+    exited_.store(false);
+    exit_code_.store(0);
+    syscall_count_.store(0);
+    next_id_.store(1);
+    next_thread_id_.store(2);
+    next_fd_.store(3);
+
+    {
+        std::lock_guard<std::mutex> lock(threads_mu_);
+        threads_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(sync_mu_);
+        mutexes_.clear();
+        semaphores_.clear();
+        conds_.clear();
+        sync_cv_.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lock(eq_mu_);
+        event_queues_.clear();
+        event_ports_.clear();
+        eq_cv_.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lock(mem_mu_);
+        bump_alloc_ptr_ = 0x00200000u;
+        allocations_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(vfs_mu_);
+        open_fds_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(diag_mu_);
+        unimplemented_.clear();
+    }
 }
 
 void Lv2Bridge::MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data) {
+    std::lock_guard<std::mutex> lock(vfs_mu_);
     vfs_files_[vfs_path] = data;
 }
 
 bool Lv2Bridge::HasMountedFile(const std::string& vfs_path) const {
+    std::lock_guard<std::mutex> lock(vfs_mu_);
     return vfs_files_.find(vfs_path) != vfs_files_.end();
 }
 
 bool Lv2Bridge::PushEvent(uint32_t eq_id, const Lv2Event& ev) {
-    auto it = event_queues_.find(eq_id);
-    if (it == event_queues_.end()) return false;
-    if (it->second.events.size() >= it->second.size) return false;
-    it->second.events.push_back(ev);
+    {
+        std::lock_guard<std::mutex> lock(eq_mu_);
+        auto it = event_queues_.find(eq_id);
+        if (it == event_queues_.end()) return false;
+        if (it->second.events.size() >= it->second.size) return false;
+        it->second.events.push_back(ev);
+    }
+    eq_cv_.notify_all();
     return true;
 }
 
 int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num) {
-    std::lock_guard<std::mutex> lock(mu_);
-    syscall_count_++;
+    syscall_count_.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t caller_tid = CurrentThreadId();
+
     switch (syscall_num) {
         case SYS_PROCESS_GETPID:
             return 1; // Primary emulated PS3 process PID
 
         case SYS_PROCESS_EXIT:
-            exited_ = true;
-            exit_code_ = static_cast<int32_t>(ppu.gpr[3]);
+            exited_.store(true);
+            exit_code_.store(static_cast<int32_t>(ppu.gpr[3]));
             ppu.trap_reason = PpuTrapReason::Halted;
-            ppu.trap_info = static_cast<uint32_t>(exit_code_);
+            ppu.trap_info = static_cast<uint32_t>(exit_code_.load());
+            sync_cv_.notify_all();
+            eq_cv_.notify_all();
             return CELL_OK;
 
         case SYS_PROCESS_GET_SDK_VERSION: {
@@ -146,6 +196,12 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_PPU_THREAD_EXIT: {
             ppu.trap_reason = PpuTrapReason::Halted;
             ppu.trap_info = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(threads_mu_);
+            auto it = threads_.find(caller_tid);
+            if (it != threads_.end()) {
+                it->second.exited = true;
+                it->second.exit_status = ppu.gpr[3];
+            }
             return CELL_OK;
         }
 
@@ -155,13 +211,17 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint64_t arg = ppu.gpr[5];
             const int32_t prio = static_cast<int32_t>(ppu.gpr[6]);
             const uint64_t flags = ppu.gpr[8];
-            const uint64_t tid = next_thread_id_++;
-            threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false};
+            const uint64_t tid = next_thread_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(threads_mu_);
+                threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false};
+            }
             if (mem && out_id_addr + 8 <= mem_size) write_be64(mem + out_id_addr, tid);
             return CELL_OK;
         }
 
         case SYS_PPU_THREAD_START: {
+            std::lock_guard<std::mutex> lock(threads_mu_);
             auto it = threads_.find(ppu.gpr[3]);
             if (it == threads_.end()) return CELL_EINVAL;
             it->second.started = true;
@@ -171,15 +231,21 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_PPU_THREAD_JOIN: {
             const uint64_t tid = ppu.gpr[3];
             const uint32_t status_addr = static_cast<uint32_t>(ppu.gpr[4]);
-            auto it = threads_.find(tid);
-            if (it == threads_.end()) return CELL_EINVAL;
-            if (!it->second.joinable) return CELL_EINVAL;
-            if (mem && status_addr + 8 <= mem_size) write_be64(mem + status_addr, it->second.exit_status);
-            threads_.erase(it);
+            uint64_t exit_status = 0;
+            {
+                std::lock_guard<std::mutex> lock(threads_mu_);
+                auto it = threads_.find(tid);
+                if (it == threads_.end()) return CELL_EINVAL;
+                if (!it->second.joinable) return CELL_EINVAL;
+                exit_status = it->second.exit_status;
+                threads_.erase(it);
+            }
+            if (mem && status_addr + 8 <= mem_size) write_be64(mem + status_addr, exit_status);
             return CELL_OK;
         }
 
         case SYS_PPU_THREAD_DETACH: {
+            std::lock_guard<std::mutex> lock(threads_mu_);
             auto it = threads_.find(ppu.gpr[3]);
             if (it == threads_.end()) return CELL_EINVAL;
             it->second.joinable = false;
@@ -193,6 +259,7 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         }
 
         case SYS_PPU_THREAD_SET_PRIORITY: {
+            std::lock_guard<std::mutex> lock(threads_mu_);
             auto it = threads_.find(ppu.gpr[3]);
             if (it == threads_.end()) return CELL_EINVAL;
             it->second.priority = static_cast<int32_t>(ppu.gpr[4]);
@@ -202,10 +269,15 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_PPU_THREAD_GET_PRIORITY: {
             const uint64_t tid = ppu.gpr[3];
             const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
-            auto it = threads_.find(tid);
-            if (it == threads_.end()) return CELL_EINVAL;
+            int32_t prio = 0;
+            {
+                std::lock_guard<std::mutex> lock(threads_mu_);
+                auto it = threads_.find(tid);
+                if (it == threads_.end()) return CELL_EINVAL;
+                prio = it->second.priority;
+            }
             if (mem && out_addr + 4 <= mem_size) {
-                write_be32(mem + out_addr, static_cast<uint32_t>(it->second.priority));
+                write_be32(mem + out_addr, static_cast<uint32_t>(prio));
             }
             return CELL_OK;
         }
@@ -220,17 +292,27 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const int32_t init_val = static_cast<int32_t>(ppu.gpr[5]);
             const int32_t max_val = static_cast<int32_t>(ppu.gpr[6]);
             if (max_val <= 0 || init_val < 0 || init_val > max_val) return CELL_EINVAL;
-            const uint32_t id = next_id_++;
-            semaphores_[id] = Lv2Semaphore{init_val, max_val};
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                semaphores_[id] = Lv2Semaphore{init_val, max_val};
+            }
             if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
             return CELL_OK;
         }
 
-        case SYS_SEMAPHORE_DESTROY:
-            return semaphores_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+        case SYS_SEMAPHORE_DESTROY: {
+            bool erased = false;
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                erased = semaphores_.erase(static_cast<uint32_t>(ppu.gpr[3])) > 0;
+            }
+            sync_cv_.notify_all();
+            return erased ? CELL_OK : CELL_EINVAL;
+        }
 
-        case SYS_SEMAPHORE_WAIT:
         case SYS_SEMAPHORE_TRYWAIT: {
+            std::lock_guard<std::mutex> lock(sync_mu_);
             auto it = semaphores_.find(static_cast<uint32_t>(ppu.gpr[3]));
             if (it == semaphores_.end()) return CELL_EINVAL;
             if (it->second.count <= 0) return CELL_EBUSY;
@@ -238,43 +320,329 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             return CELL_OK;
         }
 
+        case SYS_SEMAPHORE_WAIT: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const auto timeout = resolve_timeout(ppu.gpr[4]);
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            std::unique_lock<std::mutex> lock(sync_mu_);
+            for (;;) {
+                auto it = semaphores_.find(id);
+                if (it == semaphores_.end()) return CELL_EINVAL;
+                if (it->second.count > 0) {
+                    it->second.count--;
+                    return CELL_OK;
+                }
+                if (exited_.load()) return CELL_EINVAL;
+                if (sync_cv_.wait_until(lock, deadline) == std::cv_status::timeout) {
+                    return CELL_ETIMEDOUT;
+                }
+            }
+        }
+
         case SYS_SEMAPHORE_POST: {
-            auto it = semaphores_.find(static_cast<uint32_t>(ppu.gpr[3]));
-            if (it == semaphores_.end()) return CELL_EINVAL;
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
             const int32_t val = static_cast<int32_t>(ppu.gpr[4]);
-            it->second.count = std::min(it->second.max_count, it->second.count + val);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                auto it = semaphores_.find(id);
+                if (it == semaphores_.end()) return CELL_EINVAL;
+                it->second.count = std::min(it->second.max_count, it->second.count + val);
+            }
+            sync_cv_.notify_all();
             return CELL_OK;
         }
 
         case SYS_MUTEX_CREATE: {
             const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
-            const uint32_t id = next_id_++;
-            mutexes_[id] = Lv2Mutex{};
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                mutexes_[id] = Lv2Mutex{};
+            }
             if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
             return CELL_OK;
         }
 
-        case SYS_MUTEX_DESTROY:
-            return mutexes_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+        case SYS_MUTEX_DESTROY: {
+            bool erased = false;
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                erased = mutexes_.erase(static_cast<uint32_t>(ppu.gpr[3])) > 0;
+            }
+            sync_cv_.notify_all();
+            return erased ? CELL_OK : CELL_EINVAL;
+        }
 
-        case SYS_MUTEX_LOCK:
         case SYS_MUTEX_TRYLOCK: {
+            std::lock_guard<std::mutex> lock(sync_mu_);
             auto it = mutexes_.find(static_cast<uint32_t>(ppu.gpr[3]));
             if (it == mutexes_.end()) return CELL_EINVAL;
-            if (it->second.locked) {
-                return (syscall_num == SYS_MUTEX_LOCK && it->second.owner == 1) ? CELL_EDEADLK : CELL_EBUSY;
-            }
+            if (it->second.locked) return CELL_EBUSY;
             it->second.locked = true;
-            it->second.owner = 1;
+            it->second.owner = caller_tid;
             return CELL_OK;
         }
 
+        case SYS_MUTEX_LOCK: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const auto timeout = resolve_timeout(ppu.gpr[4]);
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            std::unique_lock<std::mutex> lock(sync_mu_);
+            for (;;) {
+                auto it = mutexes_.find(id);
+                if (it == mutexes_.end()) return CELL_EINVAL;
+                if (!it->second.locked) {
+                    it->second.locked = true;
+                    it->second.owner = caller_tid;
+                    return CELL_OK;
+                }
+                if (it->second.owner == caller_tid) {
+                    return CELL_EDEADLK;
+                }
+                if (exited_.load()) return CELL_EINVAL;
+                if (sync_cv_.wait_until(lock, deadline) == std::cv_status::timeout) {
+                    return CELL_ETIMEDOUT;
+                }
+            }
+        }
+
         case SYS_MUTEX_UNLOCK: {
-            auto it = mutexes_.find(static_cast<uint32_t>(ppu.gpr[3]));
-            if (it == mutexes_.end()) return CELL_EINVAL;
-            it->second.locked = false;
-            it->second.owner = 0;
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                auto it = mutexes_.find(id);
+                if (it == mutexes_.end()) return CELL_EINVAL;
+                it->second.locked = false;
+                it->second.owner = 0;
+            }
+            sync_cv_.notify_all();
             return CELL_OK;
+        }
+
+        case SYS_COND_CREATE: {
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t mutex_id = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                if (mutexes_.find(mutex_id) == mutexes_.end()) return CELL_EINVAL;
+                conds_[id] = Lv2Cond{mutex_id, 0, 0};
+            }
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
+            return CELL_OK;
+        }
+
+        case SYS_COND_DESTROY: {
+            bool erased = false;
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                erased = conds_.erase(static_cast<uint32_t>(ppu.gpr[3])) > 0;
+            }
+            sync_cv_.notify_all();
+            return erased ? CELL_OK : CELL_EINVAL;
+        }
+
+        case SYS_COND_WAIT: {
+            const uint32_t cond_id = static_cast<uint32_t>(ppu.gpr[3]);
+            const auto timeout = resolve_timeout(ppu.gpr[4]);
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            std::unique_lock<std::mutex> lock(sync_mu_);
+            auto cit = conds_.find(cond_id);
+            if (cit == conds_.end()) return CELL_EINVAL;
+            if (cit->second.signal_count > 0) {
+                cit->second.signal_count--;
+                return CELL_OK;
+            }
+            const uint32_t mtx_id = cit->second.mutex_id;
+            const uint32_t start_gen = cit->second.broadcast_gen;
+
+            // Release associated guest mutex while waiting.
+            auto mit = mutexes_.find(mtx_id);
+            const bool held_mutex = (mit != mutexes_.end() && mit->second.locked && mit->second.owner == caller_tid);
+            if (held_mutex) {
+                mit->second.locked = false;
+                mit->second.owner = 0;
+                sync_cv_.notify_all();
+            }
+
+            int64_t rc = CELL_OK;
+            for (;;) {
+                auto c2 = conds_.find(cond_id);
+                if (c2 == conds_.end()) { rc = CELL_EINVAL; break; }
+                if (c2->second.signal_count > 0) {
+                    c2->second.signal_count--;
+                    break;
+                }
+                if (c2->second.broadcast_gen != start_gen) {
+                    break;
+                }
+                if (exited_.load()) { rc = CELL_EINVAL; break; }
+                if (sync_cv_.wait_until(lock, deadline) == std::cv_status::timeout) {
+                    rc = CELL_ETIMEDOUT;
+                    break;
+                }
+            }
+
+            // Re-acquire associated guest mutex if we previously held it.
+            if (held_mutex) {
+                for (;;) {
+                    auto m2 = mutexes_.find(mtx_id);
+                    if (m2 == mutexes_.end()) break;
+                    if (!m2->second.locked) {
+                        m2->second.locked = true;
+                        m2->second.owner = caller_tid;
+                        break;
+                    }
+                    sync_cv_.wait_for(lock, std::chrono::milliseconds(5));
+                }
+            }
+            return rc;
+        }
+
+        case SYS_COND_SIGNAL: {
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
+                if (it == conds_.end()) return CELL_EINVAL;
+                it->second.signal_count++;
+            }
+            sync_cv_.notify_all();
+            return CELL_OK;
+        }
+
+        case SYS_COND_SIGNAL_ALL: {
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
+                if (it == conds_.end()) return CELL_EINVAL;
+                it->second.broadcast_gen++;
+            }
+            sync_cv_.notify_all();
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_QUEUE_CREATE: {
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t qsize = static_cast<uint32_t>(ppu.gpr[6]);
+            if (qsize == 0 || qsize > 127) return CELL_EINVAL;
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(eq_mu_);
+                event_queues_[id] = Lv2EventQueue{qsize, {}};
+            }
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_QUEUE_DESTROY: {
+            bool erased = false;
+            {
+                std::lock_guard<std::mutex> lock(eq_mu_);
+                erased = event_queues_.erase(static_cast<uint32_t>(ppu.gpr[3])) > 0;
+            }
+            eq_cv_.notify_all();
+            return erased ? CELL_OK : CELL_EINVAL;
+        }
+
+        case SYS_EVENT_QUEUE_TRYRECEIVE: {
+            Lv2Event ev;
+            {
+                std::lock_guard<std::mutex> lock(eq_mu_);
+                auto it = event_queues_.find(static_cast<uint32_t>(ppu.gpr[3]));
+                if (it == event_queues_.end()) return CELL_EINVAL;
+                if (it->second.events.empty()) return CELL_EBUSY;
+                ev = it->second.events.front();
+                it->second.events.erase(it->second.events.begin());
+            }
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            if (mem && out_addr + 32 <= mem_size) {
+                write_be64(mem + out_addr, ev.source);
+                write_be64(mem + out_addr + 8, ev.data1);
+                write_be64(mem + out_addr + 16, ev.data2);
+                write_be64(mem + out_addr + 24, ev.data3);
+            }
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_QUEUE_RECEIVE: {
+            const uint32_t eq_id = static_cast<uint32_t>(ppu.gpr[3]);
+            const auto timeout = resolve_timeout(ppu.gpr[5]);
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            Lv2Event ev;
+            {
+                std::unique_lock<std::mutex> lock(eq_mu_);
+                for (;;) {
+                    auto it = event_queues_.find(eq_id);
+                    if (it == event_queues_.end()) return CELL_EINVAL;
+                    if (!it->second.events.empty()) {
+                        ev = it->second.events.front();
+                        it->second.events.erase(it->second.events.begin());
+                        break;
+                    }
+                    if (exited_.load()) return CELL_EINVAL;
+                    if (eq_cv_.wait_until(lock, deadline) == std::cv_status::timeout) {
+                        return CELL_ETIMEDOUT;
+                    }
+                }
+            }
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            if (mem && out_addr + 32 <= mem_size) {
+                write_be64(mem + out_addr, ev.source);
+                write_be64(mem + out_addr + 8, ev.data1);
+                write_be64(mem + out_addr + 16, ev.data2);
+                write_be64(mem + out_addr + 24, ev.data3);
+            }
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_QUEUE_DRAIN: {
+            std::lock_guard<std::mutex> lock(eq_mu_);
+            auto it = event_queues_.find(static_cast<uint32_t>(ppu.gpr[3]));
+            if (it == event_queues_.end()) return CELL_EINVAL;
+            it->second.events.clear();
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_PORT_CREATE: {
+            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t name = ppu.gpr[5];
+            const uint32_t pid = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(eq_mu_);
+                event_ports_[pid] = Lv2EventPort{pid, 0, name};
+            }
+            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, pid);
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_PORT_DESTROY: {
+            std::lock_guard<std::mutex> lock(eq_mu_);
+            return event_ports_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+        }
+
+        case SYS_EVENT_PORT_CONNECT_LOCAL: {
+            const uint32_t port_id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t eq_id = static_cast<uint32_t>(ppu.gpr[4]);
+            std::lock_guard<std::mutex> lock(eq_mu_);
+            auto pit = event_ports_.find(port_id);
+            if (pit == event_ports_.end() || event_queues_.find(eq_id) == event_queues_.end()) return CELL_EINVAL;
+            pit->second.connected_queue_id = eq_id;
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_PORT_SEND: {
+            const uint32_t port_id = static_cast<uint32_t>(ppu.gpr[3]);
+            uint32_t eq_id = 0;
+            uint64_t name = 0;
+            {
+                std::lock_guard<std::mutex> lock(eq_mu_);
+                auto pit = event_ports_.find(port_id);
+                if (pit == event_ports_.end() || pit->second.connected_queue_id == 0) return CELL_EINVAL;
+                eq_id = pit->second.connected_queue_id;
+                name = pit->second.name;
+            }
+            Lv2Event ev{name, ppu.gpr[4], ppu.gpr[5], ppu.gpr[6]};
+            return PushEvent(eq_id, ev) ? CELL_OK : CELL_EBUSY;
         }
 
         case SYS_TIME_GET_CURRENT_TIME: {
@@ -292,23 +660,34 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_MEMORY_ALLOCATE: {
             const uint32_t size = static_cast<uint32_t>(ppu.gpr[3]);
             const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[5]);
-            if (size == 0 || bump_alloc_ptr_ + size > mem_size) return CELL_ENOMEM;
-            const uint32_t aligned = (bump_alloc_ptr_ + 0xFFFFu) & ~0xFFFFu;
-            if (aligned + size > mem_size) return CELL_ENOMEM;
-            allocations_[aligned] = size;
-            bump_alloc_ptr_ = aligned + size;
+            uint32_t aligned = 0;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                if (size == 0 || bump_alloc_ptr_ + size > mem_size) return CELL_ENOMEM;
+                aligned = (bump_alloc_ptr_ + 0xFFFFu) & ~0xFFFFu;
+                if (aligned + size > mem_size) return CELL_ENOMEM;
+                allocations_[aligned] = size;
+                bump_alloc_ptr_ = aligned + size;
+            }
             if (mem && out_addr + 4 <= mem_size) write_be32(mem + out_addr, aligned);
             return CELL_OK;
         }
 
-        case SYS_MEMORY_FREE:
+        case SYS_MEMORY_FREE: {
+            std::lock_guard<std::mutex> lock(mem_mu_);
             return allocations_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+        }
 
         case SYS_MEMORY_GET_USER_MEM_SIZE: {
             const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            uint32_t used = 0;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                used = bump_alloc_ptr_;
+            }
             if (mem && out_addr + 8 <= mem_size) {
                 write_be32(mem + out_addr, mem_size);
-                write_be32(mem + out_addr + 4, bump_alloc_ptr_ < mem_size ? (mem_size - bump_alloc_ptr_) : 0);
+                write_be32(mem + out_addr + 4, used < mem_size ? (mem_size - used) : 0);
             }
             return CELL_OK;
         }
@@ -328,112 +707,22 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             return CELL_OK;
         }
 
-        case SYS_COND_CREATE: {
-            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
-            const uint32_t mutex_id = static_cast<uint32_t>(ppu.gpr[4]);
-            if (mutexes_.find(mutex_id) == mutexes_.end()) return CELL_EINVAL;
-            const uint32_t id = next_id_++;
-            conds_[id] = Lv2Cond{mutex_id, 0};
-            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
-            return CELL_OK;
-        }
-
-        case SYS_COND_DESTROY:
-            return conds_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
-
-        case SYS_COND_WAIT: {
-            auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
-            if (it == conds_.end()) return CELL_EINVAL;
-            if (it->second.signal_count > 0) it->second.signal_count--;
-            return CELL_OK;
-        }
-
-        case SYS_COND_SIGNAL:
-        case SYS_COND_SIGNAL_ALL: {
-            auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
-            if (it == conds_.end()) return CELL_EINVAL;
-            it->second.signal_count++;
-            return CELL_OK;
-        }
-
-        case SYS_EVENT_QUEUE_CREATE: {
-            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
-            const uint32_t qsize = static_cast<uint32_t>(ppu.gpr[6]);
-            if (qsize == 0 || qsize > 127) return CELL_EINVAL;
-            const uint32_t id = next_id_++;
-            event_queues_[id] = Lv2EventQueue{qsize, {}};
-            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
-            return CELL_OK;
-        }
-
-        case SYS_EVENT_QUEUE_DESTROY:
-            return event_queues_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
-
-        case SYS_EVENT_QUEUE_RECEIVE:
-        case SYS_EVENT_QUEUE_TRYRECEIVE: {
-            auto it = event_queues_.find(static_cast<uint32_t>(ppu.gpr[3]));
-            if (it == event_queues_.end()) return CELL_EINVAL;
-            if (it->second.events.empty()) return CELL_EBUSY; // ETIMEDOUT/EBUSY when empty in non-blocking step mode
-            const Lv2Event ev = it->second.events.front();
-            it->second.events.erase(it->second.events.begin());
-            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
-            if (mem && out_addr + 32 <= mem_size) {
-                write_be64(mem + out_addr, ev.source);
-                write_be64(mem + out_addr + 8, ev.data1);
-                write_be64(mem + out_addr + 16, ev.data2);
-                write_be64(mem + out_addr + 24, ev.data3);
-            }
-            return CELL_OK;
-        }
-
-        case SYS_EVENT_QUEUE_DRAIN: {
-            auto it = event_queues_.find(static_cast<uint32_t>(ppu.gpr[3]));
-            if (it == event_queues_.end()) return CELL_EINVAL;
-            it->second.events.clear();
-            return CELL_OK;
-        }
-
-        case SYS_EVENT_PORT_CREATE: {
-            const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
-            const uint64_t name = ppu.gpr[5];
-            const uint32_t pid = next_id_++;
-            event_ports_[pid] = Lv2EventPort{pid, 0, name};
-            if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, pid);
-            return CELL_OK;
-        }
-
-        case SYS_EVENT_PORT_DESTROY:
-            return event_ports_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
-
-        case SYS_EVENT_PORT_CONNECT_LOCAL: {
-            const uint32_t port_id = static_cast<uint32_t>(ppu.gpr[3]);
-            const uint32_t eq_id = static_cast<uint32_t>(ppu.gpr[4]);
-            auto pit = event_ports_.find(port_id);
-            if (pit == event_ports_.end() || event_queues_.find(eq_id) == event_queues_.end()) return CELL_EINVAL;
-            pit->second.connected_queue_id = eq_id;
-            return CELL_OK;
-        }
-
-        case SYS_EVENT_PORT_SEND: {
-            const uint32_t port_id = static_cast<uint32_t>(ppu.gpr[3]);
-            auto pit = event_ports_.find(port_id);
-            if (pit == event_ports_.end() || pit->second.connected_queue_id == 0) return CELL_EINVAL;
-            Lv2Event ev{pit->second.name, ppu.gpr[4], ppu.gpr[5], ppu.gpr[6]};
-            return PushEvent(pit->second.connected_queue_id, ev) ? CELL_OK : CELL_EBUSY;
-        }
-
         case SYS_FS_OPEN: {
             const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
             const uint32_t flags = static_cast<uint32_t>(ppu.gpr[4]);
             const uint32_t fd_out = static_cast<uint32_t>(ppu.gpr[5]);
             const bool create = (flags & 0x40u) != 0; // CELL_FS_O_CREAT
-            auto it = vfs_files_.find(path);
-            if (it == vfs_files_.end()) {
-                if (!create) return CELL_ENOENT;
-                vfs_files_[path] = {};
+            uint32_t fd = 0;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                auto it = vfs_files_.find(path);
+                if (it == vfs_files_.end()) {
+                    if (!create) return CELL_ENOENT;
+                    vfs_files_[path] = {};
+                }
+                fd = next_fd_.fetch_add(1);
+                open_fds_[fd] = Lv2OpenFile{path, flags, 0};
             }
-            const uint32_t fd = next_fd_++;
-            open_fds_[fd] = Lv2OpenFile{path, flags, 0};
             if (mem && fd_out + 4 <= mem_size) write_be32(mem + fd_out, fd);
             return CELL_OK;
         }
@@ -443,16 +732,20 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint32_t buf_addr = static_cast<uint32_t>(ppu.gpr[4]);
             const uint64_t nbytes = ppu.gpr[5];
             const uint32_t nread_out = static_cast<uint32_t>(ppu.gpr[6]);
-            auto it = open_fds_.find(fd);
-            if (it == open_fds_.end()) return CELL_EBADF;
-            auto fit = vfs_files_.find(it->second.path);
-            if (fit == vfs_files_.end()) return CELL_ENOENT;
-            if (!mem || buf_addr + nbytes > mem_size) return CELL_EFAULT;
-            const uint64_t avail = it->second.pos < fit->second.size() ? (fit->second.size() - it->second.pos) : 0;
-            const uint64_t to_read = std::min(nbytes, avail);
-            if (to_read > 0) {
-                std::memcpy(mem + buf_addr, fit->second.data() + it->second.pos, static_cast<size_t>(to_read));
-                it->second.pos += to_read;
+            uint64_t to_read = 0;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                auto it = open_fds_.find(fd);
+                if (it == open_fds_.end()) return CELL_EBADF;
+                auto fit = vfs_files_.find(it->second.path);
+                if (fit == vfs_files_.end()) return CELL_ENOENT;
+                if (!mem || buf_addr + nbytes > mem_size) return CELL_EFAULT;
+                const uint64_t avail = it->second.pos < fit->second.size() ? (fit->second.size() - it->second.pos) : 0;
+                to_read = std::min(nbytes, avail);
+                if (to_read > 0) {
+                    std::memcpy(mem + buf_addr, fit->second.data() + it->second.pos, static_cast<size_t>(to_read));
+                    it->second.pos += to_read;
+                }
             }
             if (nread_out + 8 <= mem_size) write_be64(mem + nread_out, to_read);
             return CELL_OK;
@@ -463,33 +756,43 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint32_t buf_addr = static_cast<uint32_t>(ppu.gpr[4]);
             const uint64_t nbytes = ppu.gpr[5];
             const uint32_t nwrite_out = static_cast<uint32_t>(ppu.gpr[6]);
-            auto it = open_fds_.find(fd);
-            if (it == open_fds_.end()) return CELL_EBADF;
-            if (!mem || buf_addr + nbytes > mem_size) return CELL_EFAULT;
-            auto& file = vfs_files_[it->second.path];
-            if (it->second.pos + nbytes > file.size()) {
-                file.resize(static_cast<size_t>(it->second.pos + nbytes));
-            }
-            if (nbytes > 0) {
-                std::memcpy(file.data() + it->second.pos, mem + buf_addr, static_cast<size_t>(nbytes));
-                it->second.pos += nbytes;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                auto it = open_fds_.find(fd);
+                if (it == open_fds_.end()) return CELL_EBADF;
+                if (!mem || buf_addr + nbytes > mem_size) return CELL_EFAULT;
+                auto& file = vfs_files_[it->second.path];
+                if (it->second.pos + nbytes > file.size()) {
+                    file.resize(static_cast<size_t>(it->second.pos + nbytes));
+                }
+                if (nbytes > 0) {
+                    std::memcpy(file.data() + it->second.pos, mem + buf_addr, static_cast<size_t>(nbytes));
+                    it->second.pos += nbytes;
+                }
             }
             if (nwrite_out + 8 <= mem_size) write_be64(mem + nwrite_out, nbytes);
             return CELL_OK;
         }
 
-        case SYS_FS_CLOSE:
+        case SYS_FS_CLOSE: {
+            std::lock_guard<std::mutex> lock(vfs_mu_);
             return open_fds_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EBADF;
+        }
 
         case SYS_FS_STAT: {
             const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
             const uint32_t stat_addr = static_cast<uint32_t>(ppu.gpr[4]);
-            auto fit = vfs_files_.find(path);
-            if (fit == vfs_files_.end()) return CELL_ENOENT;
+            uint64_t sz = 0;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                auto fit = vfs_files_.find(path);
+                if (fit == vfs_files_.end()) return CELL_ENOENT;
+                sz = static_cast<uint64_t>(fit->second.size());
+            }
             if (!mem || stat_addr + 56 > mem_size) return CELL_EFAULT;
             std::memset(mem + stat_addr, 0, 56);
-            write_be32(mem + stat_addr + 0, 0100644u); // regular file S_IFREG | 0644
-            write_be64(mem + stat_addr + 40, static_cast<uint64_t>(fit->second.size()));
+            write_be32(mem + stat_addr + 0, 0100644u);
+            write_be64(mem + stat_addr + 40, sz);
             write_be64(mem + stat_addr + 48, 4096ULL);
             return CELL_OK;
         }
@@ -497,20 +800,26 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_FS_FSTAT: {
             const uint32_t fd = static_cast<uint32_t>(ppu.gpr[3]);
             const uint32_t stat_addr = static_cast<uint32_t>(ppu.gpr[4]);
-            auto it = open_fds_.find(fd);
-            if (it == open_fds_.end()) return CELL_EBADF;
-            auto fit = vfs_files_.find(it->second.path);
-            if (fit == vfs_files_.end()) return CELL_ENOENT;
+            uint64_t sz = 0;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                auto it = open_fds_.find(fd);
+                if (it == open_fds_.end()) return CELL_EBADF;
+                auto fit = vfs_files_.find(it->second.path);
+                if (fit == vfs_files_.end()) return CELL_ENOENT;
+                sz = static_cast<uint64_t>(fit->second.size());
+            }
             if (!mem || stat_addr + 56 > mem_size) return CELL_EFAULT;
             std::memset(mem + stat_addr, 0, 56);
             write_be32(mem + stat_addr + 0, 0100644u);
-            write_be64(mem + stat_addr + 40, static_cast<uint64_t>(fit->second.size()));
+            write_be64(mem + stat_addr + 40, sz);
             write_be64(mem + stat_addr + 48, 4096ULL);
             return CELL_OK;
         }
 
         case SYS_FS_UNLINK: {
             const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            std::lock_guard<std::mutex> lock(vfs_mu_);
             return vfs_files_.erase(path) ? CELL_OK : CELL_ENOENT;
         }
 
@@ -519,27 +828,34 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const int64_t offset = static_cast<int64_t>(ppu.gpr[4]);
             const uint32_t whence = static_cast<uint32_t>(ppu.gpr[5]);
             const uint32_t pos_out = static_cast<uint32_t>(ppu.gpr[6]);
-            auto it = open_fds_.find(fd);
-            if (it == open_fds_.end()) return CELL_EBADF;
-            auto fit = vfs_files_.find(it->second.path);
-            if (fit == vfs_files_.end()) return CELL_ENOENT;
-            int64_t base = 0;
-            if (whence == 0) base = 0; // SEEK_SET
-            else if (whence == 1) base = static_cast<int64_t>(it->second.pos); // SEEK_CUR
-            else if (whence == 2) base = static_cast<int64_t>(fit->second.size()); // SEEK_END
-            else return CELL_EINVAL;
-            const int64_t next = base + offset;
-            if (next < 0) return CELL_EINVAL;
-            it->second.pos = static_cast<uint64_t>(next);
-            if (mem && pos_out + 8 <= mem_size) write_be64(mem + pos_out, it->second.pos);
+            uint64_t next_pos = 0;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                auto it = open_fds_.find(fd);
+                if (it == open_fds_.end()) return CELL_EBADF;
+                auto fit = vfs_files_.find(it->second.path);
+                if (fit == vfs_files_.end()) return CELL_ENOENT;
+                int64_t base = 0;
+                if (whence == 0) base = 0;
+                else if (whence == 1) base = static_cast<int64_t>(it->second.pos);
+                else if (whence == 2) base = static_cast<int64_t>(fit->second.size());
+                else return CELL_EINVAL;
+                const int64_t next = base + offset;
+                if (next < 0) return CELL_EINVAL;
+                it->second.pos = static_cast<uint64_t>(next);
+                next_pos = it->second.pos;
+            }
+            if (mem && pos_out + 8 <= mem_size) write_be64(mem + pos_out, next_pos);
             return CELL_OK;
         }
 
-        default:
+        default: {
+            std::lock_guard<std::mutex> lock(diag_mu_);
             if (std::find(unimplemented_.begin(), unimplemented_.end(), syscall_num) == unimplemented_.end()) {
                 unimplemented_.push_back(syscall_num);
             }
             return CELL_ENOSYS;
+        }
     }
 }
 
