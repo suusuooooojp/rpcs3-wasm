@@ -4,6 +4,7 @@
 #include "platform/platform_runtime.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 
@@ -517,15 +518,33 @@ void HleModuleRegistry::RegisterCoreModules() {
     RegisterFunction("cellMusic", 0x9C4F8E33u, "cellMusicGetPlaybackStatus",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
-    // Extended cellGcmSys (tile/zcull/label/flip counter)
+    // Extended cellGcmSys (stateful tile/zcull/label tables matching RSX slot limits)
+    auto gcm_tiles = std::make_shared<std::array<bool, 15>>();
+    gcm_tiles->fill(false);
+    auto gcm_zcull = std::make_shared<std::array<bool, 8>>();
+    gcm_zcull->fill(false);
     RegisterFunction("cellGcmSys", 0x4524CCCDu, "cellGcmSetTileInfo",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [gcm_tiles](uint64_t idx, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (idx >= gcm_tiles->size()) return static_cast<int64_t>(0x802100FFLL);
+                         (*gcm_tiles)[idx] = true;
+                         return 0;
+                     });
     RegisterFunction("cellGcmSys", 0xBD100DBCu, "cellGcmBindTile",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [gcm_tiles](uint64_t idx, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (idx >= gcm_tiles->size()) return static_cast<int64_t>(0x802100FFLL);
+                         return (*gcm_tiles)[idx] ? 0 : static_cast<int64_t>(0x802100FFLL);
+                     });
     RegisterFunction("cellGcmSys", 0xD34A420Du, "cellGcmBindZcull",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [gcm_zcull](uint64_t idx, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (idx >= gcm_zcull->size()) return static_cast<int64_t>(0x802100FFLL);
+                         (*gcm_zcull)[idx] = true;
+                         return 0;
+                     });
     RegisterFunction("cellGcmSys", 0xF80196C1u, "cellGcmGetLabelAddress",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [](uint64_t idx, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (idx >= 256u) return 0;
+                         return static_cast<int64_t>(0x40000000ULL + idx * 16ULL);
+                     });
     RegisterFunction("cellGcmSys", 0x21AC3697u, "cellGcmAddressToOffset",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 

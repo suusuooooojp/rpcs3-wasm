@@ -1051,6 +1051,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
                 case 256u: state_.gpr[insn.rd] = state_.vrsave; return true;
                 case 268u: state_.gpr[insn.rd] = state_.executed_instructions; return true;
                 case 269u: state_.gpr[insn.rd] = state_.executed_instructions >> 32; return true;
+                case 287u: state_.gpr[insn.rd] = 0x00700501ULL; return true; // PVR (Cell Broadband Engine PPU)
                 default:
                     state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
                     state_.trap_info = insn.raw;
@@ -1108,7 +1109,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (!ReadBe32(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
             state_.gpr[insn.rd] = v;
             state_.reservation_valid = true;
-            state_.reservation_addr = addr;
+            state_.reservation_addr = addr & ~127u;
             return true;
         }
         case 21u: { // LDX
@@ -1149,7 +1150,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (!ReadBe64(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
             state_.gpr[insn.rd] = v;
             state_.reservation_valid = true;
-            state_.reservation_addr = addr;
+            state_.reservation_addr = addr & ~127u;
             return true;
         }
         case 87u: { // LBZX
@@ -1183,7 +1184,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
             uint32_t cr0 = (state_.xer & 0x80000000u) ? 0x1u : 0x0u;
-            if (state_.reservation_valid && state_.reservation_addr == addr) {
+            if (state_.reservation_valid && state_.reservation_addr == (addr & ~127u)) {
                 if (!WriteBe32(addr, static_cast<uint32_t>(state_.gpr[insn.rd]))) {
                     state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false;
                 }
@@ -1197,7 +1198,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
             uint32_t cr0 = (state_.xer & 0x80000000u) ? 0x1u : 0x0u;
-            if (state_.reservation_valid && state_.reservation_addr == addr) {
+            if (state_.reservation_valid && state_.reservation_addr == (addr & ~127u)) {
                 if (!WriteBe64(addr, state_.gpr[insn.rd])) {
                     state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false;
                 }

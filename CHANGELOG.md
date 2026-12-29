@@ -1,3 +1,11 @@
+## [1.15.0-wasm] — 2026-12-29
+- **Phase B Continuation (`1.11–1.15.0-wasm`)**:
+  - **RSX (`1.11`)**: Added CPU fallback BC1/DXT1 4×4 block decoder `RsxTextureManager::DecodeDxt1ToRgba8()` (4-color opaque and 3-color + 1-bit alpha modes).
+  - **PPU (`1.12`)**: Added `MFSPR PVR` (`SPR 287 = 0x00700501` Cell BE PPU) and updated `LWARX`/`LDARX`/`STWCX.`/`STDCX.` to use 128-byte Cell BE cache-line granule reservations (`addr & ~127u`).
+  - **LV2 (`1.13`)**: Added `SYS_TIMER_START` (`73`), `SYS_TIMER_CONNECT_EVENT_QUEUE` (`75`), `SYS_TIMER_DISCONNECT_EVENT_QUEUE` (`76`), and `SYS_EVENT_PORT_DISCONNECT` (`135`) (**130** `case SYS_*` handlers).
+  - **HLE (`1.14`)**: Upgraded `cellGcmSetTileInfo`, `cellGcmBindTile`, `cellGcmBindZcull`, and `cellGcmGetLabelAddress` with stateful PS3 RSX hardware slot bounds (`15` tiles, `8` zcull, `256` labels).
+- **Verified**: ST C++ **1045 passed, 0 failed**; PT C++ **1052 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.10.0-wasm] — 2026-12-29
 - **Compatibility Roadmap v2 Phase B Progress (`1.06–1.10.0-wasm`)**:
   - **PPU (`1.06`)**: Added `MFTB` (`op=31, xo=371`, `tbr=268/269`), `MFSPR`/`MTSPR` `VRSAVE` (`256`), `TBL`/`TBU` (`268`/`269`), `SYNC`/`LWSYNC`/`PTESYNC` (`598`), and `EIEIO` (`854`) (**251** opcode cases).

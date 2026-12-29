@@ -87,7 +87,11 @@ constexpr uint64_t SYS_RWLOCK_WUNLOCK            = 127;
 constexpr uint64_t SYS_TIMER_CREATE              = 70;
 constexpr uint64_t SYS_TIMER_DESTROY             = 71;
 constexpr uint64_t SYS_TIMER_GET_INFORMATION     = 72;
+constexpr uint64_t SYS_TIMER_START               = 73;
 constexpr uint64_t SYS_TIMER_STOP                = 74;
+constexpr uint64_t SYS_TIMER_CONNECT_EVENT_QUEUE = 75;
+constexpr uint64_t SYS_TIMER_DISCONNECT_EVENT_QUEUE = 76;
+constexpr uint64_t SYS_EVENT_PORT_DISCONNECT     = 135;
 constexpr uint64_t SYS_LWMUTEX_CREATE            = 95;
 constexpr uint64_t SYS_LWMUTEX_DESTROY           = 96;
 constexpr uint64_t SYS_LWMUTEX_LOCK              = 97;
@@ -1987,6 +1991,33 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_PRX_STOP_MODULE:
         case SYS_PRX_UNLOAD_MODULE:
             return CELL_OK;
+
+        case SYS_TIMER_START: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t basetime = ppu.gpr[4];
+            const uint64_t period = ppu.gpr[5];
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = timers_.find(id);
+            if (it == timers_.end()) return CELL_ESRCH;
+            it->second.running = true;
+            it->second.next_expire_us = basetime;
+            it->second.period_us = period;
+            return CELL_OK;
+        }
+        case SYS_TIMER_CONNECT_EVENT_QUEUE:
+        case SYS_TIMER_DISCONNECT_EVENT_QUEUE: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            return timers_.count(id) ? CELL_OK : CELL_ESRCH;
+        }
+        case SYS_EVENT_PORT_DISCONNECT: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(eq_mu_);
+            auto it = event_ports_.find(id);
+            if (it == event_ports_.end()) return CELL_ESRCH;
+            it->second.connected_queue_id = 0;
+            return CELL_OK;
+        }
 
         default: {
             std::lock_guard<std::mutex> lock(diag_mu_);

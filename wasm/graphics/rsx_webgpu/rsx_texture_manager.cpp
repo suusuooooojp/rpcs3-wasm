@@ -197,4 +197,66 @@ void RsxTextureManager::ConvertArgbToRgba8(const uint8_t* src, uint8_t* dst, uin
     }
 }
 
+bool RsxTextureManager::DecodeDxt1ToRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height) {
+    if (!src || !dst || width == 0u || height == 0u) return false;
+    const uint32_t blocks_x = (width + 3u) / 4u;
+    const uint32_t blocks_y = (height + 3u) / 4u;
+
+    auto unpack_rgb565 = [](uint16_t c, uint8_t out[3]) {
+        const uint8_t r5 = static_cast<uint8_t>((c >> 11) & 0x1Fu);
+        const uint8_t g6 = static_cast<uint8_t>((c >> 5) & 0x3Fu);
+        const uint8_t b5 = static_cast<uint8_t>(c & 0x1Fu);
+        out[0] = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+        out[1] = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+        out[2] = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+    };
+
+    for (uint32_t by = 0; by < blocks_y; ++by) {
+        for (uint32_t bx = 0; bx < blocks_x; ++bx) {
+            const uint8_t* blk = src + (by * blocks_x + bx) * 8u;
+            const uint16_t c0 = static_cast<uint16_t>(blk[0] | (blk[1] << 8));
+            const uint16_t c1 = static_cast<uint16_t>(blk[2] | (blk[3] << 8));
+            const uint32_t lut = static_cast<uint32_t>(blk[4]) |
+                                 (static_cast<uint32_t>(blk[5]) << 8) |
+                                 (static_cast<uint32_t>(blk[6]) << 16) |
+                                 (static_cast<uint32_t>(blk[7]) << 24);
+
+            uint8_t pal[4][4] = {};
+            unpack_rgb565(c0, pal[0]); pal[0][3] = 255u;
+            unpack_rgb565(c1, pal[1]); pal[1][3] = 255u;
+            if (c0 > c1) {
+                for (int ch = 0; ch < 3; ++ch) {
+                    pal[2][ch] = static_cast<uint8_t>((2u * pal[0][ch] + pal[1][ch]) / 3u);
+                    pal[3][ch] = static_cast<uint8_t>((pal[0][ch] + 2u * pal[1][ch]) / 3u);
+                }
+                pal[2][3] = 255u;
+                pal[3][3] = 255u;
+            } else {
+                for (int ch = 0; ch < 3; ++ch) {
+                    pal[2][ch] = static_cast<uint8_t>((pal[0][ch] + pal[1][ch]) / 2u);
+                    pal[3][ch] = 0u;
+                }
+                pal[2][3] = 255u;
+                pal[3][3] = 0u;
+            }
+
+            for (uint32_t py = 0; py < 4u; ++py) {
+                const uint32_t y = by * 4u + py;
+                if (y >= height) continue;
+                for (uint32_t px = 0; px < 4u; ++px) {
+                    const uint32_t x = bx * 4u + px;
+                    if (x >= width) continue;
+                    const uint32_t idx = (lut >> ((py * 4u + px) * 2u)) & 0x3u;
+                    const uint32_t di = (y * width + x) * 4u;
+                    dst[di + 0u] = pal[idx][0];
+                    dst[di + 1u] = pal[idx][1];
+                    dst[di + 2u] = pal[idx][2];
+                    dst[di + 3u] = pal[idx][3];
+                }
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace rpcs3_wasm::rsx

@@ -4883,6 +4883,88 @@ static void test_phase109_rsx_pipeline_key_and_deswizzle() {
           "P109 ConvertArgbToRgba8 swaps ARGB -> RGBA");
 }
 
+static void test_phase111_dxt1_pvr_reservation_timer_gcm() {
+    using namespace rpcs3_wasm::rsx;
+
+    // 1. DXT1 4-color opaque block (c0=0xF800 red > c1=0x001F blue)
+    const uint8_t dxt1_opaque[8] = {
+        0x00, 0xF8, // c0 = pure red
+        0x1F, 0x00, // c1 = pure blue
+        0xE4, 0x00, 0x00, 0x00 // row0 indices: 0, 1, 2, 3
+    };
+    uint8_t out[4 * 4 * 4] = {};
+    CHECK(RsxTextureManager::DecodeDxt1ToRgba8(dxt1_opaque, out, 4u, 4u), "P111 DXT1 opaque decode ok");
+    CHECK(out[0] == 255u && out[2] == 0u && out[3] == 255u, "P111 DXT1 idx 0 == red");
+    CHECK(out[4] == 0u && out[6] == 255u && out[7] == 255u, "P111 DXT1 idx 1 == blue");
+    CHECK(out[12] < 100u && out[14] > 150u && out[15] == 255u, "P111 DXT1 idx 3 interpolated opaque");
+
+    // 2. DXT1 3-color + transparent block (c0 <= c1 -> idx 3 has alpha=0)
+    const uint8_t dxt1_alpha[8] = {
+        0x00, 0x00, 0xFF, 0xFF, 0xC0, 0x00, 0x00, 0x00 // px(3,0) = idx 3
+    };
+    CHECK(RsxTextureManager::DecodeDxt1ToRgba8(dxt1_alpha, out, 4u, 4u) && out[15] == 0u,
+          "P111 DXT1 1-bit alpha idx 3 is transparent");
+
+    // 3. PPU MFSPR PVR (287) + 128-byte cache-line LWARX/STWCX.
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    auto exec1 = [&](uint32_t insn) {
+        ppu.WriteBe32(0x100u, insn);
+        st.cia = 0x100u;
+        return ppu.Step();
+    };
+    const uint32_t mfspr_pvr = (31u << 26) | (3u << 21) | ((287u & 0x1Fu) << 16) | (((287u >> 5) & 0x1Fu) << 11) | (339u << 1);
+    CHECK(exec1(mfspr_pvr) && st.gpr[3] == 0x00700501ULL, "P111 MFSPR PVR == Cell BE 0x00700501");
+
+    ppu.WriteBe32(0x1000u, 0x12345678u);
+    st.gpr[4] = 0x1000u;
+    st.gpr[5] = 0u;
+    const uint32_t lwarx = (31u << 26) | (6u << 21) | (4u << 16) | (5u << 11) | (20u << 1);
+    CHECK(exec1(lwarx) && st.reservation_valid && st.reservation_addr == 0x1000u, "P111 LWARX reserves 128B line");
+    st.gpr[4] = 0x1004u; // same 128-byte line
+    st.gpr[6] = 0xCAFEBABEu;
+    const uint32_t stwcx = (31u << 26) | (6u << 21) | (4u << 16) | (5u << 11) | (150u << 1) | 1u;
+    CHECK(exec1(stwcx) && ((st.cr >> 28) & 0x2u) != 0u, "P111 STWCX. succeeds within same 128B granule");
+
+    // 4. LV2 timer start/connect/disconnect & event port disconnect
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(0x10000u, 0);
+    PpuState lst{};
+    lst.gpr[3] = 0x100u;
+    CHECK(lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 70u) == 0, "P111 timer create");
+    lst.gpr[3] = read_be32(mem.data() + 0x100u);
+    lst.gpr[4] = 1000u; lst.gpr[5] = 16667u;
+    CHECK(lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 73u) == 0 &&
+              lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 75u) == 0 &&
+              lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 76u) == 0 &&
+              lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 71u) == 0,
+          "P111 timer start/connect/disconnect/destroy ok");
+
+    lst.gpr[3] = 0x200u;
+    CHECK(lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 138u) == 0, "P111 event port create");
+    lst.gpr[3] = read_be32(mem.data() + 0x200u);
+    CHECK(lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 135u) == 0 &&
+              lv2.HandleSyscall(lst, mem.data(), uint32_t(mem.size()), 139u) == 0,
+          "P111 event port disconnect/destroy ok");
+
+    // 5. Stateful cellGcmSys tile/zcull/label tables
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    bool ok = false;
+    CHECK(reg.Invoke("cellGcmSys", 0xBD100DBCu, 0, 0, 0, 0, ok) != 0, "P111 cellGcmBindTile fails before SetTileInfo");
+    CHECK(reg.Invoke("cellGcmSys", 0x4524CCCDu, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellGcmSys", 0xBD100DBCu, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellGcmSys", 0x4524CCCDu, 15, 0, 0, 0, ok) != 0,
+          "P111 cellGcmSys tile bounds (0..14) enforced");
+    CHECK(reg.Invoke("cellGcmSys", 0xD34A420Du, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellGcmSys", 0xD34A420Du, 8, 0, 0, 0, ok) != 0,
+          "P111 cellGcmSys zcull bounds (0..7) enforced");
+    CHECK(reg.Invoke("cellGcmSys", 0xF80196C1u, 1, 0, 0, 0, ok) == 0x40000010LL &&
+              reg.Invoke("cellGcmSys", 0xF80196C1u, 256, 0, 0, 0, ok) == 0,
+          "P111 cellGcmGetLabelAddress returns deterministic label EA");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4992,6 +5074,7 @@ int main() {
     test_phase107_lv2_time_and_prx();
     test_phase108_hle_130_nids_and_trophy();
     test_phase109_rsx_pipeline_key_and_deswizzle();
+    test_phase111_dxt1_pvr_reservation_timer_gcm();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
