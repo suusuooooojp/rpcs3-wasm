@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0-wasm] — 2026-12-29
+### Added
+- **PRX/ELF64 Relocation Expansion (`wasm/loader/prx_loader.cpp`)**: Added 6 PPC64 ELF relocation handlers: `R_PPC64_NONE` (`0`), `R_PPC64_ADDR16_HIGHER` (`39`), `R_PPC64_ADDR16_HIGHERA` (`40`), `R_PPC64_ADDR16_HIGHEST` (`41`), `R_PPC64_ADDR16_HIGHESTA` (`42`), and `R_PPC64_REL64` (`44`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase41_prx_reloc_expansion()` synthesizing an `ET_DYN` `EM_PPC64` ELF64 and verifying all new relocation patches.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.41.0-wasm`.
+- **Verification**: **688 ST / 695 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.40.0-wasm] — 2026-12-29
 ### Added
 - **LV2 Syscall Expansion (`wasm/lv2/lv2_bridge.cpp`)**: Added `SYS_PROCESS_IS_SPU_LOCK_LINE_RESERVATION_ADDRESS` (`14`), `SYS_PROCESS_GETPPID` (`18`), `SYS_TIME_GET_TIMEZONE` (`146`), `SYS_FS_RENAME` (`813`), `SYS_FS_TRUNCATE` (`831`), and `SYS_FS_FTRUNCATE` (`832`) with CellOS error codes (`CELL_EFAULT`, `CELL_ENOENT`, `CELL_EBADF`, `CELL_EINVAL`).

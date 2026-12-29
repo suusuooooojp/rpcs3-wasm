@@ -2996,6 +2996,57 @@ static void test_phase40_lv2_syscall_expansion() {
           "P40 SYS_FS_FTRUNCATE bad fd returns CELL_EBADF");
 }
 
+static void test_phase41_prx_reloc_expansion() {
+    // Build minimal ET_DYN EM_PPC64 ELF64 with .text (16 bytes) and .rela.text (NONE, REL64, HIGHER, HIGHEST)
+    std::vector<uint8_t> elf(64 + 64 * 3 + 16 + 24 * 4, 0);
+    // ELF header
+    elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+    elf[4] = 2; elf[5] = 2; elf[6] = 1; // ELF64 BE v1
+    write_be16(elf.data() + 16, 3u);   // ET_DYN
+    write_be16(elf.data() + 18, 21u);  // EM_PPC64
+    write_be32(elf.data() + 20, 1u);
+    write_be64(elf.data() + 40, 64u);  // e_shoff
+    write_be16(elf.data() + 58, 64u);  // e_shentsize
+    write_be16(elf.data() + 60, 3u);   // e_shnum
+
+    const uint64_t text_off = 64 + 64 * 3;
+    const uint64_t rela_off = text_off + 16;
+    // SH 1: .text (SHT_PROGBITS=1, SHF_ALLOC=2)
+    write_be32(elf.data() + 64 + 64 * 1 + 4, 1u);
+    write_be64(elf.data() + 64 + 64 * 1 + 8, 2u);
+    write_be64(elf.data() + 64 + 64 * 1 + 16, 0u);
+    write_be64(elf.data() + 64 + 64 * 1 + 24, text_off);
+    write_be64(elf.data() + 64 + 64 * 1 + 32, 16u);
+    // SH 2: .rela.text (SHT_RELA=4, sh_info=1)
+    write_be32(elf.data() + 64 + 64 * 2 + 4, 4u);
+    write_be64(elf.data() + 64 + 64 * 2 + 24, rela_off);
+    write_be64(elf.data() + 64 + 64 * 2 + 32, 24u * 4u);
+    write_be32(elf.data() + 64 + 64 * 2 + 44, 1u); // sh_info = .text
+    write_be64(elf.data() + 64 + 64 * 2 + 56, 24u);
+
+    auto write_rela = [&](size_t idx, uint64_t r_off, uint32_t r_type, int64_t r_addend) {
+        uint8_t* p = elf.data() + rela_off + idx * 24;
+        write_be64(p + 0, r_off);
+        write_be64(p + 8, static_cast<uint64_t>(r_type));
+        write_be64(p + 16, static_cast<uint64_t>(r_addend));
+    };
+    write_rela(0, 0, 0u, 0);                  // R_PPC64_NONE
+    write_rela(1, 0, 44u, 0x100);             // R_PPC64_REL64 -> (load_base + 0x100) - (load_base + 0) = 0x100
+    write_rela(2, 8, 39u, 0x0002000300000000LL); // R_PPC64_ADDR16_HIGHER -> 0x0003
+    write_rela(3, 10, 41u, 0x0002000300000000LL); // R_PPC64_ADDR16_HIGHEST -> 0x0002
+
+    std::vector<uint8_t> mem(0x40000, 0);
+    PrxLoader loader;
+    auto res = loader.LoadModule(mem.data(), static_cast<uint32_t>(mem.size()), 0x10000u,
+                                 elf.data(), elf.size(), "reloc_test.prx");
+    CHECK(res.success, "P41 PRX loads with expanded relocations");
+    CHECK(res.module.relocs.applied == 4u && res.module.relocs.unsupported == 0u,
+          "P41 all 4 relocations applied with 0 unsupported");
+    CHECK(read_be64(mem.data() + 0x10000u) == 0x100ULL, "P41 R_PPC64_REL64 patched");
+    CHECK(read_be16(mem.data() + 0x10008u) == 0x0003u, "P41 R_PPC64_ADDR16_HIGHER patched");
+    CHECK(read_be16(mem.data() + 0x1000Au) == 0x0002u, "P41 R_PPC64_ADDR16_HIGHEST patched");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3047,6 +3098,7 @@ int main() {
     test_phase38_spu_double_fp_fpscr();
     test_phase39_ppu_thread_sync_expansion();
     test_phase40_lv2_syscall_expansion();
+    test_phase41_prx_reloc_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -22,14 +22,20 @@ constexpr uint32_t SHT_RELA    = 4u;
 constexpr uint32_t SHT_SYMTAB  = 2u;
 
 // Standard PowerPC64 ELF relocation types (matches RPCS3 Loader/ELF.h)
-constexpr uint32_t R_PPC64_ADDR32    = 1u;
-constexpr uint32_t R_PPC64_ADDR16_LO = 4u;
-constexpr uint32_t R_PPC64_ADDR16_HI = 5u;
-constexpr uint32_t R_PPC64_ADDR16_HA = 6u;
-constexpr uint32_t R_PPC64_REL24     = 10u;
-constexpr uint32_t R_PPC64_REL32     = 26u;
-constexpr uint32_t R_PPC64_ADDR64    = 38u;
-constexpr uint32_t R_PPC64_RELATIVE  = 22u;
+constexpr uint32_t R_PPC64_NONE            = 0u;
+constexpr uint32_t R_PPC64_ADDR32          = 1u;
+constexpr uint32_t R_PPC64_ADDR16_LO       = 4u;
+constexpr uint32_t R_PPC64_ADDR16_HI       = 5u;
+constexpr uint32_t R_PPC64_ADDR16_HA       = 6u;
+constexpr uint32_t R_PPC64_REL24           = 10u;
+constexpr uint32_t R_PPC64_RELATIVE        = 22u;
+constexpr uint32_t R_PPC64_REL32           = 26u;
+constexpr uint32_t R_PPC64_ADDR64          = 38u;
+constexpr uint32_t R_PPC64_ADDR16_HIGHER   = 39u;
+constexpr uint32_t R_PPC64_ADDR16_HIGHERA  = 40u;
+constexpr uint32_t R_PPC64_ADDR16_HIGHEST  = 41u;
+constexpr uint32_t R_PPC64_ADDR16_HIGHESTA = 42u;
+constexpr uint32_t R_PPC64_REL64           = 44u;
 
 std::string read_strtab(const uint8_t* strtab, size_t strtab_size, uint32_t off) {
     if (!strtab || off >= strtab_size) return {};
@@ -326,6 +332,50 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
                             } else {
                                 mod.relocs.unsupported++;
                             }
+                        }
+                        break;
+                    }
+                    case R_PPC64_NONE: {
+                        mod.relocs.applied++;
+                        break;
+                    }
+                    case R_PPC64_REL64: {
+                        if (patch_addr + 8 <= mem_size) {
+                            const int64_t val = (static_cast<int64_t>(load_base) + r_addend) - static_cast<int64_t>(patch_addr);
+                            write_be64(mem + patch_addr, static_cast<uint64_t>(val));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR16_HIGHER: {
+                        if (patch_addr + 2 <= mem_size) {
+                            const uint64_t val = static_cast<uint64_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be16(mem + patch_addr, static_cast<uint16_t>((val >> 32) & 0xFFFFu));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR16_HIGHERA: {
+                        if (patch_addr + 2 <= mem_size) {
+                            const uint64_t val = static_cast<uint64_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be16(mem + patch_addr, static_cast<uint16_t>(((val + 0x8000ull) >> 32) & 0xFFFFu));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR16_HIGHEST: {
+                        if (patch_addr + 2 <= mem_size) {
+                            const uint64_t val = static_cast<uint64_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be16(mem + patch_addr, static_cast<uint16_t>((val >> 48) & 0xFFFFu));
+                            mod.relocs.applied++;
+                        }
+                        break;
+                    }
+                    case R_PPC64_ADDR16_HIGHESTA: {
+                        if (patch_addr + 2 <= mem_size) {
+                            const uint64_t val = static_cast<uint64_t>(static_cast<int64_t>(load_base) + r_addend);
+                            write_be16(mem + patch_addr, static_cast<uint16_t>(((val + 0x80008000ull) >> 48) & 0xFFFFu));
+                            mod.relocs.applied++;
                         }
                         break;
                     }
