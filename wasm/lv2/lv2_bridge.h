@@ -124,6 +124,12 @@ public:
     // Push an event directly into an event queue and wake any blocked receiver.
     bool PushEvent(uint32_t eq_id, const Lv2Event& ev);
 
+    // Cooperative per-thread PPU context switching (clears LL/SC reservations)
+    void SaveThreadContext(uint64_t tid, const PpuState& ctx);
+    bool LoadThreadContext(uint64_t tid, PpuState& out) const;
+    bool SwitchThreadContext(uint64_t from_tid, uint64_t to_tid, PpuState& active_state);
+    uint64_t ThreadContextSwitchCount() const { return ctx_switch_count_.load(); }
+
     int64_t HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num);
 
     bool ProcessExited() const { return exited_.load(); }
@@ -138,10 +144,12 @@ private:
     std::atomic<uint32_t> next_id_{1};
     std::atomic<uint64_t> next_thread_id_{2};
     std::atomic<uint32_t> next_fd_{3};
+    std::atomic<uint64_t> ctx_switch_count_{0};
 
     mutable std::mutex threads_mu_;
     std::condition_variable threads_cv_;
     std::unordered_map<uint64_t, Lv2Thread> threads_;
+    std::unordered_map<uint64_t, PpuState> thread_contexts_;
     std::unordered_map<uint64_t, std::thread> guest_workers_;
     GuestThreadRunner guest_runner_;
 

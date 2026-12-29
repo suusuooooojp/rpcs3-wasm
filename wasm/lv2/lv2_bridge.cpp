@@ -268,6 +268,33 @@ bool Lv2Bridge::PushEvent(uint32_t eq_id, const Lv2Event& ev) {
     return true;
 }
 
+void Lv2Bridge::SaveThreadContext(uint64_t tid, const PpuState& ctx) {
+    std::lock_guard<std::mutex> lock(threads_mu_);
+    thread_contexts_[tid] = ctx;
+}
+
+bool Lv2Bridge::LoadThreadContext(uint64_t tid, PpuState& out) const {
+    std::lock_guard<std::mutex> lock(threads_mu_);
+    auto it = thread_contexts_.find(tid);
+    if (it == thread_contexts_.end()) return false;
+    out = it->second;
+    out.reservation_valid = false;
+    out.reservation_addr = 0;
+    return true;
+}
+
+bool Lv2Bridge::SwitchThreadContext(uint64_t from_tid, uint64_t to_tid, PpuState& active_state) {
+    std::lock_guard<std::mutex> lock(threads_mu_);
+    auto it = thread_contexts_.find(to_tid);
+    if (it == thread_contexts_.end()) return false;
+    thread_contexts_[from_tid] = active_state;
+    active_state = it->second;
+    active_state.reservation_valid = false;
+    active_state.reservation_addr = 0;
+    ctx_switch_count_.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
 int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num) {
     syscall_count_.fetch_add(1, std::memory_order_relaxed);
     const uint64_t caller_tid = CurrentThreadId();

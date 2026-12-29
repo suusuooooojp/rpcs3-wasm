@@ -3740,6 +3740,21 @@ static void test_phase62_spu_dma_list_stall_and_sndsig() {
     CHECK(spu.ExecuteMfcDma(gets) && spu.LocalStore()[0x500] == 0x5Au, "P62 MFC_GETS transfers into LS");
 }
 
+static void test_phase63_lv2_ppu_context_table() {
+    Lv2Bridge lv2;
+    PpuState t1{}, t2{}, loaded{};
+    t1.gpr[3] = 0x1111ULL; t1.cia = 0x10000u; t1.reservation_valid = true;
+    t2.gpr[3] = 0x2222ULL; t2.cia = 0x20000u; t2.reservation_valid = true;
+    lv2.SaveThreadContext(2, t2);
+    CHECK(!lv2.SwitchThreadContext(1, 99, t1), "P63 SwitchThreadContext fails for missing tid");
+    CHECK(lv2.SwitchThreadContext(1, 2, t1), "P63 SwitchThreadContext 1->2 succeeds");
+    CHECK(t1.gpr[3] == 0x2222ULL && t1.cia == 0x20000u && !t1.reservation_valid,
+          "P63 active state loaded tid 2 and cleared reservation");
+    CHECK(lv2.LoadThreadContext(1, loaded) && loaded.gpr[3] == 0x1111ULL && !loaded.reservation_valid,
+          "P63 saved tid 1 context preserved with reservation cleared");
+    CHECK(lv2.ThreadContextSwitchCount() == 1u, "P63 context switch counter incremented");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3812,6 +3827,7 @@ int main() {
     test_phase60_multi_homebrew_integration();
     test_phase61_spu_audit_and_ops();
     test_phase62_spu_dma_list_stall_and_sndsig();
+    test_phase63_lv2_ppu_context_table();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
