@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.27.0-wasm] — 2026-12-29
+### Added
+- **27 Upstream-Verified PPU VMX & SPU RI10 Instructions**:
+  - **PPU VMX (`wasm/cpu/ppu_interpreter.cpp`)**: `VMAXUB`/`VMAXUH`/`VMAXUW`/`VMAXSB`/`VMAXSH`/`VMAXSW`/`VMINUB`/`VMINUH`/`VMINUW`/`VMINSB`/`VMINSH`/`VMINSW` plus saturating `VSUBUBS`/`VSUBUHS`/`VSUBSBS`/`VSUBSHS` (setting `VSCR[SAT]`).
+  - **SPU `op8` RI10 (`wasm/cpu/spu_interpreter.cpp`)**: `ORI`/`ORHI`/`ORBI`/`SFHI`/`ANDI`/`ANDHI`/`ANDBI`/`AHI`/`XORI`/`XORHI`/`XORBI`.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase27_vmx_minmax_sub_and_spu_imm_logic()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.27.0-wasm`.
+- **Verification**: **496 ST / 503 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.26.0-wasm] — 2026-12-29
 ### Fixed & Added
 - **PPU VMX/Altivec `VSCR[SAT]` & Opcode Fix (`wasm/cpu/ppu_interpreter.cpp`)**:

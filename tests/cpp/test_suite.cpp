@@ -2244,6 +2244,79 @@ static void test_phase26_vmx_vscr_and_spu_ri10() {
     }
 }
 
+static void test_phase27_vmx_minmax_sub_and_spu_imm_logic() {
+    // 1. PPU VMX VMAX*/VMIN*/VSUB*S
+    {
+        PpuInterpreter ppu(0x10000);
+        auto& s = ppu.State();
+        auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+            return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+        };
+        s.vscr = 0u;
+        s.vr[1].u32[0] = 10u;  s.vr[2].u32[0] = 0xFFFFFFF0u;
+        s.vr[1].u8[4]  = 5u;   s.vr[2].u8[4]  = 250u;
+        s.vr[1].u16[4] = 10u;  s.vr[2].u16[4] = 60000u;
+        s.vr[3].u8[0]  = static_cast<uint8_t>(-100); s.vr[4].u8[0] = 100u;
+        s.vr[3].u16[1] = static_cast<uint16_t>(-30000); s.vr[4].u16[1] = 30000u;
+
+        const uint32_t prog[] = {
+            vmx(10, 1, 2, 0x002u), // VMAXUB -> lane 4: 250
+            vmx(11, 1, 2, 0x102u), // VMAXSB -> lane 4: 5 (since 250 is -6 signed)
+            vmx(12, 1, 2, 0x202u), // VMINUB -> lane 4: 5
+            vmx(13, 1, 2, 0x302u), // VMINSB -> lane 4: 250 (-6)
+            vmx(14, 1, 2, 0x082u), // VMAXUW -> lane 0: 0xFFFFFFF0
+            vmx(15, 1, 2, 0x182u), // VMAXSW -> lane 0: 10
+            vmx(16, 1, 2, 0x600u), // VSUBUBS (5 - 250) -> 0, SAT=1
+            vmx(17, 1, 2, 0x640u), // VSUBUHS (10 - 60000) -> 0, SAT=1
+            vmx(18, 3, 4, 0x700u), // VSUBSBS (-100 - 100) -> -128 (0x80), SAT=1
+            vmx(19, 3, 4, 0x740u), // VSUBSHS (-30000 - 30000) -> -32768 (0x8000), SAT=1
+        };
+        uint32_t pc = 0x1000u;
+        for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+        s.cia = 0x1000u;
+        for (int i = 0; i < 10; ++i) CHECK(ppu.Step(), "P27 VMX step succeeds");
+        CHECK(s.vr[10].u8[4] == 250u && s.vr[11].u8[4] == 5u, "P27 VMAXUB/VMAXSB");
+        CHECK(s.vr[12].u8[4] == 5u && s.vr[13].u8[4] == 250u, "P27 VMINUB/VMINSB");
+        CHECK(s.vr[14].u32[0] == 0xFFFFFFF0u && s.vr[15].u32[0] == 10u, "P27 VMAXUW/VMAXSW");
+        CHECK(s.vr[16].u8[4] == 0u && s.vr[17].u16[4] == 0u, "P27 VSUBUBS/VSUBUHS saturate to 0");
+        CHECK(s.vr[18].u8[0] == 0x80u && s.vr[19].u16[1] == 0x8000u, "P27 VSUBSBS/VSUBSHS saturate to min");
+        CHECK((s.vscr & 1u) == 1u, "P27 VSUB*S sets VSCR[SAT]");
+    }
+
+    // 2. SPU RI10 logical & halfword arith ops
+    {
+        SpuInterpreter spu;
+        auto& s = spu.State();
+        auto spu_ri10 = [](uint32_t op8, int32_t si10, uint32_t ra, uint32_t rt) -> uint32_t {
+            return (op8 << 24) | ((static_cast<uint32_t>(si10) & 0x3FFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+        };
+        s.gpr[1].u32[0] = 0x000000F0u;
+        s.gpr[1].u16[0] = 0x00F0u;
+        s.gpr[1].u8[0]  = 0xF0u;
+
+        const uint32_t prog[] = {
+            spu_ri10(0x04u, 0x0F, 1, 10), // ORI   -> 0xFF
+            spu_ri10(0x05u, 0x0F, 1, 11), // ORHI  -> 0x00FF
+            spu_ri10(0x06u, 0x0F, 1, 12), // ORBI  -> 0xFF
+            spu_ri10(0x0Du, 0x100, 1, 13),// SFHI  -> 0x0100 - 0x00F0 = 0x0010
+            spu_ri10(0x14u, 0x70, 1, 14), // ANDI  -> 0x70
+            spu_ri10(0x15u, 0x70, 1, 15), // ANDHI -> 0x0070
+            spu_ri10(0x16u, 0x70, 1, 16), // ANDBI -> 0x70
+            spu_ri10(0x1Du, 0x10, 1, 17), // AHI   -> 0x0100
+            spu_ri10(0x44u, 0xFF, 1, 18), // XORI  -> 0x0F
+            spu_ri10(0x45u, 0xFF, 1, 19), // XORHI -> 0x000F
+            spu_ri10(0x46u, 0xFF, 1, 20), // XORBI -> 0x0F
+        };
+        uint32_t pc = 0x00;
+        for (uint32_t insn : prog) { spu.WriteLsBe32(pc, insn); pc += 4; }
+        for (int i = 0; i < 11; ++i) CHECK(spu.Step(), "P27 SPU RI10 step succeeds");
+        CHECK(s.gpr[10].u32[0] == 0xFFu && s.gpr[11].u16[0] == 0xFFu && s.gpr[12].u8[0] == 0xFFu, "P27 SPU ORI/ORHI/ORBI");
+        CHECK(s.gpr[13].u16[0] == 0x10u && s.gpr[17].u16[0] == 0x100u, "P27 SPU SFHI/AHI");
+        CHECK(s.gpr[14].u32[0] == 0x70u && s.gpr[15].u16[0] == 0x70u && s.gpr[16].u8[0] == 0x70u, "P27 SPU ANDI/ANDHI/ANDBI");
+        CHECK(s.gpr[18].u32[0] == 0x0Fu && s.gpr[19].u16[0] == 0x0Fu && s.gpr[20].u8[0] == 0x0Fu, "P27 SPU XORI/XORHI/XORBI");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2281,6 +2354,7 @@ int main() {
     test_phase23_cache_msr_and_spu_sync_halt();
     test_phase25_spu_rot_shift_halfword_and_stopd();
     test_phase26_vmx_vscr_and_spu_ri10();
+    test_phase27_vmx_minmax_sub_and_spu_imm_logic();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -366,6 +366,50 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
             }
             return true;
         }
+        case 0x002u: for (int i = 0; i < 16; ++i) vd.u8[i]  = va.u8[i]  > vb.u8[i]  ? va.u8[i]  : vb.u8[i];  return true; // VMAXUB
+        case 0x042u: for (int i = 0; i < 8;  ++i) vd.u16[i] = va.u16[i] > vb.u16[i] ? va.u16[i] : vb.u16[i]; return true; // VMAXUH
+        case 0x082u: for (int i = 0; i < 4;  ++i) vd.u32[i] = va.u32[i] > vb.u32[i] ? va.u32[i] : vb.u32[i]; return true; // VMAXUW
+        case 0x102u: for (int i = 0; i < 16; ++i) vd.u8[i]  = static_cast<int8_t>(va.u8[i])   > static_cast<int8_t>(vb.u8[i])   ? va.u8[i]  : vb.u8[i];  return true; // VMAXSB
+        case 0x142u: for (int i = 0; i < 8;  ++i) vd.u16[i] = static_cast<int16_t>(va.u16[i]) > static_cast<int16_t>(vb.u16[i]) ? va.u16[i] : vb.u16[i]; return true; // VMAXSH
+        case 0x182u: for (int i = 0; i < 4;  ++i) vd.u32[i] = static_cast<int32_t>(va.u32[i]) > static_cast<int32_t>(vb.u32[i]) ? va.u32[i] : vb.u32[i]; return true; // VMAXSW
+        case 0x202u: for (int i = 0; i < 16; ++i) vd.u8[i]  = va.u8[i]  < vb.u8[i]  ? va.u8[i]  : vb.u8[i];  return true; // VMINUB
+        case 0x242u: for (int i = 0; i < 8;  ++i) vd.u16[i] = va.u16[i] < vb.u16[i] ? va.u16[i] : vb.u16[i]; return true; // VMINUH
+        case 0x282u: for (int i = 0; i < 4;  ++i) vd.u32[i] = va.u32[i] < vb.u32[i] ? va.u32[i] : vb.u32[i]; return true; // VMINUW
+        case 0x302u: for (int i = 0; i < 16; ++i) vd.u8[i]  = static_cast<int8_t>(va.u8[i])   < static_cast<int8_t>(vb.u8[i])   ? va.u8[i]  : vb.u8[i];  return true; // VMINSB
+        case 0x342u: for (int i = 0; i < 8;  ++i) vd.u16[i] = static_cast<int16_t>(va.u16[i]) < static_cast<int16_t>(vb.u16[i]) ? va.u16[i] : vb.u16[i]; return true; // VMINSH
+        case 0x382u: for (int i = 0; i < 4;  ++i) vd.u32[i] = static_cast<int32_t>(va.u32[i]) < static_cast<int32_t>(vb.u32[i]) ? va.u32[i] : vb.u32[i]; return true; // VMINSW
+        case 0x600u: { // VSUBUBS (saturating u8 sub)
+            for (int i = 0; i < 16; ++i) {
+                if (va.u8[i] < vb.u8[i]) { vd.u8[i] = 0u; state_.vscr |= 1u; }
+                else { vd.u8[i] = static_cast<uint8_t>(va.u8[i] - vb.u8[i]); }
+            }
+            return true;
+        }
+        case 0x640u: { // VSUBUHS (saturating u16 sub)
+            for (int i = 0; i < 8; ++i) {
+                if (va.u16[i] < vb.u16[i]) { vd.u16[i] = 0u; state_.vscr |= 1u; }
+                else { vd.u16[i] = static_cast<uint16_t>(va.u16[i] - vb.u16[i]); }
+            }
+            return true;
+        }
+        case 0x700u: { // VSUBSBS (saturating s8 sub)
+            for (int i = 0; i < 16; ++i) {
+                const int32_t diff = static_cast<int32_t>(static_cast<int8_t>(va.u8[i])) - static_cast<int8_t>(vb.u8[i]);
+                if (diff > 127) { vd.u8[i] = 0x7Fu; state_.vscr |= 1u; }
+                else if (diff < -128) { vd.u8[i] = 0x80u; state_.vscr |= 1u; }
+                else { vd.u8[i] = static_cast<uint8_t>(static_cast<int8_t>(diff)); }
+            }
+            return true;
+        }
+        case 0x740u: { // VSUBSHS (saturating s16 sub)
+            for (int i = 0; i < 8; ++i) {
+                const int32_t diff = static_cast<int32_t>(static_cast<int16_t>(va.u16[i])) - static_cast<int16_t>(vb.u16[i]);
+                if (diff > 32767) { vd.u16[i] = 0x7FFFu; state_.vscr |= 1u; }
+                else if (diff < -32768) { vd.u16[i] = 0x8000u; state_.vscr |= 1u; }
+                else { vd.u16[i] = static_cast<uint16_t>(static_cast<int16_t>(diff)); }
+            }
+            return true;
+        }
         case 388u: { // VSLW
             for (int i = 0; i < 4; ++i) vd.u32[i] = va.u32[i] << (vb.u32[i] & 31u);
             return true;

@@ -436,6 +436,39 @@ bool SpuInterpreter::Step() {
             state_.stop_code = 0x3FFF;
             return false;
         }
+    } else if (op8 == 0x04u) { // ORI
+        const uint32_t imm = static_cast<uint32_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] | imm;
+    } else if (op8 == 0x05u) { // ORHI
+        const uint16_t imm = static_cast<uint16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = static_cast<uint16_t>(state_.gpr[ra].u16[i] | imm);
+    } else if (op8 == 0x06u) { // ORBI
+        const uint8_t imm = static_cast<uint8_t>((raw >> 14) & 0xFFu);
+        for (int i = 0; i < 16; ++i) state_.gpr[rt].u8[i] = static_cast<uint8_t>(state_.gpr[ra].u8[i] | imm);
+    } else if (op8 == 0x0Du) { // SFHI
+        const uint16_t imm = static_cast<uint16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = static_cast<uint16_t>(imm - state_.gpr[ra].u16[i]);
+    } else if (op8 == 0x14u) { // ANDI
+        const uint32_t imm = static_cast<uint32_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] & imm;
+    } else if (op8 == 0x15u) { // ANDHI
+        const uint16_t imm = static_cast<uint16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = static_cast<uint16_t>(state_.gpr[ra].u16[i] & imm);
+    } else if (op8 == 0x16u) { // ANDBI
+        const uint8_t imm = static_cast<uint8_t>((raw >> 14) & 0xFFu);
+        for (int i = 0; i < 16; ++i) state_.gpr[rt].u8[i] = static_cast<uint8_t>(state_.gpr[ra].u8[i] & imm);
+    } else if (op8 == 0x1Du) { // AHI
+        const uint16_t imm = static_cast<uint16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = static_cast<uint16_t>(state_.gpr[ra].u16[i] + imm);
+    } else if (op8 == 0x44u) { // XORI
+        const uint32_t imm = static_cast<uint32_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] ^ imm;
+    } else if (op8 == 0x45u) { // XORHI
+        const uint16_t imm = static_cast<uint16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = static_cast<uint16_t>(state_.gpr[ra].u16[i] ^ imm);
+    } else if (op8 == 0x46u) { // XORBI
+        const uint8_t imm = static_cast<uint8_t>((raw >> 14) & 0xFFu);
+        for (int i = 0; i < 16; ++i) state_.gpr[rt].u8[i] = static_cast<uint8_t>(state_.gpr[ra].u8[i] ^ imm);
     } else if (op8 == 0x34u) { // LQD
         const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10) << 4;
         const uint32_t addr = (state_.gpr[ra].u32[0] + static_cast<uint32_t>(imm)) & (kSpuLsMask & ~0xFu);
