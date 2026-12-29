@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.24.0-wasm] — 2026-12-29
+### Added
+- **Full-Stack Real Chrome WASM Homebrew Boot E2E (`tests/e2e/browser_cdp_e2e.mjs`)**:
+  - Added section `3c` running the real compiled `web/wasm/rpcs3_wasm.{js,wasm}` module inside Google Chrome `159.0.8154.112` via `globalThis.createRpcs3Wasm()`.
+  - Verifies explicit `-2` rejection of 64-byte synthetic encrypted `SCE\0` SELF/SPRX headers (no DRM bypass).
+  - Builds and boots a legal minimal big-endian `EM_PPC64` ELF64 (`PT_LOAD` at `0x10000`) inside Chrome executing `SYS_TTY_WRITE(403)` (`"HELLO PS3-WASM\n"`) + `SYS_PROCESS_EXIT(3)` (`steps=9`, `r3=0`).
+  - Verifies WASM `RSX` `NV4097_SET_COLOR_CLEAR_VALUE` (`0x1D90`, `0xFF336699`) round-trip and `AudioBridge` 440Hz PCM pull (`frames=8192`, `peak=0.250`).
+- **Version Bump & Prebuilt Artifacts**: Bumped `wasm/wasm_exports.cpp`, `web/index.html`, and `tests/js/browser_runtime.test.mjs` to `0.24.0-wasm`; rebuilt tracked `web/wasm/rpcs3_wasm.{js,wasm}`.
+- **Verification**: **412 ST / 419 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.23.0-wasm] — 2026-12-29
 ### Added
 - **PPU Cache Management & MSR Ops (`wasm/cpu/ppu_interpreter.cpp`)**:

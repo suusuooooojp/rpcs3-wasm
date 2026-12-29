@@ -295,6 +295,113 @@ async function main() {
         console.log('WebGpuRenderer Result:', JSON.stringify(rendererResult));
         check(rendererResult.ok === true, `WebGpuRenderer.renderDraws() executed cleanly (gpuBytes=${rendererResult.gpuBytes})`);
 
+        // 3c. Full-stack WASM Homebrew PPC64 ELF64 boot + encrypted SELF rejection + RSX NV4097 clear-color
+        const wasmBootResult = await cdp.eval(`(async () => {
+            try {
+                if (typeof globalThis.createRpcs3Wasm !== 'function') {
+                    await new Promise((res, rej) => {
+                        const s = document.createElement('script');
+                        s.src = '/wasm/rpcs3_wasm.js';
+                        s.onload = res;
+                        s.onerror = rej;
+                        document.head.appendChild(s);
+                    });
+                }
+                const mod = await globalThis.createRpcs3Wasm();
+                const initRc = mod._rpcs3_wasm_init(4 * 1024 * 1024, 1);
+                const ver = mod.UTF8ToString(mod._rpcs3_wasm_get_version());
+
+                // A. Encrypted SELF/SPRX must be rejected with -2 (no DRM bypass)
+                const fakeSelf = new Uint8Array(64);
+                fakeSelf.set([0x53, 0x43, 0x45, 0x00, 0x00, 0x00, 0x00, 0x02], 0);
+                const selfPtr = mod._malloc(fakeSelf.length);
+                mod.HEAPU8.set(fakeSelf, selfPtr);
+                const selfRc = mod._rpcs3_wasm_load_elf(selfPtr, fakeSelf.length);
+                mod._free(selfPtr);
+
+                // B. Minimal legal big-endian EM_PPC64 ELF64 calling SYS_TTY_WRITE(403) + SYS_PROCESS_EXIT(3)
+                const msg = new TextEncoder().encode('HELLO PS3-WASM\\n');
+                const seg = new Uint8Array(0x100);
+                const dv = new DataView(seg.buffer);
+                const insns = [
+                    0x38600001, // addi r3, r0, 1 (stdout)
+                    0x3C800001, // lis  r4, 0x1
+                    0x60840040, // ori  r4, r4, 0x40 (0x10040 -> msg)
+                    0x38A00000 | msg.length, // addi r5, r0, msg.length
+                    0x39600193, // addi r11, r0, 403 (SYS_TTY_WRITE)
+                    0x44000002, // sc
+                    0x3860002A, // addi r3, r0, 42 (exit code)
+                    0x39600003, // addi r11, r0, 3 (SYS_PROCESS_EXIT)
+                    0x44000002, // sc
+                ];
+                insns.forEach((op, i) => dv.setUint32(i * 4, op, false));
+                seg.set(msg, 0x40);
+
+                // Build ELF64 header (64B) + 1 PT_LOAD phdr (56B) + segment at offset 0x100
+                const elf = new Uint8Array(0x200);
+                const ev = new DataView(elf.buffer);
+                elf[0] = 0x7F; elf[1] = 0x45; elf[2] = 0x4C; elf[3] = 0x46; // \\x7FELF
+                elf[4] = 2; elf[5] = 2; elf[6] = 1; // 64-bit, big-endian, EV_CURRENT
+                ev.setUint16(16, 2, false);   // ET_EXEC
+                ev.setUint16(18, 21, false);  // EM_PPC64
+                ev.setUint32(20, 1, false);   // EV_CURRENT
+                ev.setBigUint64(24, 0x10000n, false); // e_entry
+                ev.setBigUint64(32, 64n, false);      // e_phoff
+                ev.setUint16(52, 64, false);  // e_ehsize
+                ev.setUint16(54, 56, false);  // e_phentsize
+                ev.setUint16(56, 1, false);   // e_phnum
+                // PT_LOAD phdr at 64
+                ev.setUint32(64 + 0, 1, false);   // PT_LOAD
+                ev.setUint32(64 + 4, 5, false);   // PF_R | PF_X
+                ev.setBigUint64(64 + 8, 0x100n, false);    // p_offset
+                ev.setBigUint64(64 + 16, 0x10000n, false); // p_vaddr
+                ev.setBigUint64(64 + 24, 0x10000n, false); // p_paddr
+                ev.setBigUint64(64 + 32, 0x100n, false);   // p_filesz
+                ev.setBigUint64(64 + 40, 0x100n, false);   // p_memsz
+                elf.set(seg, 0x100);
+
+                const elfPtr = mod._malloc(elf.length);
+                mod.HEAPU8.set(elf, elfPtr);
+                const elfRc = mod._rpcs3_wasm_load_elf(elfPtr, elf.length);
+                mod._free(elfPtr);
+                mod._rpcs3_wasm_clear_tty();
+                const steps = Number(mod._rpcs3_wasm_step_ppu(64n));
+                const r3 = Number(mod._rpcs3_wasm_ppu_get_gpr(3));
+                const tty = mod.UTF8ToString(mod._rpcs3_wasm_get_tty());
+
+                // C. RSX NV4097_SET_COLOR_CLEAR_VALUE (0x1D90 -> ARGB 0xFF336699)
+                mod._rpcs3_wasm_rsx_submit_cmd(0x1D90, 0xFF336699);
+                const ccPtr = mod._malloc(16);
+                mod._rpcs3_wasm_rsx_get_clear_color(ccPtr);
+                const cc = Array.from(new Float32Array(mod.HEAPU8.buffer, ccPtr, 4));
+                mod._free(ccPtr);
+
+                // D. WASM AudioBridge 440Hz tone pull
+                const pushed = mod._rpcs3_wasm_push_test_tone(440.0, 24000);
+                const audioPtr = mod._malloc(24000 * 2 * 4);
+                const pulled = mod._rpcs3_wasm_pull_audio(audioPtr, 24000);
+                const firstSamples = Array.from(new Float32Array(mod.HEAPU8.buffer, audioPtr, 64));
+                mod._free(audioPtr);
+                const maxWasmAudio = Math.max(...firstSamples.map(Math.abs));
+
+                return {
+                    initRc, ver, selfRc, elfRc, steps, r3, tty,
+                    rsxClearOk: Math.abs(cc[0] - 0x33/255) < 0.01 && Math.abs(cc[1] - 0x66/255) < 0.01 && Math.abs(cc[2] - 0x99/255) < 0.01,
+                    audioOk: pushed > 0 && pulled > 0 && maxWasmAudio > 0.05,
+                    pushed, pulled, maxWasmAudio,
+                };
+            } catch (e) {
+                return { error: String(e) };
+            }
+        })()`);
+        console.log('WASM Homebrew Boot Result:', JSON.stringify(wasmBootResult));
+        check(!wasmBootResult.error && wasmBootResult.initRc === 0, `WASM core initialized inside Chrome (${wasmBootResult.ver})`);
+        check(wasmBootResult.selfRc === -2, `Encrypted SCE\\0 rejected with -2 inside Chrome (no DRM bypass)`);
+        check(wasmBootResult.elfRc === 0 && wasmBootResult.steps === 9 && wasmBootResult.r3 === 0 && wasmBootResult.tty === 'HELLO PS3-WASM\n',
+            `Real PPC64 ELF64 booted inside Chrome (steps=${wasmBootResult.steps}, r3=${wasmBootResult.r3}, tty=${JSON.stringify(wasmBootResult.tty)})`);
+        check(wasmBootResult.rsxClearOk === true, 'WASM RSX NV4097_SET_COLOR_CLEAR_VALUE round-trip inside Chrome');
+        check(wasmBootResult.audioOk === true, `WASM AudioBridge 440Hz PCM pulled inside Chrome (frames=${wasmBootResult.pulled}, peak=${wasmBootResult.maxWasmAudio?.toFixed(3)})`);
+
         // 4. AudioWorklet live 440Hz PCM output verification via AnalyserNode
         const audioResult = await cdp.eval(`(async () => {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
