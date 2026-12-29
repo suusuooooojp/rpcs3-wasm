@@ -3510,6 +3510,25 @@ static void test_phase56_prx_symbol_resolution() {
     CHECK(loader.GetUnresolvedSymbols(999u).empty(), "P56 GetUnresolvedSymbols returns empty for invalid handle");
 }
 
+static void test_phase57_hle_library_expansion() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    CHECK(reg.HasFunction("cellGcmSys", 0x4AE8D215u) &&
+              reg.FindSymbolName("cellGcmSys", 0x4AE8D215u) == "cellGcmSetFlipMode",
+          "P57 cellGcmSetFlipMode NID registered");
+    CHECK(reg.HasFunction("cellAudio", 0x0B168F92u) &&
+              reg.FindSymbolName("cellAudio", 0x0B168F92u) == "cellAudioInit",
+          "P57 cellAudioInit NID registered");
+    CHECK(reg.HasFunction("cellPad", 0x1CF98800u) &&
+              reg.FindSymbolName("cellPad", 0x1CF98800u) == "cellPadInit",
+          "P57 cellPadInit NID registered");
+
+    bool ok = false;
+    CHECK(reg.Invoke("cellAudio", 0x0B168F92u, 0, 0, 0, 0, ok) == 0 && ok, "P57 invoke cellAudioInit");
+    CHECK(reg.Invoke("cellPad", 0xA703A51Du, 0, 0, 0, 0, ok) == 0 && ok, "P57 invoke cellPadGetInfo2");
+    CHECK(reg.RegisteredCount() >= 20u, "P57 core HLE registry has >= 20 functions");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3576,6 +3595,7 @@ int main() {
     test_phase54_lv2_virtual_memory();
     test_phase55_vfs_dirs_and_savedata();
     test_phase56_prx_symbol_resolution();
+    test_phase57_hle_library_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -117,6 +117,34 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("sysPrxForUser", 0x2F85C0EFu, "sys_lwmutex_create",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellGcmSys
+    RegisterFunction("cellGcmSys", 0x21AC3697u, "cellGcmGetControlRegister",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0x4AE8D215u, "cellGcmSetFlipMode",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0x72A577CEu, "cellGcmGetFlipStatus",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0xB2E761D4u, "cellGcmResetFlipStatus",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellAudio
+    RegisterFunction("cellAudio", 0x0B168F92u, "cellAudioInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0xCA5AC370u, "cellAudioQuit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0x89BE28F2u, "cellAudioPortStart",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0x5B1E2C73u, "cellAudioPortStop",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellPad
+    RegisterFunction("cellPad", 0x1CF98800u, "cellPadInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPad", 0x4D9B75D5u, "cellPadEnd",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPad", 0xA703A51Du, "cellPadGetInfo2",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 }
 
 void HleModuleRegistry::Clear() {
