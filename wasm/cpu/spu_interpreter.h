@@ -94,6 +94,8 @@ struct SpuState {
     uint32_t event_mask = 0;
     uint32_t decrementer = 0;
     uint32_t mach_stat = 0;
+    uint32_t srr0 = 0;
+    bool     interrupts_enabled = false;
 
     // Mailboxes (Cell BE depths: 4 inbound, 1 outbound, 1 outbound interrupt)
     uint32_t in_mbox[kSpuInMboxDepth] = {};

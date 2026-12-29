@@ -3310,6 +3310,40 @@ static void test_phase49_perf_and_cache_tuning() {
           "P49 RsxPipelineCache enforces kMaxEntries LRU ceiling");
 }
 
+static void test_phase51_spu_op11_complete() {
+    SpuInterpreter spu;
+    spu.Reset();
+
+    auto enc_rr = [](uint32_t op11, uint32_t rt, uint32_t ra, uint32_t rb = 0u) -> uint32_t {
+        return ((op11 & 0x7ffu) << 21) | ((rb & 0x7fu) << 14) | ((ra & 0x7fu) << 7) | (rt & 0x7fu);
+    };
+
+    // MTSPR r3 -> SRR0 (SPR 0), then MFSPR SRR0 -> r4
+    spu.State().gpr[3].u32[0] = 0x204u;
+    spu.WriteLsBe32(0x000u, enc_rr(0x10cu, 3u, 0u)); // MTSPR
+    spu.WriteLsBe32(0x004u, enc_rr(0x00cu, 4u, 0u)); // MFSPR
+    CHECK(spu.Step() && spu.State().srr0 == 0x204u, "P51 SPU MTSPR sets SRR0");
+    CHECK(spu.Step() && spu.State().gpr[4].u32[0] == 0x204u, "P51 SPU MFSPR reads SRR0");
+
+    // IRET with E=1 (bit 18) jumps to SRR0 and enables interrupts
+    spu.WriteLsBe32(0x008u, enc_rr(0x1aau, 0u, 0u) | (1u << 18)); // IRET E=1
+    CHECK(spu.Step() && spu.State().pc == 0x204u && spu.State().interrupts_enabled,
+          "P51 SPU IRET E=1 jumps to SRR0 and enables interrupts");
+
+    // BISLED not taken when event_status == 0 (links PC+4, D=1 clears interrupts)
+    spu.State().event_status = 0u;
+    spu.State().gpr[5].u32[0] = 0x300u;
+    spu.WriteLsBe32(0x204u, enc_rr(0x1abu, 6u, 5u) | (1u << 19)); // BISLED D=1
+    CHECK(spu.Step() && spu.State().pc == 0x208u && spu.State().gpr[6].u32[0] == 0x208u && !spu.State().interrupts_enabled,
+          "P51 SPU BISLED not taken when event_status==0");
+
+    // BISLED taken when event_status != 0
+    spu.State().event_status = 1u;
+    spu.WriteLsBe32(0x208u, enc_rr(0x1abu, 7u, 5u) | (1u << 18)); // BISLED E=1
+    CHECK(spu.Step() && spu.State().pc == 0x300u && spu.State().gpr[7].u32[0] == 0x20cu && spu.State().interrupts_enabled,
+          "P51 SPU BISLED taken when event_status!=0");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3370,6 +3404,7 @@ int main() {
     test_phase47_browser_stability_budget();
     test_phase48_multi_elf_integration();
     test_phase49_perf_and_cache_tuning();
+    test_phase51_spu_op11_complete();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

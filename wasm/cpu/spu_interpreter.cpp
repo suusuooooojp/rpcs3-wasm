@@ -1430,6 +1430,43 @@ bool SpuInterpreter::Step() {
                 }
                 break;
             }
+            case 0x00cu: { // MFSPR (SPU SPR 0 = SRR0)
+                const uint32_t val = (ra == 0u) ? state_.srr0 : 0u;
+                state_.gpr[rt].u32[0] = val;
+                state_.gpr[rt].u32[1] = 0u;
+                state_.gpr[rt].u32[2] = 0u;
+                state_.gpr[rt].u32[3] = 0u;
+                break;
+            }
+            case 0x10cu: { // MTSPR (SPU SPR 0 = SRR0)
+                if (ra == 0u) {
+                    state_.srr0 = state_.gpr[rt].u32[0] & kSpuLsMask & ~3u;
+                }
+                break;
+            }
+            case 0x1aau: { // IRET (Interrupt Return)
+                const uint32_t d_bit = (raw >> 19) & 1u;
+                const uint32_t e_bit = (raw >> 18) & 1u;
+                if (e_bit) state_.interrupts_enabled = true;
+                else if (d_bit) state_.interrupts_enabled = false;
+                state_.npc = state_.srr0 & kSpuLsMask & ~3u;
+                break;
+            }
+            case 0x1abu: { // BISLED (Branch Indirect and Set Link if External Data)
+                const uint32_t d_bit = (raw >> 19) & 1u;
+                const uint32_t e_bit = (raw >> 18) & 1u;
+                if (e_bit) state_.interrupts_enabled = true;
+                else if (d_bit) state_.interrupts_enabled = false;
+                const uint32_t target = state_.gpr[ra].u32[0] & kSpuLsMask & ~3u;
+                state_.gpr[rt].u32[0] = (state_.pc + 4u) & kSpuLsMask;
+                state_.gpr[rt].u32[1] = 0u;
+                state_.gpr[rt].u32[2] = 0u;
+                state_.gpr[rt].u32[3] = 0u;
+                if (state_.event_status != 0u) {
+                    state_.npc = target;
+                }
+                break;
+            }
             default:
                 state_.stop_reason = SpuStopReason::UnimplementedOpcode;
                 handled = false;
