@@ -80,9 +80,12 @@ constexpr uint64_t SYS_SPU_THREAD_READ_LS          = 182;
 constexpr uint64_t SYS_MEMORY_CONTAINER_CREATE   = 324;
 constexpr uint64_t SYS_MEMORY_CONTAINER_DESTROY  = 325;
 constexpr uint64_t SYS_MMAPPER_ALLOCATE_ADDRESS  = 330;
+constexpr uint64_t SYS_MMAPPER_FREE_ADDRESS      = 331;
+constexpr uint64_t SYS_MMAPPER_SEARCH_AND_MAP    = 337;
 constexpr uint64_t SYS_MEMORY_CONTAINER_GET_SIZE = 343;
 constexpr uint64_t SYS_MEMORY_ALLOCATE           = 348;
 constexpr uint64_t SYS_MEMORY_FREE               = 349;
+constexpr uint64_t SYS_MEMORY_ALLOCATE_FROM_CONTAINER = 350;
 constexpr uint64_t SYS_MEMORY_GET_PAGE_ATTRIBUTE = 351;
 constexpr uint64_t SYS_MEMORY_GET_USER_MEM_SIZE  = 352;
 constexpr uint64_t SYS_TTY_READ                  = 402;
@@ -1310,6 +1313,47 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
                 std::lock_guard<std::mutex> lock(mem_mu_);
                 aligned = (bump_alloc_ptr_ + 0xFFFFFu) & ~0xFFFFFu;
                 if (aligned + size > mem_size || aligned + size < aligned) return CELL_ENOMEM;
+                allocations_[aligned] = size;
+                bump_alloc_ptr_ = aligned + size;
+            }
+            if (mem && out_addr + 4 <= mem_size) write_be32(mem + out_addr, aligned);
+            return CELL_OK;
+        }
+
+        case SYS_MMAPPER_FREE_ADDRESS: {
+            std::lock_guard<std::mutex> lock(mem_mu_);
+            return allocations_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+        }
+
+        case SYS_MMAPPER_SEARCH_AND_MAP: {
+            const uint32_t start = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t mem_id = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[6]);
+            (void)mem_id;
+            const uint32_t aligned = (start + 0xFFFFu) & ~0xFFFFu;
+            if (aligned >= mem_size) return CELL_ENOMEM;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                allocations_[aligned] = std::min<uint32_t>(0x10000u, mem_size - aligned);
+            }
+            if (mem && out_addr + 4 <= mem_size) write_be32(mem + out_addr, aligned);
+            return CELL_OK;
+        }
+
+        case SYS_MEMORY_ALLOCATE_FROM_CONTAINER: {
+            const uint32_t size = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t cid = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[6]);
+            if (size == 0) return CELL_EINVAL;
+            uint32_t aligned = 0;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                auto cit = mem_containers_.find(cid);
+                if (cit == mem_containers_.end()) return CELL_EINVAL;
+                if (size > cit->second) return CELL_ENOMEM;
+                aligned = (bump_alloc_ptr_ + 0xFFFFu) & ~0xFFFFu;
+                if (aligned + size > mem_size || aligned + size < aligned) return CELL_ENOMEM;
+                cit->second -= size;
                 allocations_[aligned] = size;
                 bump_alloc_ptr_ = aligned + size;
             }

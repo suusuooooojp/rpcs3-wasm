@@ -3755,6 +3755,35 @@ static void test_phase63_lv2_ppu_context_table() {
     CHECK(lv2.ThreadContextSwitchCount() == 1u, "P63 context switch counter incremented");
 }
 
+static void test_phase64_lv2_mmapper_and_container_alloc() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(2u * 1024u * 1024u, 0);
+    PpuState st{};
+    auto rd32 = [&](uint32_t a) {
+        return (uint32_t(mem[a]) << 24) | (uint32_t(mem[a+1]) << 16) | (uint32_t(mem[a+2]) << 8) | uint32_t(mem[a+3]);
+    };
+
+    st.gpr[3] = 0x100u; st.gpr[4] = 0x40000u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 324) == 0, "P64 create container");
+    const uint32_t cid = rd32(0x100u);
+
+    st.gpr[3] = 0x10000u; st.gpr[4] = cid; st.gpr[6] = 0x110u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 350) == 0, "P64 ALLOCATE_FROM_CONTAINER ok");
+    const uint32_t caddr = rd32(0x110u);
+    CHECK(caddr != 0u, "P64 container alloc returned non-zero addr");
+
+    st.gpr[3] = 0x120u; st.gpr[4] = cid;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 343) == 0 && rd32(0x120u) == 0x30000u,
+          "P64 container remaining size decremented");
+
+    st.gpr[3] = caddr;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 331) == 0, "P64 SYS_MMAPPER_FREE_ADDRESS ok");
+
+    st.gpr[3] = 0x80000u; st.gpr[4] = 1u; st.gpr[6] = 0x130u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 337) == 0 && rd32(0x130u) == 0x80000u,
+          "P64 SYS_MMAPPER_SEARCH_AND_MAP ok");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3828,6 +3857,7 @@ int main() {
     test_phase61_spu_audit_and_ops();
     test_phase62_spu_dma_list_stall_and_sndsig();
     test_phase63_lv2_ppu_context_table();
+    test_phase64_lv2_mmapper_and_container_alloc();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
