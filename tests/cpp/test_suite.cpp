@@ -3529,6 +3529,29 @@ static void test_phase57_hle_library_expansion() {
     CHECK(reg.RegisteredCount() >= 20u, "P57 core HLE registry has >= 20 functions");
 }
 
+static void test_phase58_rsx_texture_depth_blend() {
+    using namespace rpcs3_wasm::rsx;
+    RsxCommandProcessor cp;
+    RsxDrawCall captured{};
+    cp.SetDrawCallback([&](const RsxDrawCall& dc) { captured = dc; });
+    cp.ProcessMethod(NV4097_SET_DEPTH_TEST_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_DEPTH_FUNC, 0x0203u); // GL_LEQUAL
+    cp.ProcessMethod(NV4097_SET_BLEND_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_BLEND_FUNC_SFACTOR, 0x0302u); // GL_SRC_ALPHA
+    cp.ProcessMethod(NV4097_SET_BLEND_FUNC_DFACTOR, 0x0303u); // GL_ONE_MINUS_SRC_ALPHA
+    cp.ProcessMethod(NV4097_SET_BLEND_EQUATION, 0x800Au);     // GL_FUNC_SUBTRACT
+    cp.ProcessMethod(NV4097_SET_TEXTURE_OFFSET0, 0x00400000u);
+    cp.ProcessMethod(NV4097_SET_TEXTURE_FORMAT0, 0x85u);
+    cp.ProcessMethod(NV4097_DRAW_ARRAYS, (2u << 24) | 0u);
+
+    CHECK(captured.depth_test && captured.depth_func == 0x0203u, "P58 RSX depth_func propagated");
+    CHECK(captured.blend_enable && captured.blend_sfactor == 0x0302u &&
+              captured.blend_dfactor == 0x0303u && captured.blend_equation == 0x800Au,
+          "P58 RSX blend factors and equation propagated");
+    CHECK(captured.texture0_offset == 0x00400000u && captured.texture0_format == 0x85u,
+          "P58 RSX texture0 offset and format propagated");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3596,6 +3619,7 @@ int main() {
     test_phase55_vfs_dirs_and_savedata();
     test_phase56_prx_symbol_resolution();
     test_phase57_hle_library_expansion();
+    test_phase58_rsx_texture_depth_blend();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -20,6 +20,8 @@ inline constexpr uint32_t NV4097_SET_BLEND_EQUATION        = 0x0350;
 inline constexpr uint32_t NV4097_SET_DEPTH_TEST_ENABLE     = 0x0A74;
 inline constexpr uint32_t NV4097_SET_DEPTH_FUNC            = 0x0A6C;
 inline constexpr uint32_t NV4097_SET_DEPTH_MASK            = 0x0A70;
+inline constexpr uint32_t NV4097_SET_TEXTURE_OFFSET0       = 0x1A00;
+inline constexpr uint32_t NV4097_SET_TEXTURE_FORMAT0       = 0x1A04;
 inline constexpr uint32_t NV4097_SET_STENCIL_TEST_ENABLE   = 0x0360;
 inline constexpr uint32_t NV4097_SET_SCISSOR_HORIZONTAL    = 0x08C0;
 inline constexpr uint32_t NV4097_SET_SCISSOR_VERTICAL      = 0x08C4;
@@ -122,6 +124,12 @@ struct RsxDrawCall {
     uint32_t front_face = 0x0901u; // GL_CCW
     uint32_t color_mask = 0x01010101u;
     bool alpha_test_enable = false;
+    uint32_t depth_func = 0x0201u;     // GL_LESS
+    uint32_t blend_sfactor = 0x0001u;  // GL_ONE
+    uint32_t blend_dfactor = 0x0000u;  // GL_ZERO
+    uint32_t blend_equation = 0x8006u; // GL_FUNC_ADD
+    uint32_t texture0_offset = 0;
+    uint32_t texture0_format = 0;
     uint32_t vp_hash = 0;
     uint32_t fp_hash = 0;
 };

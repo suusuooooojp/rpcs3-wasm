@@ -115,6 +115,12 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.front_face = ReadRegister(NV4097_SET_FRONT_FACE) ? ReadRegister(NV4097_SET_FRONT_FACE) : 0x0901u;
             dc.color_mask = ReadRegister(NV4097_SET_COLOR_MASK) ? ReadRegister(NV4097_SET_COLOR_MASK) : 0x01010101u;
             dc.alpha_test_enable = ReadRegister(NV4097_SET_ALPHA_TEST_ENABLE) != 0;
+            dc.depth_func = ReadRegister(NV4097_SET_DEPTH_FUNC) ? ReadRegister(NV4097_SET_DEPTH_FUNC) : 0x0201u;
+            dc.blend_sfactor = ReadRegister(NV4097_SET_BLEND_FUNC_SFACTOR) ? ReadRegister(NV4097_SET_BLEND_FUNC_SFACTOR) : 0x0001u;
+            dc.blend_dfactor = ReadRegister(NV4097_SET_BLEND_FUNC_DFACTOR);
+            dc.blend_equation = ReadRegister(NV4097_SET_BLEND_EQUATION) ? ReadRegister(NV4097_SET_BLEND_EQUATION) : 0x8006u;
+            dc.texture0_offset = ReadRegister(NV4097_SET_TEXTURE_OFFSET0);
+            dc.texture0_format = ReadRegister(NV4097_SET_TEXTURE_FORMAT0);
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;
@@ -137,6 +143,12 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.front_face = ReadRegister(NV4097_SET_FRONT_FACE) ? ReadRegister(NV4097_SET_FRONT_FACE) : 0x0901u;
             dc.color_mask = ReadRegister(NV4097_SET_COLOR_MASK) ? ReadRegister(NV4097_SET_COLOR_MASK) : 0x01010101u;
             dc.alpha_test_enable = ReadRegister(NV4097_SET_ALPHA_TEST_ENABLE) != 0;
+            dc.depth_func = ReadRegister(NV4097_SET_DEPTH_FUNC) ? ReadRegister(NV4097_SET_DEPTH_FUNC) : 0x0201u;
+            dc.blend_sfactor = ReadRegister(NV4097_SET_BLEND_FUNC_SFACTOR) ? ReadRegister(NV4097_SET_BLEND_FUNC_SFACTOR) : 0x0001u;
+            dc.blend_dfactor = ReadRegister(NV4097_SET_BLEND_FUNC_DFACTOR);
+            dc.blend_equation = ReadRegister(NV4097_SET_BLEND_EQUATION) ? ReadRegister(NV4097_SET_BLEND_EQUATION) : 0x8006u;
+            dc.texture0_offset = ReadRegister(NV4097_SET_TEXTURE_OFFSET0);
+            dc.texture0_format = ReadRegister(NV4097_SET_TEXTURE_FORMAT0);
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;
