@@ -1,3 +1,4 @@
+#include <atomic>
 #include "cpu/spu_interpreter.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
@@ -289,6 +290,13 @@ bool SpuInterpreter::ExecuteMfcDma(const MfcCommand& cmd) {
         return true;
     }
 
+    // Ordering/sync commands complete synchronously without touching memory.
+    if (cmd.cmd == MFC_BARRIER_CMD || cmd.cmd == MFC_EIEIO_CMD || cmd.cmd == MFC_SYNC_CMD) {
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        state_.mfc_tag_status |= (1u << (cmd.tag & 31u));
+        return true;
+    }
+
     if (!main_mem_ || cmd.size == 0) {
         state_.stop_reason = SpuStopReason::DmaFault;
         return false;
@@ -303,10 +311,13 @@ bool SpuInterpreter::ExecuteMfcDma(const MfcCommand& cmd) {
     }
 
     const uint32_t lsa = cmd.lsa & kSpuLsMask;
-    if (cmd.cmd == MFC_GET_CMD) {
+    if (cmd.cmd == MFC_GET_CMD || cmd.cmd == MFC_GETB_CMD || cmd.cmd == MFC_GETF_CMD) {
+        if (cmd.cmd != MFC_GET_CMD) std::atomic_thread_fence(std::memory_order_acquire);
         std::memcpy(local_store_.data() + lsa, main_mem_ + cmd.ea_low, cmd.size);
-    } else if (cmd.cmd == MFC_PUT_CMD) {
+    } else if (cmd.cmd == MFC_PUT_CMD || cmd.cmd == MFC_PUTB_CMD || cmd.cmd == MFC_PUTF_CMD ||
+               cmd.cmd == MFC_PUTR_CMD || cmd.cmd == MFC_PUTRB_CMD || cmd.cmd == MFC_PUTRF_CMD) {
         std::memcpy(main_mem_ + cmd.ea_low, local_store_.data() + lsa, cmd.size);
+        if (cmd.cmd != MFC_PUT_CMD) std::atomic_thread_fence(std::memory_order_release);
     } else {
         state_.stop_reason = SpuStopReason::DmaFault;
         return false;

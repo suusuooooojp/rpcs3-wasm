@@ -13,15 +13,25 @@ inline constexpr uint32_t kSpuLsMask = kSpuLocalStoreSize - 1u;
 
 // MFC DMA Command codes matching Cell BE / RPCS3 MFC.h
 inline constexpr uint32_t MFC_PUT_CMD      = 0x20u;
+inline constexpr uint32_t MFC_PUTB_CMD     = 0x21u;
+inline constexpr uint32_t MFC_PUTF_CMD     = 0x22u;
 inline constexpr uint32_t MFC_PUTL_CMD     = 0x24u;
 inline constexpr uint32_t MFC_PUTLB_CMD    = 0x25u;
 inline constexpr uint32_t MFC_PUTLF_CMD    = 0x26u;
+inline constexpr uint32_t MFC_PUTR_CMD     = 0x30u;
+inline constexpr uint32_t MFC_PUTRB_CMD    = 0x31u;
+inline constexpr uint32_t MFC_PUTRF_CMD    = 0x32u;
 inline constexpr uint32_t MFC_GET_CMD      = 0x40u;
+inline constexpr uint32_t MFC_GETB_CMD     = 0x41u;
+inline constexpr uint32_t MFC_GETF_CMD     = 0x42u;
 inline constexpr uint32_t MFC_GETL_CMD     = 0x44u;
 inline constexpr uint32_t MFC_GETLB_CMD    = 0x45u;
 inline constexpr uint32_t MFC_GETLF_CMD    = 0x46u;
 inline constexpr uint32_t MFC_PUTLLUC_CMD  = 0xB0u;
 inline constexpr uint32_t MFC_PUTLLC_CMD   = 0xB4u;
+inline constexpr uint32_t MFC_BARRIER_CMD  = 0xC0u;
+inline constexpr uint32_t MFC_EIEIO_CMD    = 0xC8u;
+inline constexpr uint32_t MFC_SYNC_CMD     = 0xCCu;
 inline constexpr uint32_t MFC_GETLLAR_CMD  = 0xD0u;
 
 // MFC atomic status codes (rpcs3/Emu/Cell/MFC.h)

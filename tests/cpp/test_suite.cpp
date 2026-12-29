@@ -3389,6 +3389,36 @@ static void test_phase52_ppu_context_switch() {
     CHECK(ctx_b.gpr[3] == 0xCAFEBABE00000002ULL, "P52 SwitchContext saves modified Thread B GPR");
 }
 
+static void test_phase53_spu_mfc_dma_expansion() {
+    SpuInterpreter spu;
+    spu.Reset();
+    std::vector<uint8_t> mem(4096, 0);
+    spu.AttachMainMemory(mem.data(), static_cast<uint32_t>(mem.size()));
+
+    // Write pattern to main mem, pull via MFC_GETB, verify in LS
+    mem[0x100] = 0xAAu; mem[0x101] = 0x55u; mem[0x102] = 0xDEu; mem[0x103] = 0xADu;
+    MfcCommand getb{0x200u, 0x100u, 0u, 16u, 3u, MFC_GETB_CMD};
+    CHECK(spu.ExecuteMfcDma(getb) && (spu.State().mfc_tag_status & (1u << 3u)) != 0u,
+          "P53 MFC_GETB transfers and sets tag bit");
+    CHECK(spu.LocalStore()[0x200] == 0xAAu && spu.LocalStore()[0x203] == 0xADu,
+          "P53 MFC_GETB copies bytes into LS");
+
+    // Push back via MFC_PUTRF to another main mem offset
+    MfcCommand putrf{0x200u, 0x300u, 0u, 16u, 4u, MFC_PUTRF_CMD};
+    CHECK(spu.ExecuteMfcDma(putrf) && mem[0x300] == 0xAAu && mem[0x303] == 0xADu,
+          "P53 MFC_PUTRF copies LS back to main memory");
+
+    // Barrier / EIEIO / SYNC succeed with size=0 and set tag status
+    MfcCommand bar{0u, 0u, 0u, 0u, 5u, MFC_BARRIER_CMD};
+    MfcCommand eie{0u, 0u, 0u, 0u, 6u, MFC_EIEIO_CMD};
+    MfcCommand syn{0u, 0u, 0u, 0u, 7u, MFC_SYNC_CMD};
+    CHECK(spu.ExecuteMfcDma(bar) && spu.ExecuteMfcDma(eie) && spu.ExecuteMfcDma(syn),
+          "P53 MFC_BARRIER/EIEIO/SYNC succeed without touching memory");
+    CHECK((spu.State().mfc_tag_status & ((1u << 5u) | (1u << 6u) | (1u << 7u))) ==
+              ((1u << 5u) | (1u << 6u) | (1u << 7u)),
+          "P53 MFC ordering commands set tag status bits");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3451,6 +3481,7 @@ int main() {
     test_phase49_perf_and_cache_tuning();
     test_phase51_spu_op11_complete();
     test_phase52_ppu_context_switch();
+    test_phase53_spu_mfc_dma_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
