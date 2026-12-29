@@ -289,7 +289,83 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
         }
         case 10u:   vmx_add_f32(vd, va, vb); return true; // VADDFP
         case 74u:   vmx_sub_f32(vd, va, vb); return true; // VSUBFP
-        case 128u:  vmx_add_s32(vd, va, vb); return true; // VADDSWS
+        case 128u:  vmx_add_s32(vd, va, vb); return true; // VADDUWM (0x80, wrapping u32 add)
+        case 512u: { // VADDUBS (0x200, saturating u8 add)
+            for (int i = 0; i < 16; ++i) {
+                const uint32_t sum = static_cast<uint32_t>(va.u8[i]) + vb.u8[i];
+                if (sum > 0xFFu) { vd.u8[i] = 0xFFu; state_.vscr |= 1u; }
+                else { vd.u8[i] = static_cast<uint8_t>(sum); }
+            }
+            return true;
+        }
+        case 576u: { // VADDUHS (0x240, saturating u16 add)
+            for (int i = 0; i < 8; ++i) {
+                const uint32_t sum = static_cast<uint32_t>(va.u16[i]) + vb.u16[i];
+                if (sum > 0xFFFFu) { vd.u16[i] = 0xFFFFu; state_.vscr |= 1u; }
+                else { vd.u16[i] = static_cast<uint16_t>(sum); }
+            }
+            return true;
+        }
+        case 640u: { // VADDUWS (0x280, saturating u32 add)
+            for (int i = 0; i < 4; ++i) {
+                const uint64_t sum = static_cast<uint64_t>(va.u32[i]) + vb.u32[i];
+                if (sum > 0xFFFFFFFFull) { vd.u32[i] = 0xFFFFFFFFu; state_.vscr |= 1u; }
+                else { vd.u32[i] = static_cast<uint32_t>(sum); }
+            }
+            return true;
+        }
+        case 768u: { // VADDSBS (0x300, saturating s8 add)
+            for (int i = 0; i < 16; ++i) {
+                const int32_t sum = static_cast<int32_t>(static_cast<int8_t>(va.u8[i])) + static_cast<int8_t>(vb.u8[i]);
+                if (sum > 127) { vd.u8[i] = 0x7Fu; state_.vscr |= 1u; }
+                else if (sum < -128) { vd.u8[i] = 0x80u; state_.vscr |= 1u; }
+                else { vd.u8[i] = static_cast<uint8_t>(static_cast<int8_t>(sum)); }
+            }
+            return true;
+        }
+        case 832u: { // VADDSHS (0x340, saturating s16 add)
+            for (int i = 0; i < 8; ++i) {
+                const int32_t sum = static_cast<int32_t>(static_cast<int16_t>(va.u16[i])) + static_cast<int16_t>(vb.u16[i]);
+                if (sum > 32767) { vd.u16[i] = 0x7FFFu; state_.vscr |= 1u; }
+                else if (sum < -32768) { vd.u16[i] = 0x8000u; state_.vscr |= 1u; }
+                else { vd.u16[i] = static_cast<uint16_t>(static_cast<int16_t>(sum)); }
+            }
+            return true;
+        }
+        case 896u: { // VADDSWS (0x380, saturating s32 add)
+            for (int i = 0; i < 4; ++i) {
+                const int64_t sum = static_cast<int64_t>(static_cast<int32_t>(va.u32[i])) + static_cast<int32_t>(vb.u32[i]);
+                if (sum > INT32_MAX) { vd.u32[i] = static_cast<uint32_t>(INT32_MAX); state_.vscr |= 1u; }
+                else if (sum < INT32_MIN) { vd.u32[i] = static_cast<uint32_t>(INT32_MIN); state_.vscr |= 1u; }
+                else { vd.u32[i] = static_cast<uint32_t>(static_cast<int32_t>(sum)); }
+            }
+            return true;
+        }
+        case 1540u: { // MFVSCR (0x604)
+            vd.u64[0] = state_.vscr & 0x00010001u;
+            vd.u64[1] = 0u;
+            return true;
+        }
+        case 1604u: { // MTVSCR (0x644)
+            state_.vscr = vb.u32[0] & 0x00010001u;
+            return true;
+        }
+        case 1664u: { // VSUBUWS (0x680, saturating u32 sub)
+            for (int i = 0; i < 4; ++i) {
+                if (va.u32[i] < vb.u32[i]) { vd.u32[i] = 0u; state_.vscr |= 1u; }
+                else { vd.u32[i] = va.u32[i] - vb.u32[i]; }
+            }
+            return true;
+        }
+        case 1920u: { // VSUBSWS (0x780, saturating s32 sub)
+            for (int i = 0; i < 4; ++i) {
+                const int64_t diff = static_cast<int64_t>(static_cast<int32_t>(va.u32[i])) - static_cast<int32_t>(vb.u32[i]);
+                if (diff > INT32_MAX) { vd.u32[i] = static_cast<uint32_t>(INT32_MAX); state_.vscr |= 1u; }
+                else if (diff < INT32_MIN) { vd.u32[i] = static_cast<uint32_t>(INT32_MIN); state_.vscr |= 1u; }
+                else { vd.u32[i] = static_cast<uint32_t>(static_cast<int32_t>(diff)); }
+            }
+            return true;
+        }
         case 388u: { // VSLW
             for (int i = 0; i < 4; ++i) vd.u32[i] = va.u32[i] << (vb.u32[i] & 31u);
             return true;

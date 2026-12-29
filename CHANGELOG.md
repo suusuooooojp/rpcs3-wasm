@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.26.0-wasm] — 2026-12-29
+### Fixed & Added
+- **PPU VMX/Altivec `VSCR[SAT]` & Opcode Fix (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Verified against pinned upstream `RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b` `PPUOpcodes.h`: corrected `0x80` (`128`) label to `VADDUWM` (wrapping u32 add).
+  - Implemented saturating VMX ops updating `VSCR[SAT]` (bit 0): `VADDUBS` (`0x200`), `VADDUHS` (`0x240`), `VADDUWS` (`0x280`), `VADDSBS` (`0x300`), `VADDSHS` (`0x340`), `VADDSWS` (`0x380`), `VSUBUWS` (`0x680`), `VSUBSWS` (`0x780`), plus `MFVSCR` (`0x604`) and `MTVSCR` (`0x644`).
+- **SPU `op8` RI10 Immediate Compare & Halt Ops (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified exact encodings in upstream `SPUOpcodes.h` and added `CGTHI` (`0x4D`), `CGTBI` (`0x4E`), `HGTI` (`0x4F`), `CLGTHI` (`0x5D`), `CLGTBI` (`0x5E`), `HLGTI` (`0x5F`), `CEQHI` (`0x7D`), `CEQBI` (`0x7E`), and `HEQI` (`0x7F`).
+- **Real Chrome 159 Direct Pipeline E2E (`tests/e2e/browser_cdp_e2e.mjs`)**:
+  - Piped WASM `RsxCommandProcessor` clear color (`0x1D90`, `0xFF336699`) directly into a live WebGPU render pass and verified exact GPU pixel readback `[51,102,153,255]`.
+  - Streamed real PCM pulled from WASM `AudioBridge` (`8192` frames) directly into a live `AudioWorkletNode` → `AnalyserNode` graph (`peak=0.250`, underrun/overrun counters monitored).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase26_vmx_vscr_and_spu_ri10()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.26.0-wasm`.
+- **Verification**: **465 ST / 472 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.25.0-wasm] — 2026-12-29
 ### Added
 - **Upstream-Verified SPU Halfword/Algebraic Rotate & Shift Ops (`wasm/cpu/spu_interpreter.cpp`)**:

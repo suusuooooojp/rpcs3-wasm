@@ -397,6 +397,45 @@ bool SpuInterpreter::Step() {
     } else if (op8 == 0x5Cu) { // CLGTI
         const uint32_t imm = static_cast<uint32_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
         for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = (state_.gpr[ra].u32[i] > imm) ? 0xFFFFFFFFu : 0u;
+    } else if (op8 == 0x4Du) { // CGTHI
+        const int16_t imm = static_cast<int16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = (static_cast<int16_t>(state_.gpr[ra].u16[i]) > imm) ? 0xFFFFu : 0u;
+    } else if (op8 == 0x4Eu) { // CGTBI
+        const int8_t imm = static_cast<int8_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 16; ++i) state_.gpr[rt].u8[i] = (static_cast<int8_t>(state_.gpr[ra].u8[i]) > imm) ? 0xFFu : 0u;
+    } else if (op8 == 0x4Fu) { // HGTI
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
+        if (static_cast<int32_t>(state_.gpr[ra].u32[0]) > imm) {
+            state_.stop_reason = SpuStopReason::StopSignal;
+            state_.stop_code = 0x3FFF;
+            return false;
+        }
+    } else if (op8 == 0x5Du) { // CLGTHI
+        const uint16_t imm = static_cast<uint16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = (state_.gpr[ra].u16[i] > imm) ? 0xFFFFu : 0u;
+    } else if (op8 == 0x5Eu) { // CLGTBI
+        const uint8_t imm = static_cast<uint8_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 16; ++i) state_.gpr[rt].u8[i] = (state_.gpr[ra].u8[i] > imm) ? 0xFFu : 0u;
+    } else if (op8 == 0x5Fu) { // HLGTI
+        const uint32_t imm = static_cast<uint32_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        if (state_.gpr[ra].u32[0] > imm) {
+            state_.stop_reason = SpuStopReason::StopSignal;
+            state_.stop_code = 0x3FFF;
+            return false;
+        }
+    } else if (op8 == 0x7Du) { // CEQHI
+        const int16_t imm = static_cast<int16_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = (static_cast<int16_t>(state_.gpr[ra].u16[i]) == imm) ? 0xFFFFu : 0u;
+    } else if (op8 == 0x7Eu) { // CEQBI
+        const int8_t imm = static_cast<int8_t>(sign_extend((raw >> 14) & 0x3FFu, 10));
+        for (int i = 0; i < 16; ++i) state_.gpr[rt].u8[i] = (static_cast<int8_t>(state_.gpr[ra].u8[i]) == imm) ? 0xFFu : 0u;
+    } else if (op8 == 0x7Fu) { // HEQI
+        const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
+        if (static_cast<int32_t>(state_.gpr[ra].u32[0]) == imm) {
+            state_.stop_reason = SpuStopReason::StopSignal;
+            state_.stop_code = 0x3FFF;
+            return false;
+        }
     } else if (op8 == 0x34u) { // LQD
         const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10) << 4;
         const uint32_t addr = (state_.gpr[ra].u32[0] + static_cast<uint32_t>(imm)) & (kSpuLsMask & ~0xFu);

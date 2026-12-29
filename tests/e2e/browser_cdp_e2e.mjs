@@ -369,25 +369,84 @@ async function main() {
                 const r3 = Number(mod._rpcs3_wasm_ppu_get_gpr(3));
                 const tty = mod.UTF8ToString(mod._rpcs3_wasm_get_tty());
 
-                // C. RSX NV4097_SET_COLOR_CLEAR_VALUE (0x1D90 -> ARGB 0xFF336699)
+                // C. RSX NV4097_SET_COLOR_CLEAR_VALUE (0x1D90 -> ARGB 0xFF336699) -> direct WebGPU clear pass + pixel readback
                 mod._rpcs3_wasm_rsx_submit_cmd(0x1D90, 0xFF336699);
                 const ccPtr = mod._malloc(16);
                 mod._rpcs3_wasm_rsx_get_clear_color(ccPtr);
                 const cc = Array.from(new Float32Array(mod.HEAPU8.buffer, ccPtr, 4));
                 mod._free(ccPtr);
 
-                // D. WASM AudioBridge 440Hz tone pull
+                let rsxGpuPixel = null;
+                let rsxGpuMatch = false;
+                if (navigator.gpu) {
+                    const adapter = await navigator.gpu.requestAdapter();
+                    const device = await adapter.requestDevice();
+                    const tex = device.createTexture({
+                        size: [16, 16],
+                        format: 'rgba8unorm',
+                        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+                    });
+                    const enc = device.createCommandEncoder();
+                    const pass = enc.beginRenderPass({
+                        colorAttachments: [{
+                            view: tex.createView(),
+                            loadOp: 'clear',
+                            storeOp: 'store',
+                            clearValue: { r: cc[0], g: cc[1], b: cc[2], a: cc[3] },
+                        }],
+                    });
+                    pass.end();
+                    const rb = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+                    enc.copyTextureToBuffer({ texture: tex, origin: { x: 8, y: 8 } }, { buffer: rb, bytesPerRow: 256 }, { width: 1, height: 1 });
+                    device.queue.submit([enc.finish()]);
+                    await rb.mapAsync(GPUMapMode.READ);
+                    rsxGpuPixel = Array.from(new Uint8Array(rb.getMappedRange()).slice(0, 4));
+                    rb.unmap();
+                    rb.destroy();
+                    tex.destroy();
+                    rsxGpuMatch = Math.abs(rsxGpuPixel[0] - 0x33) <= 2 && Math.abs(rsxGpuPixel[1] - 0x66) <= 2 && Math.abs(rsxGpuPixel[2] - 0x99) <= 2;
+                }
+
+                // D. WASM AudioBridge 440Hz tone pull -> live AudioWorkletNode -> AnalyserNode
                 const pushed = mod._rpcs3_wasm_push_test_tone(440.0, 24000);
                 const audioPtr = mod._malloc(24000 * 2 * 4);
                 const pulled = mod._rpcs3_wasm_pull_audio(audioPtr, 24000);
-                const firstSamples = Array.from(new Float32Array(mod.HEAPU8.buffer, audioPtr, 64));
+                const pcmCopy = new Float32Array(pulled * 2);
+                pcmCopy.set(new Float32Array(mod.HEAPU8.buffer, audioPtr, pulled * 2));
                 mod._free(audioPtr);
-                const maxWasmAudio = Math.max(...firstSamples.map(Math.abs));
+                const maxWasmAudio = Math.max(...Array.from(pcmCopy.subarray(0, 64)).map(Math.abs));
+                const audioUnderruns = mod._rpcs3_wasm_get_audio_underruns ? Number(mod._rpcs3_wasm_get_audio_underruns()) : 0;
+                const audioOverruns = mod._rpcs3_wasm_get_audio_overruns ? Number(mod._rpcs3_wasm_get_audio_overruns()) : 0;
+
+                let bridgeWorkletPeak = 0;
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx && pulled > 0) {
+                    const ctx = new AudioCtx({ sampleRate: 48000 });
+                    await ctx.audioWorklet.addModule('js/audio_worklet_processor.js');
+                    const node = new AudioWorkletNode(ctx, 'rpcs3-audio-processor', {
+                        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+                    });
+                    const analyser = ctx.createAnalyser();
+                    analyser.fftSize = 1024;
+                    node.connect(analyser);
+                    analyser.connect(ctx.destination);
+                    node.port.postMessage({ type: 'samples', samples: pcmCopy });
+                    await ctx.resume();
+                    const td = new Float32Array(analyser.fftSize);
+                    for (let i = 0; i < 10; i++) {
+                        await new Promise(r => setTimeout(r, 30));
+                        analyser.getFloatTimeDomainData(td);
+                        for (let j = 0; j < td.length; j++) bridgeWorkletPeak = Math.max(bridgeWorkletPeak, Math.abs(td[j]));
+                    }
+                    await ctx.close();
+                }
 
                 return {
                     initRc, ver, selfRc, elfRc, steps, r3, tty,
                     rsxClearOk: Math.abs(cc[0] - 0x33/255) < 0.01 && Math.abs(cc[1] - 0x66/255) < 0.01 && Math.abs(cc[2] - 0x99/255) < 0.01,
+                    rsxGpuPixel, rsxGpuMatch,
                     audioOk: pushed > 0 && pulled > 0 && maxWasmAudio > 0.05,
+                    bridgeWorkletPeak, audioUnderruns, audioOverruns,
                     pushed, pulled, maxWasmAudio,
                 };
             } catch (e) {
@@ -399,8 +458,10 @@ async function main() {
         check(wasmBootResult.selfRc === -2, `Encrypted SCE\\0 rejected with -2 inside Chrome (no DRM bypass)`);
         check(wasmBootResult.elfRc === 0 && wasmBootResult.steps === 9 && wasmBootResult.r3 === 0 && wasmBootResult.tty === 'HELLO PS3-WASM\n',
             `Real PPC64 ELF64 booted inside Chrome (steps=${wasmBootResult.steps}, r3=${wasmBootResult.r3}, tty=${JSON.stringify(wasmBootResult.tty)})`);
-        check(wasmBootResult.rsxClearOk === true, 'WASM RSX NV4097_SET_COLOR_CLEAR_VALUE round-trip inside Chrome');
-        check(wasmBootResult.audioOk === true, `WASM AudioBridge 440Hz PCM pulled inside Chrome (frames=${wasmBootResult.pulled}, peak=${wasmBootResult.maxWasmAudio?.toFixed(3)})`);
+        check(wasmBootResult.rsxClearOk === true && wasmBootResult.rsxGpuMatch === true,
+            `WASM RSX -> WebGPU clear color pixel verified (${JSON.stringify(wasmBootResult.rsxGpuPixel)})`);
+        check(wasmBootResult.audioOk === true && wasmBootResult.bridgeWorkletPeak > 0.05,
+            `WASM AudioBridge -> AudioWorklet live stream verified (frames=${wasmBootResult.pulled}, peak=${wasmBootResult.bridgeWorkletPeak?.toFixed(3)}, underruns=${wasmBootResult.audioUnderruns})`);
 
         // 4. AudioWorklet live 440Hz PCM output verification via AnalyserNode
         const audioResult = await cdp.eval(`(async () => {

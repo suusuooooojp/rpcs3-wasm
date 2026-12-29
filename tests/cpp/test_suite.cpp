@@ -2169,6 +2169,81 @@ static void test_phase25_spu_rot_shift_halfword_and_stopd() {
     CHECK(!spu.Step() && s.stop_reason == SpuStopReason::StopSignal, "P25 SPU STOPD halts cleanly");
 }
 
+static void test_phase26_vmx_vscr_and_spu_ri10() {
+    // 1. PPU VMX/Altivec saturation + VSCR[SAT] + MFVSCR/MTVSCR
+    {
+        PpuInterpreter ppu(0x10000);
+        auto& s = ppu.State();
+        auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+            return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+        };
+        s.vscr = 0u;
+        s.vr[1].u8[0] = 200u; s.vr[2].u8[0] = 100u; // u8 overflow -> 255
+        s.vr[1].u16[0] = 60000u; s.vr[2].u16[0] = 10000u; // u16 overflow -> 65535
+        s.vr[1].u32[0] = 0xFFFFFFFFu; s.vr[2].u32[0] = 10u; // u32 wrap / sat
+        s.vr[3].u32[0] = 0x7FFFFFFFu; s.vr[4].u32[0] = 1u;  // s32 overflow -> INT32_MAX
+        s.vr[5].u32[0] = 0u; // for MTVSCR clear
+
+        const uint32_t prog[] = {
+            vmx(10, 1, 2, 128u),   // VADDUWM (0x80) -> wraps to 9, SAT unchanged (0)
+            vmx(11, 0, 0, 1540u),  // MFVSCR -> 0
+            vmx(12, 1, 2, 512u),   // VADDUBS -> 255, SAT=1
+            vmx(13, 1, 2, 640u),   // VADDUWS -> 0xFFFFFFFF, SAT=1
+            vmx(14, 3, 4, 896u),   // VADDSWS -> 0x7FFFFFFF, SAT=1
+            vmx(15, 0, 0, 1540u),  // MFVSCR -> 1
+            vmx(0, 0, 5, 1604u),   // MTVSCR 0 -> clears SAT
+            vmx(16, 4, 3, 1664u),  // VSUBUWS (1 - INT32_MAX) -> 0, SAT=1
+            vmx(17, 0, 0, 1540u),  // MFVSCR -> 1
+        };
+        uint32_t pc = 0x1000u;
+        for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+        s.cia = 0x1000u;
+        for (int i = 0; i < 9; ++i) CHECK(ppu.Step(), "P26 VMX step succeeds");
+        CHECK(s.vr[10].u32[0] == 9u, "P26 VADDUWM (0x80) wraps modulo 2^32");
+        CHECK(s.vr[11].u32[0] == 0u, "P26 MFVSCR reads 0 before saturation");
+        CHECK(s.vr[12].u8[0] == 255u, "P26 VADDUBS saturates u8 to 255");
+        CHECK(s.vr[13].u32[0] == 0xFFFFFFFFu, "P26 VADDUWS saturates u32");
+        CHECK(s.vr[14].u32[0] == 0x7FFFFFFFu, "P26 VADDSWS saturates s32");
+        CHECK((s.vr[15].u32[0] & 1u) == 1u, "P26 MFVSCR sees SAT=1");
+        CHECK(s.vr[16].u32[0] == 0u, "P26 VSUBUWS saturates underflow to 0");
+        CHECK((s.vr[17].u32[0] & 1u) == 1u, "P26 VSUBUWS sets VSCR[SAT] after MTVSCR clear");
+    }
+
+    // 2. SPU op8 RI10 immediate compare & halt ops
+    {
+        SpuInterpreter spu;
+        auto& s = spu.State();
+        auto spu_ri10 = [](uint32_t op8, int32_t si10, uint32_t ra, uint32_t rt) -> uint32_t {
+            return (op8 << 24) | ((static_cast<uint32_t>(si10) & 0x3FFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+        };
+        s.gpr[1].u16[0] = static_cast<uint16_t>(-1); // 0xFFFF
+        s.gpr[1].u8[0]  = static_cast<uint8_t>(-1);  // 0xFF
+        s.gpr[2].u32[0] = 5u;
+
+        const uint32_t prog[] = {
+            spu_ri10(0x4Du, -2, 1, 10), // CGTHI  r10, r1, -2  (-1 > -2 -> 0xFFFF)
+            spu_ri10(0x4Eu, -2, 1, 11), // CGTBI  r11, r1, -2  (-1 > -2 -> 0xFF)
+            spu_ri10(0x5Du, 10, 1, 12), // CLGTHI r12, r1, 10  (0xFFFF > 10 -> 0xFFFF)
+            spu_ri10(0x5Eu, 10, 1, 13), // CLGTBI r13, r1, 10  (0xFF > 10 -> 0xFF)
+            spu_ri10(0x7Du, -1, 1, 14), // CEQHI  r14, r1, -1  (-1 == -1 -> 0xFFFF)
+            spu_ri10(0x7Eu, -1, 1, 15), // CEQBI  r15, r1, -1  (-1 == -1 -> 0xFF)
+            spu_ri10(0x4Fu, 10, 2, 0),  // HGTI   r2, 10       (5 > 10 -> false)
+            spu_ri10(0x5Fu, 10, 2, 0),  // HLGTI  r2, 10       (5 > 10 -> false)
+            spu_ri10(0x7Fu, 5,  2, 0),  // HEQI   r2, 5        (5 == 5 -> HALTS!)
+        };
+        uint32_t pc = 0x00;
+        for (uint32_t insn : prog) { spu.WriteLsBe32(pc, insn); pc += 4; }
+        for (int i = 0; i < 8; ++i) CHECK(spu.Step(), "P26 SPU RI10 non-halting step succeeds");
+        CHECK(s.gpr[10].u16[0] == 0xFFFFu, "P26 SPU CGTHI signed compare");
+        CHECK(s.gpr[11].u8[0] == 0xFFu, "P26 SPU CGTBI signed compare");
+        CHECK(s.gpr[12].u16[0] == 0xFFFFu, "P26 SPU CLGTHI unsigned compare");
+        CHECK(s.gpr[13].u8[0] == 0xFFu, "P26 SPU CLGTBI unsigned compare");
+        CHECK(s.gpr[14].u16[0] == 0xFFFFu, "P26 SPU CEQHI equal halfword");
+        CHECK(s.gpr[15].u8[0] == 0xFFu, "P26 SPU CEQBI equal byte");
+        CHECK(!spu.Step() && s.stop_reason == SpuStopReason::StopSignal, "P26 SPU HEQI halts when equal");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2205,6 +2280,7 @@ int main() {
     test_phase22_spu_control_word_masks();
     test_phase23_cache_msr_and_spu_sync_halt();
     test_phase25_spu_rot_shift_halfword_and_stopd();
+    test_phase26_vmx_vscr_and_spu_ri10();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

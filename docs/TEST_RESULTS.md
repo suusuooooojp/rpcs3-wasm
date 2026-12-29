@@ -1,7 +1,7 @@
 # Test & Benchmark Results
 
 Date: 2026-12-29  
-Version: `0.25.0-wasm`  
+Version: `0.26.0-wasm`  
 Upstream RPCS3 Commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`  
 Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chrome `159.0.8154.112` (Vulkan SwiftShader)
 
@@ -9,10 +9,10 @@ Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chro
 
 | Suite | Mode | Result | Evidence |
 | --- | --- | --- | --- |
-| C++ WASM Unit Tests | Single-Thread + SIMD128 | **433 passed, 0 failed** (incl. P25 SPU `ROTMA`/`ROTMAI`/`ROTH`/`ROTHI`/`ROTHM`/`ROTHMI`/`ROTMAH`/`ROTMAHI`/`SHLH`/`SHLHI`/`STOPD`) | `node build-wasm/rpcs3_wasm_tests.js` |
-| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **440 passed, 0 failed** (incl. P25..P13 integration + concurrent PPU/SPU workers) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
+| C++ WASM Unit Tests | Single-Thread + SIMD128 | **465 passed, 0 failed** (incl. P26 VMX `VSCR[SAT]`/`MFVSCR`/`MTVSCR` & SPU RI10 `CGTHI`..`HEQI`) | `node build-wasm/rpcs3_wasm_tests.js` |
+| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **472 passed, 0 failed** (incl. P26..P13 integration + concurrent PPU/SPU workers) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
 | JS Runtime & WASM Load Tests | Node.js ESM | **51 passed, 0 failed** (incl. PRX/HLE exports & encrypted SPRX rejection, 440Hz PCM round-trip) | `node tests/js/browser_runtime.test.mjs` |
-| **Real Browser CDP E2E** | **Chrome 159 (SwiftShader Vulkan + WebGpuRenderer + WASM Homebrew ELF64 + AudioWorklet)** | **17 passed, 0 failed, 0 warnings** (`selfRc=-2`, `elfRc=0`, `steps=9`, `r3=0`, `tty="HELLO PS3-WASM\n"`, `rsxClearOk=true`, `AudioBridge` 440Hz `frames=8192`, `peak=0.250`, `WebGpuRenderer.renderDraws()` ok, `AudioWorklet` `peak=0.500`, `rms=0.355`) | `node tests/e2e/browser_cdp_e2e.mjs` + `docs/screenshots/e2e_webgpu_canvas.png` |
+| **Real Browser CDP E2E** | **Chrome 159 (SwiftShader Vulkan + WASM RSX→WebGPU + AudioBridge→AudioWorklet)** | **17 passed, 0 failed, 0 warnings** (`rsxGpuPixel=[51,102,153,255]`, `AudioBridge→AudioWorklet peak=0.250`, `selfRc=-2`, `elfRc=0`, `steps=9`, `r3=0`, `tty="HELLO PS3-WASM\n"`) | `node tests/e2e/browser_cdp_e2e.mjs` + `docs/screenshots/e2e_webgpu_canvas.png` |
 
 ## CPU Interpreter Benchmarks (WASM `-O3 -msimd128`, 1,000,000 instructions)
 
