@@ -541,12 +541,52 @@ bool SpuInterpreter::Step() {
         const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10) << 4;
         const uint32_t addr = (state_.gpr[ra].u32[0] + static_cast<uint32_t>(imm)) & (kSpuLsMask & ~0xFu);
         spu_write_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+    } else if (op8 == 0x75u) { // MPYUI rt, ra, i10 (unsigned 16x16->32)
+        const uint32_t imm = static_cast<uint32_t>(sign_extend((raw >> 14) & 0x3FFu, 10)) & 0xFFFFu;
+        for (int i = 0; i < 4; ++i) {
+            state_.gpr[rt].u32[i] = (state_.gpr[ra].u32[i] & 0xFFFFu) * imm;
+        }
+    } else if (op9 == 0x41u) { // STQA rt, i16
+        const uint32_t addr = (((raw >> 7) & 0xFFFFu) << 2) & (kSpuLsMask & ~0xFu);
+        spu_write_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+    } else if (op9 == 0x44u) { // BRHZ rt, i16
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        if (state_.gpr[rt].u16[1] == 0u) state_.npc = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~3u);
+    } else if (op9 == 0x46u) { // BRHNZ rt, i16
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        if (state_.gpr[rt].u16[1] != 0u) state_.npc = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~3u);
+    } else if (op9 == 0x47u) { // STQR rt, i16
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        const uint32_t addr = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~0xFu);
+        spu_write_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+    } else if (op9 == 0x61u) { // LQA rt, i16
+        const uint32_t addr = (((raw >> 7) & 0xFFFFu) << 2) & (kSpuLsMask & ~0xFu);
+        spu_read_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+    } else if (op9 == 0x62u) { // BRASL rt, i16
+        const uint32_t target = (((raw >> 7) & 0xFFFFu) << 2) & (kSpuLsMask & ~3u);
+        state_.gpr[rt].u32[0] = (pc + 4u) & kSpuLsMask;
+        state_.gpr[rt].u32[1] = 0u;
+        state_.gpr[rt].u32[2] = 0u;
+        state_.gpr[rt].u32[3] = 0u;
+        state_.npc = target;
+    } else if (op9 == 0x65u) { // FSMBI rt, i16 (Form Select Mask for Bytes Immediate)
+        const uint32_t mask = (raw >> 7) & 0xFFFFu;
+        for (int i = 0; i < 16; ++i) {
+            state_.gpr[rt].u8[15 - i] = ((mask >> i) & 1u) ? 0xFFu : 0x00u;
+        }
+    } else if (op9 == 0x67u) { // LQR rt, i16
+        const int32_t disp = sign_extend((raw >> 7) & 0xFFFFu, 16) << 2;
+        const uint32_t addr = (pc + static_cast<uint32_t>(disp)) & (kSpuLsMask & ~0xFu);
+        spu_read_v128_be(local_store_.data(), addr, state_.gpr[rt]);
     } else if (op9 == 0x81u) { // IL (16-bit sign-extended)
         const int32_t imm = sign_extend((raw >> 7) & 0xFFFFu, 16);
         for (int i = 0; i < 4; ++i) state_.gpr[rt].s32[i] = imm;
     } else if (op9 == 0x82u) { // ILHU
         const uint32_t imm = ((raw >> 7) & 0xFFFFu) << 16;
         for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = imm;
+    } else if (op9 == 0x83u) { // ILH (16-bit immediate splatted to all 8 halfwords)
+        const uint16_t imm = static_cast<uint16_t>((raw >> 7) & 0xFFFFu);
+        for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = imm;
     } else if (op9 == 0xC1u) { // IOHL
         const uint32_t imm = (raw >> 7) & 0xFFFFu;
         for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] |= imm;

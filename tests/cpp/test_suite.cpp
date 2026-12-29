@@ -3966,6 +3966,49 @@ static void test_phase70_comprehensive_homebrew_e2e() {
           "P70 AudioBridge + InputBridge active");
 }
 
+static void test_phase71_spu_complete_tables() {
+    SpuInterpreter spu;
+    spu.Reset();
+    auto enc_op8 = [](uint32_t op8, uint32_t rt, uint32_t ra, uint32_t i10) -> uint32_t {
+        return (op8 << 24) | ((i10 & 0x3FFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    auto enc_op9 = [](uint32_t op9, uint32_t rt, uint32_t i16) -> uint32_t {
+        return (op9 << 23) | ((i16 & 0xFFFFu) << 7) | (rt & 0x7Fu);
+    };
+
+    // MPYUI (op8=0x75): 10 * 5 = 50
+    spu.State().gpr[1].u32[0] = 10u;
+    spu.WriteLsBe32(0x000u, enc_op8(0x75u, 2, 1, 5));
+    CHECK(spu.Step() && spu.State().gpr[2].u32[0] == 50u, "P71 SPU MPYUI");
+
+    // ILH (op9=0x83)
+    spu.WriteLsBe32(0x004u, enc_op9(0x83u, 3, 0x1234u));
+    CHECK(spu.Step() && spu.State().gpr[3].u16[0] == 0x1234u && spu.State().gpr[3].u16[7] == 0x1234u,
+          "P71 SPU ILH splats halfword");
+
+    // FSMBI (op9=0x65): bit 0 -> byte 15 = 0xFF, bit 1 -> byte 14 = 0x00
+    spu.WriteLsBe32(0x008u, enc_op9(0x65u, 4, 0x0001u));
+    CHECK(spu.Step() && spu.State().gpr[4].u8[15] == 0xFFu && spu.State().gpr[4].u8[14] == 0x00u,
+          "P71 SPU FSMBI");
+
+    // STQA (0x41) -> LQA (0x61) at aligned addr 0x200 (i16 = 0x80)
+    spu.WriteLsBe32(0x00Cu, enc_op9(0x41u, 3, 0x80u));
+    spu.WriteLsBe32(0x010u, enc_op9(0x61u, 5, 0x80u));
+    CHECK(spu.Step() && spu.Step() && spu.State().gpr[5].u16[0] == 0x1234u, "P71 SPU STQA/LQA roundtrip");
+
+    // BRASL (0x62) -> jumps to 0x100 (i16=0x40), links PC+4=0x018
+    spu.WriteLsBe32(0x014u, enc_op9(0x62u, 6, 0x40u));
+    CHECK(spu.Step() && spu.State().pc == 0x100u && spu.State().gpr[6].u32[0] == 0x018u, "P71 SPU BRASL");
+
+    // BRHZ (0x44) taken when u16[1]==0, BRHNZ (0x46) taken when u16[1]!=0
+    spu.State().gpr[7].u16[1] = 0u;
+    spu.WriteLsBe32(0x100u, enc_op9(0x44u, 7, 4u)); // -> 0x110
+    CHECK(spu.Step() && spu.State().pc == 0x110u, "P71 SPU BRHZ taken");
+    spu.State().gpr[7].u16[1] = 1u;
+    spu.WriteLsBe32(0x110u, enc_op9(0x46u, 7, 4u)); // -> 0x120
+    CHECK(spu.Step() && spu.State().pc == 0x120u, "P71 SPU BRHNZ taken");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4046,6 +4089,7 @@ int main() {
     test_phase68_shader_tex_ops();
     test_phase69_webgpu_audio_input_integration();
     test_phase70_comprehensive_homebrew_e2e();
+    test_phase71_spu_complete_tables();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
