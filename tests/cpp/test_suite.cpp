@@ -3861,6 +3861,45 @@ static void test_phase68_shader_tex_ops() {
     CHECK(res.used_textures.size() == 2u, "P68 TXL/TXB record used texture units");
 }
 
+static void test_phase69_webgpu_audio_input_integration() {
+    using namespace rpcs3_wasm::rsx;
+    // 1. RSX draw + shader + pipeline cache
+    RsxCommandProcessor cp;
+    RsxDrawCall dc{};
+    cp.SetDrawCallback([&](const RsxDrawCall& d) { dc = d; });
+    cp.ProcessMethod(NV4097_SET_DEPTH_TEST_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_BLEND_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_DRAW_ARRAYS, (2u << 24) | 0u);
+    RsxShaderTranslator tr;
+    auto fs = tr.GetDefaultFragmentShader();
+    const uint64_t hash = PipelineKey::FromDrawCall(dc).ComputeHash();
+    RsxPipelineCache cache;
+    CHECK(fs.success && cache.Insert({hash, "vs", fs.wgsl, 0, 1}),
+          "P69 RSX+Shader+PipelineCache integrated cleanly");
+
+    // 2. AudioBridge master volume clamp & PCM roundtrip
+    AudioBridge audio(1024);
+    audio.SetMasterVolume(1.5f);
+    CHECK(audio.MasterVolume() == 1.0f, "P69 AudioBridge volume clamps high to 1.0");
+    audio.SetMasterVolume(-0.2f);
+    CHECK(audio.MasterVolume() == 0.0f, "P69 AudioBridge volume clamps low to 0.0");
+    audio.SetMasterVolume(0.5f);
+    CHECK(audio.PushTestTone(440.0f, 256, 0.25f) == 256u, "P69 AudioBridge pushed 256 stereo frames");
+    std::vector<float> pcm(512, 0.0f);
+    CHECK(audio.PullFrames(pcm.data(), 256) == 256u, "P69 AudioBridge pulled 256 stereo frames");
+
+    // 3. InputBridge connect, press edge, rumble
+    InputBridge input;
+    PadState ps{};
+    ps.connected = true;
+    ps.buttons = 0x0001u;
+    input.UpdatePad(0, ps);
+    input.SetRumble(0, 64, 192);
+    CHECK(input.ConnectedCount() == 1u && (input.GetPressedEdges(0) & 0x0001u) != 0u &&
+              input.GetRumbleSmall(0) == 64u && input.GetRumbleLarge(0) == 192u,
+          "P69 InputBridge connect + pressed edge + rumble ok");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3939,6 +3978,7 @@ int main() {
     test_phase66_prx_diagnostics();
     test_phase67_hle_fs_game_resc();
     test_phase68_shader_tex_ops();
+    test_phase69_webgpu_audio_input_integration();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

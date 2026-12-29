@@ -26,6 +26,10 @@ public:
     uint32_t PullFrames(float* out_stereo, uint32_t requested_frames);
 
     uint32_t AvailableFrames() const;
+    void SetMasterVolume(float volume) {
+        master_volume_ = volume < 0.0f ? 0.0f : (volume > 1.0f ? 1.0f : volume);
+    }
+    float MasterVolume() const { return master_volume_; }
     uint64_t Underruns() const { return underruns_; }
     uint64_t Overruns() const { return overruns_; }
     void Clear();
@@ -37,6 +41,7 @@ private:
     uint32_t write_pos_ = 0;
     uint32_t count_ = 0;
     uint32_t output_sample_rate_ = kPs3SampleRate;
+    float master_volume_ = 1.0f;
     double resample_phase_ = 0.0;
     uint64_t underruns_ = 0;
     uint64_t overruns_ = 0;
