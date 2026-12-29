@@ -105,8 +105,10 @@ constexpr uint64_t SYS_FS_RENAME                 = 813;
 constexpr uint64_t SYS_FS_UNLINK                 = 814;
 constexpr uint64_t SYS_FS_LSEEK                  = 818;
 constexpr uint64_t SYS_FS_FSYNC                  = 820;
+constexpr uint64_t SYS_FS_GET_BLOCK_SIZE         = 823;
 constexpr uint64_t SYS_FS_TRUNCATE               = 831;
 constexpr uint64_t SYS_FS_FTRUNCATE              = 832;
+constexpr uint64_t SYS_FS_TEST                   = 834;
 
 constexpr uint64_t kPs3TimebaseFrequencyHz = 79'800'000ULL;
 
@@ -1660,6 +1662,22 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_FS_FSYNC: {
             std::lock_guard<std::mutex> lock(vfs_mu_);
             return open_fds_.find(static_cast<uint32_t>(ppu.gpr[3])) != open_fds_.end() ? CELL_OK : CELL_EBADF;
+        }
+
+        case SYS_FS_GET_BLOCK_SIZE: {
+            const uint32_t sector_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t block_addr = static_cast<uint32_t>(ppu.gpr[5]);
+            if (mem && sector_addr + 8 <= mem_size) write_be64(mem + sector_addr, 4096ULL);
+            if (mem && block_addr + 8 <= mem_size) write_be64(mem + block_addr, 4096ULL);
+            return CELL_OK;
+        }
+
+        case SYS_FS_TEST: {
+            const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            return (vfs_files_.find(path) != vfs_files_.end() || vfs_dirs_.find(path) != vfs_dirs_.end())
+                       ? CELL_OK
+                       : CELL_ENOENT;
         }
 
         default: {

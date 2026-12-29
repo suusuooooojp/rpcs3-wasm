@@ -3784,6 +3784,51 @@ static void test_phase64_lv2_mmapper_and_container_alloc() {
           "P64 SYS_MMAPPER_SEARCH_AND_MAP ok");
 }
 
+static void test_phase65_vfs_savedata_roundtrip() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(0x10000u, 0);
+    PpuState st{};
+    auto put_str = [&](uint32_t a, const char* s) { std::memcpy(mem.data() + a, s, std::strlen(s) + 1); };
+    auto rd32 = [&](uint32_t a) {
+        return (uint32_t(mem[a]) << 24) | (uint32_t(mem[a+1]) << 16) | (uint32_t(mem[a+2]) << 8) | uint32_t(mem[a+3]);
+    };
+
+    const char* path = "/dev_hdd0/home/00000001/savedata/HB065/SAVE.DAT";
+    put_str(0x100u, path);
+
+    // Block size
+    st.gpr[3] = 0x100u; st.gpr[4] = 0x200u; st.gpr[5] = 0x210u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 823) == 0 && rd32(0x204u) == 4096u,
+          "P65 SYS_FS_GET_BLOCK_SIZE returns 4096");
+
+    // Not present yet
+    st.gpr[3] = 0x100u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 834) != 0, "P65 SYS_FS_TEST missing returns ENOENT");
+
+    // Create + write + fsync + close
+    st.gpr[3] = 0x100u; st.gpr[4] = 0x42u; st.gpr[5] = 0x300u; // O_RDWR | O_CREAT
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 801) == 0, "P65 SYS_FS_OPEN create save");
+    const uint32_t fd = rd32(0x300u);
+    put_str(0x400u, "PS3SAVE65");
+    st.gpr[3] = fd; st.gpr[4] = 0x400u; st.gpr[5] = 9u; st.gpr[6] = 0x310u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 803) == 0, "P65 SYS_FS_WRITE ok");
+    st.gpr[3] = fd;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 820) == 0, "P65 SYS_FS_FSYNC ok");
+    st.gpr[3] = fd;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 804) == 0, "P65 SYS_FS_CLOSE ok");
+
+    // Exists now + reopen + readback
+    st.gpr[3] = 0x100u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 834) == 0, "P65 SYS_FS_TEST exists after save");
+    st.gpr[3] = 0x100u; st.gpr[4] = 0u; st.gpr[5] = 0x320u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 801) == 0, "P65 SYS_FS_OPEN reopen ok");
+    const uint32_t fd2 = rd32(0x320u);
+    st.gpr[3] = fd2; st.gpr[4] = 0x500u; st.gpr[5] = 9u; st.gpr[6] = 0x330u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 802) == 0 &&
+              std::memcmp(mem.data() + 0x500u, "PS3SAVE65", 9) == 0,
+          "P65 savedata readback matches written bytes");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3858,6 +3903,7 @@ int main() {
     test_phase62_spu_dma_list_stall_and_sndsig();
     test_phase63_lv2_ppu_context_table();
     test_phase64_lv2_mmapper_and_container_alloc();
+    test_phase65_vfs_savedata_roundtrip();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
