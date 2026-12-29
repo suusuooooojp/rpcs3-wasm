@@ -131,6 +131,7 @@ struct SpuState {
     bool sig_notify2_or_mode = false;
 
     uint64_t executed_instructions = 0;
+    uint64_t hot_blocks_detected = 0;
     uint64_t dma_transfers = 0;
     uint64_t dma_bytes_transferred = 0;
     uint64_t dma_list_entries = 0;
@@ -140,6 +141,9 @@ struct SpuState {
 
 class SpuInterpreter {
 public:
+    static constexpr size_t kBasicBlockTableSize = 1024; // Power of 2 (4 KiB profiler table)
+    static constexpr uint32_t kHotBlockThreshold = 64u;
+
     SpuInterpreter();
     ~SpuInterpreter();
 
@@ -166,6 +170,7 @@ public:
 
     bool Step();
     uint64_t Run(uint64_t max_instructions);
+    uint32_t BasicBlockHitCount(uint32_t pc) const;
 
     SpuState& State() { return state_; }
     const SpuState& State() const { return state_; }
@@ -175,6 +180,7 @@ public:
 private:
     SpuState state_;
     std::vector<uint8_t> local_store_;
+    std::vector<uint32_t> bb_hits_;
     uint8_t* main_mem_ = nullptr;
     uint32_t main_mem_size_ = 0;
 };

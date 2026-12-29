@@ -119,6 +119,7 @@ inline void spu_xor(V128& dst, const V128& a, const V128& b) {
 SpuInterpreter::SpuInterpreter() {
     MemoryBudget::Instance().TryReserve(MemoryCategory::WasmLinear, kSpuLocalStoreSize);
     local_store_.assign(kSpuLocalStoreSize, 0);
+    bb_hits_.assign(kBasicBlockTableSize, 0u);
 }
 
 SpuInterpreter::~SpuInterpreter() {
@@ -130,6 +131,9 @@ SpuInterpreter::~SpuInterpreter() {
 void SpuInterpreter::Reset() {
     state_ = SpuState{};
     std::memset(local_store_.data(), 0, local_store_.size());
+    if (!bb_hits_.empty()) {
+        std::memset(bb_hits_.data(), 0, bb_hits_.size() * sizeof(uint32_t));
+    }
 }
 
 void SpuInterpreter::AttachMainMemory(uint8_t* ptr, uint32_t size) {
@@ -1607,9 +1611,25 @@ bool SpuInterpreter::Step() {
     return handled;
 }
 
+uint32_t SpuInterpreter::BasicBlockHitCount(uint32_t pc) const {
+    if (bb_hits_.empty()) return 0u;
+    return bb_hits_[(pc >> 2) & (kBasicBlockTableSize - 1u)];
+}
+
 uint64_t SpuInterpreter::Run(uint64_t max_instructions) {
     uint64_t count = 0;
-    while (count < max_instructions && Step()) {
+    uint32_t prev_pc = 0xFFFFFFFFu;
+    while (count < max_instructions) {
+        const uint32_t cur_pc = state_.pc;
+        if (cur_pc != prev_pc + 4u && !bb_hits_.empty()) {
+            uint32_t& hits = bb_hits_[(cur_pc >> 2) & (kBasicBlockTableSize - 1u)];
+            hits++;
+            if (hits == kHotBlockThreshold) {
+                state_.hot_blocks_detected++;
+            }
+        }
+        prev_pc = cur_pc;
+        if (!Step()) break;
         count++;
     }
     return count;

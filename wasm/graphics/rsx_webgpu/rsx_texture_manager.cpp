@@ -521,4 +521,42 @@ bool RsxTextureManager::ParsePngHeader(const uint8_t* data, size_t size, PngHead
     return true;
 }
 
+bool RsxTextureManager::ParseJpegHeader(const uint8_t* data, size_t size, JpegHeaderInfo& out) {
+    out = JpegHeaderInfo{};
+    if (!data || size < 4u) return false;
+    if (data[0] != 0xFFu || data[1] != 0xD8u) return false; // SOI
+
+    size_t pos = 2u;
+    while (pos < size) {
+        if (data[pos] != 0xFFu) return false;
+        while (pos < size && data[pos] == 0xFFu) pos++;
+        if (pos >= size) return false;
+
+        const uint8_t marker = data[pos++];
+        if (marker == 0xD9u || marker == 0xDAu) return false; // EOI or SOS before SOF
+        if (marker == 0x01u || (marker >= 0xD0u && marker <= 0xD7u)) continue; // standalone TEM/RSTn
+
+        if (pos + 2u > size) return false;
+        const uint16_t seg_len = static_cast<uint16_t>((uint16_t(data[pos]) << 8) | data[pos + 1u]);
+        if (seg_len < 2u || pos + seg_len > size) return false;
+
+        if (marker == 0xC0u || marker == 0xC2u) { // SOF0 (baseline) or SOF2 (progressive)
+            if (seg_len < 8u) return false;
+            const uint8_t precision = data[pos + 2u];
+            const uint16_t h = static_cast<uint16_t>((uint16_t(data[pos + 3u]) << 8) | data[pos + 4u]);
+            const uint16_t w = static_cast<uint16_t>((uint16_t(data[pos + 5u]) << 8) | data[pos + 6u]);
+            const uint8_t comps = data[pos + 7u];
+            if (w == 0u || h == 0u || comps == 0u) return false;
+            out.width = w;
+            out.height = h;
+            out.precision = precision;
+            out.components = comps;
+            out.progressive = (marker == 0xC2u);
+            return true;
+        }
+        pos += seg_len;
+    }
+    return false;
+}
+
 } // namespace rpcs3_wasm::rsx

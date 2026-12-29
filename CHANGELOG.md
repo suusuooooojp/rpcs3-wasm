@@ -1,3 +1,9 @@
+## [1.40.0-wasm] — 2026-12-29
+- **Phase C — Pure-C++ JPEG SOF0/SOF2 Header Parser & SPU Hot Basic-Block Profiler (`1.36–1.40.0-wasm`)**:
+  - **RSX / Assets (`1.36`)**: Added `RsxTextureManager::ParseJpegHeader()` (`JpegHeaderInfo` — validates `SOI`, skips metadata/fill/standalone markers, rejects early `EOI`/`SOS`, and extracts `SOF0` baseline / `SOF2` progressive dimensions, precision, and component count).
+  - **SPU Tiered Execution Groundwork (`1.37`)**: Added 4 KiB direct-mapped basic-block hit table (`bb_hits_[1024]`, `kHotBlockThreshold = 64`, `BasicBlockHitCount()`, `hot_blocks_detected`) updated on control-flow transitions inside `SpuInterpreter::Run()` and cleared on `Reset()`.
+- **Verified**: ST C++ **1105 passed, 0 failed** (`PPU 32.24 MIPS, SPU 28.39 MIPS`); PT C++ **1112 passed, 0 failed** (`PPU 35.94 MIPS, SPU 25.11 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.35.0-wasm] — 2026-12-29
 - **Phase C Kickoff — Pure-C++ PNG IHDR/CRC-32 Parser & PPU Hot Basic-Block Profiler (`1.31–1.35.0-wasm`)**:
   - **RSX / Assets (`1.31`)**: Added `RsxTextureManager::ComputeCrc32()` (IEEE 802.3 CRC-32) and `RsxTextureManager::ParsePngHeader()` (`PngHeaderInfo` — validates 8-byte PNG signature, `IHDR` length=13, non-zero dimensions, and CRC-32).

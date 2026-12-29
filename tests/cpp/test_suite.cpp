@@ -5218,6 +5218,62 @@ static void test_phase135_png_ihdr_crc_and_ppu_hot_bb() {
     CHECK(st.hot_blocks_detected == 1u, "P135 hot block detected once at threshold 64");
 }
 
+static void test_phase140_jpeg_sof_and_spu_hot_bb() {
+    // 1. Valid baseline JPEG (SOI + APP0 + SOF0 320x240, 8-bit, 3 components)
+    const uint8_t jpg_sof0[] = {
+        0xFFu, 0xD8u,                               // SOI
+        0xFFu, 0xE0u, 0x00u, 0x04u, 0x00u, 0x00u,   // APP0 (len=4)
+        0xFFu, 0xC0u, 0x00u, 0x11u,                 // SOF0 (len=17)
+        8u,                                         // precision = 8
+        0x00u, 0xF0u,                               // height = 240
+        0x01u, 0x40u,                               // width = 320
+        3u,                                         // components = 3 (YCbCr)
+        1u, 0x22u, 0u, 2u, 0x11u, 1u, 3u, 0x11u, 1u // component descriptors
+    };
+    rsx::RsxTextureManager::JpegHeaderInfo info;
+    CHECK(rsx::RsxTextureManager::ParseJpegHeader(jpg_sof0, sizeof(jpg_sof0), info),
+          "P140 ParseJpegHeader accepts valid SOF0");
+    CHECK(info.width == 320u && info.height == 240u && info.precision == 8u &&
+              info.components == 3u && !info.progressive,
+          "P140 SOF0 fields extracted accurately");
+
+    // 2. Valid progressive JPEG (SOF2 640x480, 1 component)
+    const uint8_t jpg_sof2[] = {
+        0xFFu, 0xD8u,
+        0xFFu, 0xC2u, 0x00u, 0x0Bu, // SOF2 (len=11)
+        8u,
+        0x01u, 0xE0u,               // height = 480
+        0x02u, 0x80u,               // width = 640
+        1u,                         // grayscale
+        1u, 0x11u, 0u
+    };
+    CHECK(rsx::RsxTextureManager::ParseJpegHeader(jpg_sof2, sizeof(jpg_sof2), info) &&
+              info.width == 640u && info.height == 480u && info.components == 1u && info.progressive,
+          "P140 ParseJpegHeader handles progressive SOF2");
+
+    // 3. Reject invalid signature and SOS-before-SOF
+    const uint8_t bad_sig[] = {0x00u, 0x00u, 0xFFu, 0xC0u, 0x00u, 0x08u};
+    const uint8_t sos_early[] = {0xFFu, 0xD8u, 0xFFu, 0xDAu, 0x00u, 0x02u};
+    CHECK(!rsx::RsxTextureManager::ParseJpegHeader(bad_sig, sizeof(bad_sig), info),
+          "P140 ParseJpegHeader rejects non-JPEG signature");
+    CHECK(!rsx::RsxTextureManager::ParseJpegHeader(sos_early, sizeof(sos_early), info),
+          "P140 ParseJpegHeader rejects SOS before SOF");
+
+    // 4. SPU hot basic-block profiler triggers on tight loop (>= 64 entries)
+    SpuInterpreter spu;
+    spu.Reset();
+    // 0x00: AI r3, r3, 1   (op8=0x1C << 24 | 1 << 14 | 3 << 7 | 3)
+    // 0x04: BR 0x00        (op9=0x64 << 23 | (-1 & 0xFFFF) << 7)
+    spu.WriteLsBe32(0x00u, (0x1Cu << 24) | (1u << 14) | (3u << 7) | 3u);
+    spu.WriteLsBe32(0x04u, (0x64u << 23) | (0xFFFFu << 7));
+    spu.State().pc = 0x00u;
+    spu.State().gpr[3].u32[0] = 0u;
+    spu.Run(140u); // 70 iterations of the 2-insn loop
+    CHECK(spu.State().gpr[3].u32[0] == 70u, "P140 SPU loop executed 70 iterations");
+    CHECK(spu.BasicBlockHitCount(0x00u) == 70u, "P140 SPU BB hit count recorded accurately");
+    CHECK(spu.State().hot_blocks_detected == 1u, "P140 SPU hot block detected once at threshold 64");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5332,6 +5388,7 @@ int main() {
     test_phase121_spu_dec_sigmode_and_rsx_mips();
     test_phase130_ppu_fpscr_exceptions_and_mtfsb();
     test_phase135_png_ihdr_crc_and_ppu_hot_bb();
+    test_phase140_jpeg_sof_and_spu_hot_bb();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

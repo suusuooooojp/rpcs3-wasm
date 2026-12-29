@@ -73,6 +73,15 @@ public:
     static uint32_t ComputeCrc32(const uint8_t* data, size_t size);
     static bool ParsePngHeader(const uint8_t* data, size_t size, PngHeaderInfo& out);
 
+    struct JpegHeaderInfo {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint8_t precision = 0;
+        uint8_t components = 0;
+        bool progressive = false;
+    };
+    static bool ParseJpegHeader(const uint8_t* data, size_t size, JpegHeaderInfo& out);
+
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
 
