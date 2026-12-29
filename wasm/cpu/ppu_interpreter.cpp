@@ -1065,8 +1065,17 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
                     return false;
             }
         }
-        case 19u: { // MFCR
-            state_.gpr[insn.rd] = state_.cr;
+        case 19u: { // MFCR / MFOCRF
+            if ((insn.raw >> 20) & 1u) {
+                const uint32_t fxm = (insn.raw >> 12) & 0xFFu;
+                uint32_t mask = 0;
+                for (int i = 0; i < 8; ++i) {
+                    if (fxm & (1u << i)) mask |= (0xFu << (i * 4));
+                }
+                state_.gpr[insn.rd] = state_.cr & mask;
+            } else {
+                state_.gpr[insn.rd] = state_.cr;
+            }
             return true;
         }
         case 20u: { // LWARX (atomic load-word and reserve)
@@ -1249,16 +1258,41 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             const int32_t s = static_cast<int32_t>(state_.gpr[insn.rd]);
             const uint32_t sh = static_cast<uint32_t>(state_.gpr[insn.rb] & 0x3Fu);
             const int32_t r = (sh >= 32u) ? (s < 0 ? -1 : 0) : (s >> sh);
+            const bool ca = (s < 0) && (sh > 0) && (sh >= 32u || (static_cast<uint32_t>(s) & ((1u << sh) - 1u)) != 0u);
+            state_.xer = ca ? (state_.xer | 0x20000000u) : (state_.xer & ~0x20000000u);
             state_.gpr[insn.ra] = static_cast<uint64_t>(static_cast<int64_t>(r));
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
+        case 794u: { // SRAD
+            const int64_t s = static_cast<int64_t>(state_.gpr[insn.rd]);
+            const uint32_t sh = static_cast<uint32_t>(state_.gpr[insn.rb] & 0x7Fu);
+            const int64_t r = (sh >= 64u) ? (s < 0 ? -1 : 0) : (s >> sh);
+            const bool ca = (s < 0) && (sh > 0) && (sh >= 64u || (static_cast<uint64_t>(s) & ((1ULL << sh) - 1ULL)) != 0ULL);
+            state_.xer = ca ? (state_.xer | 0x20000000u) : (state_.xer & ~0x20000000u);
+            state_.gpr[insn.ra] = static_cast<uint64_t>(r);
+            if (insn.rc_bit) UpdateCr0Signed(r);
             return true;
         }
         case 824u: { // SRAWI
             const int32_t s = static_cast<int32_t>(state_.gpr[insn.rd]);
             const uint32_t sh = insn.rb;
             const int32_t r = s >> sh;
+            const bool ca = (s < 0) && (sh > 0) && ((static_cast<uint32_t>(s) & ((1u << sh) - 1u)) != 0u);
+            state_.xer = ca ? (state_.xer | 0x20000000u) : (state_.xer & ~0x20000000u);
             state_.gpr[insn.ra] = static_cast<uint64_t>(static_cast<int64_t>(r));
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
+        case 826u:
+        case 827u: { // SRADI (xo9=413, bit 1 = sh[5])
+            const int64_t s = static_cast<int64_t>(state_.gpr[insn.rd]);
+            const uint32_t sh = insn.rb | (((insn.raw >> 1) & 1u) << 5);
+            const int64_t r = (sh == 0u) ? s : (s >> sh);
+            const bool ca = (s < 0) && (sh > 0u) && ((static_cast<uint64_t>(s) & ((1ULL << sh) - 1ULL)) != 0ULL);
+            state_.xer = ca ? (state_.xer | 0x20000000u) : (state_.xer & ~0x20000000u);
+            state_.gpr[insn.ra] = static_cast<uint64_t>(r);
+            if (insn.rc_bit) UpdateCr0Signed(r);
             return true;
         }
         case 918u: { // STHBRX

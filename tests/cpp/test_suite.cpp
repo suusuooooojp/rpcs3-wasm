@@ -4203,6 +4203,86 @@ static void test_phase81_stateful_hle_lifecycles() {
           "P81 cellSysutil callback slot bounds enforced");
 }
 
+static void test_phase82_ppu_sradi_srad_mfocrf_rldcl() {
+    auto enc_x = [](uint32_t op, uint32_t rs, uint32_t ra, uint32_t rb, uint32_t xo, uint32_t rc) {
+        return (op << 26) | (rs << 21) | (ra << 16) | (rb << 11) | (xo << 1) | rc;
+    };
+    auto enc_sradi = [](uint32_t rs, uint32_t ra, uint32_t sh, uint32_t rc) {
+        return (31u << 26) | (rs << 21) | (ra << 16) | ((sh & 0x1Fu) << 11) | (413u << 2) | (((sh >> 5) & 1u) << 1) | rc;
+    };
+    auto enc_mds = [](uint32_t rs, uint32_t ra, uint32_t rb, uint32_t mb_or_me, uint32_t xo, uint32_t rc) {
+        const uint32_t m_enc = ((mb_or_me & 0x1Fu) << 1) | ((mb_or_me >> 5) & 1u);
+        return (30u << 26) | (rs << 21) | (ra << 16) | (rb << 11) | (m_enc << 5) | (xo << 1) | rc;
+    };
+
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    auto exec1 = [&](uint32_t insn) {
+        ppu.WriteBe32(0x100u, insn);
+        st.cia = 0x100u;
+        return ppu.Step();
+    };
+
+    // SRADI negative with dropped 1-bit -> sets XER[CA]
+    st.gpr[3] = static_cast<uint64_t>(-5LL);
+    st.xer = 0;
+    CHECK(exec1(enc_sradi(3, 4, 1, 1)), "P82 SRADI sh=1 exec");
+    CHECK(static_cast<int64_t>(st.gpr[4]) == -3LL, "P82 SRADI -5>>1 == -3");
+    CHECK((st.xer & 0x20000000u) != 0, "P82 SRADI sets XER[CA] when negative bits shifted out");
+    CHECK(((st.cr >> 28) & 0xFu) == 0x8u, "P82 SRADI. sets CR0 LT");
+
+    // SRADI with sh >= 32 (bit 1 = 1)
+    st.gpr[3] = 0x8000000000000000ULL;
+    st.xer = 0;
+    CHECK(exec1(enc_sradi(3, 4, 60, 0)), "P82 SRADI sh=60 exec");
+    CHECK(st.gpr[4] == 0xFFFFFFFFFFFFFFF8ULL, "P82 SRADI sh=60 sign-extends");
+    CHECK((st.xer & 0x20000000u) == 0, "P82 SRADI sh=60 clears XER[CA] when only zeros dropped");
+
+    // SRAD (op=31, xo=794) including sh>=64 clamp
+    st.gpr[3] = static_cast<uint64_t>(-17LL);
+    st.gpr[5] = 2u;
+    CHECK(exec1(enc_x(31, 3, 4, 5, 794, 1)), "P82 SRAD sh=2 exec");
+    CHECK(static_cast<int64_t>(st.gpr[4]) == -5LL, "P82 SRAD -17>>2 == -5");
+    CHECK((st.xer & 0x20000000u) != 0, "P82 SRAD sets XER[CA]");
+
+    st.gpr[5] = 65u;
+    CHECK(exec1(enc_x(31, 3, 4, 5, 794, 0)), "P82 SRAD sh=65 exec");
+    CHECK(st.gpr[4] == 0xFFFFFFFFFFFFFFFFULL, "P82 SRAD negative sh>=64 yields -1");
+    CHECK((st.xer & 0x20000000u) != 0, "P82 SRAD negative sh>=64 sets XER[CA]");
+
+    // SRAW & SRAWI XER[CA]
+    st.gpr[3] = 0xFFFFFFFDULL; // -3
+    st.gpr[5] = 1u;
+    st.xer = 0;
+    CHECK(exec1(enc_x(31, 3, 4, 5, 792, 0)) && static_cast<int64_t>(st.gpr[4]) == -2LL && (st.xer & 0x20000000u) != 0,
+          "P82 SRAW sets XER[CA] correctly");
+    st.xer = 0;
+    CHECK(exec1(enc_x(31, 3, 4, 1, 824, 0)) && static_cast<int64_t>(st.gpr[4]) == -2LL && (st.xer & 0x20000000u) != 0,
+          "P82 SRAWI sets XER[CA] correctly");
+
+    // MTOCRF / MFOCRF / MFCR
+    st.cr = 0x12345678u;
+    st.gpr[6] = 0xAAAAAAAAULL;
+    // MTOCRF CR1 (fxm=0x40, bit 20 = 1)
+    CHECK(exec1((31u << 26) | (6u << 21) | (1u << 20) | (0x40u << 12) | (144u << 1)), "P82 MTOCRF exec");
+    CHECK(st.cr == 0x1A345678u, "P82 MTOCRF updates only CR1");
+    // MFOCRF CR1 (fxm=0x40, bit 20 = 1)
+    CHECK(exec1((31u << 26) | (7u << 21) | (1u << 20) | (0x40u << 12) | (19u << 1)), "P82 MFOCRF exec");
+    CHECK(st.gpr[7] == 0x0A000000ULL, "P82 MFOCRF masks to CR1");
+    // MFCR (bit 20 = 0)
+    CHECK(exec1((31u << 26) | (8u << 21) | (19u << 1)), "P82 MFCR exec");
+    CHECK(st.gpr[8] == 0x1A345678ULL, "P82 MFCR returns full CR");
+
+    // RLDCL (op=30, xo=8) & RLDCR (op=30, xo=9)
+    st.gpr[3] = 0x0123456789ABCDEFULL;
+    st.gpr[5] = 8u;
+    CHECK(exec1(enc_mds(3, 4, 5, 32u, 8u, 0)), "P82 RLDCL exec");
+    CHECK(st.gpr[4] == 0x00000000ABCDEF01ULL, "P82 RLDCL rotl=8 mb=32 mask");
+    CHECK(exec1(enc_mds(3, 4, 5, 31u, 9u, 0)), "P82 RLDCR exec");
+    CHECK(st.gpr[4] == 0x2345678900000000ULL, "P82 RLDCR rotl=8 me=31 mask");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4293,6 +4373,7 @@ int main() {
     test_phase78_hle_media_net_savedata();
     test_phase79_rsx_vertex_fog_pipeline_key();
     test_phase81_stateful_hle_lifecycles();
+    test_phase82_ppu_sradi_srad_mfocrf_rldcl();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
