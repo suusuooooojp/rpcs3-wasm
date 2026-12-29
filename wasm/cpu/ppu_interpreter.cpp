@@ -355,6 +355,12 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
             for (int i = 0; i < 4; ++i) vd.u32[i] = (va.f32[i] == vb.f32[i]) ? 0xFFFFFFFFu : 0u;
             return true;
         }
+        case 0x206u: for (int i = 0; i < 16; ++i) vd.u8[i]  = (va.u8[i]  > vb.u8[i])  ? 0xFFu : 0u;       return true; // VCMPGTUB
+        case 0x246u: for (int i = 0; i < 8;  ++i) vd.u16[i] = (va.u16[i] > vb.u16[i]) ? 0xFFFFu : 0u;     return true; // VCMPGTUH
+        case 0x286u: for (int i = 0; i < 4;  ++i) vd.u32[i] = (va.u32[i] > vb.u32[i]) ? 0xFFFFFFFFu : 0u; return true; // VCMPGTUW
+        case 0x306u: for (int i = 0; i < 16; ++i) vd.u8[i]  = (static_cast<int8_t>(va.u8[i])   > static_cast<int8_t>(vb.u8[i]))   ? 0xFFu : 0u;       return true; // VCMPGTSB
+        case 0x346u: for (int i = 0; i < 8;  ++i) vd.u16[i] = (static_cast<int16_t>(va.u16[i]) > static_cast<int16_t>(vb.u16[i])) ? 0xFFFFu : 0u;     return true; // VCMPGTSH
+        case 0x386u: for (int i = 0; i < 4;  ++i) vd.u32[i] = (static_cast<int32_t>(va.u32[i]) > static_cast<int32_t>(vb.u32[i])) ? 0xFFFFFFFFu : 0u; return true; // VCMPGTSW
         case 0x104u: { // VSLB
             for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(va.u8[i] << (vb.u8[i] & 7u));
             return true;

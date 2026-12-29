@@ -2488,6 +2488,30 @@ static void test_phase30_vmx_perm_rot_sra_and_spu_mpy() {
     }
 }
 
+static void test_phase31_vmx_vcmpgt() {
+    PpuInterpreter ppu(0x10000);
+    auto& s = ppu.State();
+    auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+        return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+    };
+    s.vr[1].u32[0] = 0xFFFFFFFFu; s.vr[2].u32[0] = 1u; // -1 signed, MAX unsigned
+
+    const uint32_t prog[] = {
+        vmx(10, 1, 2, 0x206u), // VCMPGTUB (0xFF > 0x01 -> 0xFF)
+        vmx(11, 1, 2, 0x246u), // VCMPGTUH (0xFFFF > 0x0001 -> 0xFFFF)
+        vmx(12, 1, 2, 0x286u), // VCMPGTUW (MAX > 1 -> 0xFFFFFFFF)
+        vmx(13, 1, 2, 0x306u), // VCMPGTSB (-1 > 1 -> 0x00)
+        vmx(14, 1, 2, 0x346u), // VCMPGTSH (-1 > 1 -> 0x0000)
+        vmx(15, 1, 2, 0x386u), // VCMPGTSW (-1 > 1 -> 0x00000000)
+    };
+    uint32_t pc = 0x1000u;
+    for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+    s.cia = 0x1000u;
+    for (int i = 0; i < 6; ++i) CHECK(ppu.Step(), "P31 VCMPGT step succeeds");
+    CHECK(s.vr[10].u8[0] == 0xFFu && s.vr[11].u16[0] == 0xFFFFu && s.vr[12].u32[0] == 0xFFFFFFFFu, "P31 VCMPGTU B/H/W");
+    CHECK(s.vr[13].u8[0] == 0x00u && s.vr[14].u16[0] == 0x0000u && s.vr[15].u32[0] == 0x00000000u, "P31 VCMPGTS B/H/W");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2529,6 +2553,7 @@ int main() {
     test_phase28_vmx_wrap_merge_and_spu_half_cmp();
     test_phase29_vmx_cmp_splat_shift_and_fixes();
     test_phase30_vmx_perm_rot_sra_and_spu_mpy();
+    test_phase31_vmx_vcmpgt();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

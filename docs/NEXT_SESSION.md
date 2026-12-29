@@ -1,19 +1,21 @@
 # Next Session Resume Guide
 
-Current HEAD: `0.30.0-wasm` (branch `main`, base `2d5205f`)  
+Current HEAD: `0.31.0-wasm` (branch `main`, base `3db0b5e`)  
 Pinned upstream RPCS3 commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`
 
-## Completed in `0.30.0-wasm`
-- **PPU VMX (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VPERM` (`0x2B`), `VSLDOI` (`0x2C`), `VRLB` (`0x004`), `VRLH` (`0x044`), `VRLW` (`0x084`), `VSRAB` (`0x304`), `VSRAH` (`0x344`), and `VSRAW` (`0x384`).
-- **SPU (`wasm/cpu/spu_interpreter.cpp`)**: Added `MPYHHU` (`0x3CE`), `MPYHHA` (`0x346`), and `MPYHHAU` (`0x34E`).
-- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase30_vmx_perm_rot_sra_and_spu_mpy()`.
-- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.30.0-wasm`.
-- **Verification**: **557 ST / 564 PT C++ assertions, 51 JS assertions, 17 Chrome CDP E2E assertions passing, 0 warnings.**
+## Completed in `0.31.0-wasm`
+- **PPU VMX (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VCMPGTUB` (`0x206`), `VCMPGTUH` (`0x246`), `VCMPGTUW` (`0x286`), `VCMPGTSB` (`0x306`), `VCMPGTSH` (`0x346`), and `VCMPGTSW` (`0x386`).
+- **Full Automated Upstream Audits (`RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`)**:
+  - SPU `op11`: `102` handlers checked → **`0` mismatches**.
+  - PPU VMX: `74` handlers checked → **`0` mismatches**.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase31_vmx_vcmpgt()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.31.0-wasm`.
+- **Verification**: **565 ST / 572 PT C++ assertions, 51 JS assertions, 17 Chrome CDP E2E assertions passing, 0 warnings.**
 
-## Concrete Next Tasks (Immediate Continuation — `0.31.0-wasm`)
-1. **PPU VMX `VCMPGT*` & `VPK*`/`VUPK*` Ops**: Implement `VCMPGTUB`/`VCMPGTUH`/`VCMPGTUW`/`VCMPGTSB`/`VCMPGTSH`/`VCMPGTSW` verified against `PPUOpcodes.h`.
-2. **Re-run Automated Upstream Audits**: Confirm 0 mismatches across all PPU VMX & SPU `op11` handlers.
-3. **Second Homebrew ELF64 E2E**: Boot a second multi-syscall synthetic PPC64 ELF64 (`SYS_PROCESS_GETPID` + `SYS_TTY_WRITE` + VMX + `SYS_PROCESS_EXIT`) inside Chrome 159.
+## Concrete Next Tasks (Immediate Continuation — `0.32.0-wasm`)
+1. **Second Multi-Syscall Homebrew ELF64 E2E**: Boot a second synthetic PPC64 ELF64 exercising `SYS_PROCESS_GETPID`, `SYS_TIME`, VMX math, `SYS_TTY_WRITE`, and `SYS_PROCESS_EXIT` inside Chrome 159.
+2. **PPU VMX Pack/Unpack (`VPK*`/`VUPK*`) & Float Estimate (`VREFP`/`VRSQRTEFP`/`VLOGEFP`/`VEXPTEFP`)**: Verify exact encodings against `PPUOpcodes.h`.
+3. **RSX / WebGPU & LV2/PRX Expansion**: Expand NV4097 command coverage, render-target/depth/blend paths, and HLE NID resolution.
 
 ## Permanent Policy Constraints
 - **Encrypted `SELF`/`SPRX` remain explicitly rejected (`-2`)** — no DRM bypass or decryption keys will ever be added.

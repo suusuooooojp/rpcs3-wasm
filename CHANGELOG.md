@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.31.0-wasm] — 2026-12-29
+### Added & Audited
+- **PPU VMX Unsigned/Signed Greater-Than Compare Ops (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Verified against pinned `RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b` `PPUOpcodes.h`:
+  - Added `VCMPGTUB` (`0x206`), `VCMPGTUH` (`0x246`), `VCMPGTUW` (`0x286`), `VCMPGTSB` (`0x306`), `VCMPGTSH` (`0x346`), and `VCMPGTSW` (`0x386`).
+- **Full Re-Audit Against Pinned Upstream**:
+  - **SPU `op11`**: `102` handlers checked → **`0` mismatches**.
+  - **PPU VMX**: `74` handlers checked → **`0` mismatches**.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase31_vmx_vcmpgt()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.31.0-wasm`.
+- **Verification**: **565 ST / 572 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.30.0-wasm] — 2026-12-29
 ### Added
 - **PPU VMX Permute/Shift/Rotate Ops (`wasm/cpu/ppu_interpreter.cpp`)**:
