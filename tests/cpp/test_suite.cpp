@@ -4043,6 +4043,23 @@ static void test_phase73_lv2_process_and_timebase() {
           "P73 SYS_PROCESS_GET_PARAMSFO returns ENOENT when absent");
 }
 
+static void test_phase74_hle_psl1ght_nids() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    bool ok = false;
+    CHECK(reg.Invoke("cellGcmSys", 0x15BAE46Bu, 0x123u, 0, 0, 0, ok) == 0x200 && ok,
+          "P74 cellGcmGetTiledPitchSize aligns to 256B");
+    CHECK(reg.FindSymbolName("cellGcmSys", 0xE315A0B2u) == "cellGcmGetConfiguration",
+          "P74 cellGcmGetConfiguration registered");
+    CHECK(reg.FindSymbolName("cellAudio", 0xCD7BC431u) == "cellAudioPortOpen",
+          "P74 cellAudioPortOpen registered");
+    CHECK(reg.FindSymbolName("cellPad", 0x8B72CDA1u) == "cellPadGetData",
+          "P74 cellPadGetData registered");
+    CHECK(reg.FindSymbolName("cellSysutil", 0x9D98AFA0u) == "cellSysutilRegisterCallback",
+          "P74 cellSysutilRegisterCallback registered");
+    CHECK(reg.RegisteredCount() >= 39u, "P74 core HLE registry has >= 39 functions");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4126,6 +4143,7 @@ int main() {
     test_phase71_spu_complete_tables();
     test_phase72_ppu_float_update_ls();
     test_phase73_lv2_process_and_timebase();
+    test_phase74_hle_psl1ght_nids();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

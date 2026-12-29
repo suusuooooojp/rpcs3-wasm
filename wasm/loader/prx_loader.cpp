@@ -169,6 +169,31 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellGame", 0x70ACEC67u, "cellGameContentPermit",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Extended PSL1GHT / SDK NIDs
+    RegisterFunction("cellGcmSys", 0xE315A0B2u, "cellGcmGetConfiguration",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0x21397818u, "cellGcmAddressToOffset",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0x15BAE46Bu, "cellGcmGetTiledPitchSize",
+                     [](uint64_t size, uint64_t, uint64_t, uint64_t) -> int64_t { return static_cast<int64_t>((size + 0xFFu) & ~0xFFu); });
+    RegisterFunction("cellGcmSys", 0xDC09357Eu, "cellGcmSetFlip",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    RegisterFunction("cellAudio", 0xCD7BC431u, "cellAudioPortOpen",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0x4129FE2Du, "cellAudioPortClose",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0x74A66AF0u, "cellAudioGetPortConfig",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    RegisterFunction("cellPad", 0x8B72CDA1u, "cellPadGetData",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    RegisterFunction("cellSysutil", 0x9D98AFA0u, "cellSysutilRegisterCallback",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSysutil", 0x02FF3C1Bu, "cellSysutilUnregisterCallback",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 }
 
 void HleModuleRegistry::Clear() {
