@@ -6,6 +6,24 @@
 
 namespace rpcs3_wasm::rsx {
 
+PipelineKey PipelineKey::FromDrawCall(const RsxDrawCall& dc, uint32_t color_format_hash) {
+    PipelineKey k;
+    k.vp_hash = dc.vp_hash;
+    k.fp_hash = dc.fp_hash;
+    k.primitive = static_cast<uint32_t>(dc.primitive);
+    k.color_format_hash = color_format_hash;
+    k.depth_test = dc.depth_test;
+    k.depth_write = dc.depth_write;
+    k.stencil_test = dc.stencil_test;
+    k.blend_enable = dc.blend_enable;
+    k.cull_face_enable = dc.cull_face_enable;
+    k.cull_face = dc.cull_face;
+    k.front_face = dc.front_face;
+    k.color_mask = dc.color_mask;
+    k.alpha_test_enable = dc.alpha_test_enable;
+    return k;
+}
+
 uint64_t PipelineKey::ComputeHash() const {
     uint64_t h = 1469598103934665603ULL;
     auto mix = [&](uint64_t v) {
@@ -18,7 +36,13 @@ uint64_t PipelineKey::ComputeHash() const {
     mix(color_format_hash);
     mix(depth_test ? 1ULL : 0ULL);
     mix(depth_write ? 1ULL : 0ULL);
+    mix(stencil_test ? 1ULL : 0ULL);
     mix(blend_enable ? 1ULL : 0ULL);
+    mix(cull_face_enable ? 1ULL : 0ULL);
+    mix(cull_face);
+    mix(front_face);
+    mix(color_mask);
+    mix(alpha_test_enable ? 1ULL : 0ULL);
     return h;
 }
 

@@ -3106,6 +3106,38 @@ static void test_phase43_rsx_nv4097_expansion() {
           "P43 viewport propagated");
 }
 
+static void test_phase44_webgpu_pipeline_key() {
+    using namespace rpcs3_wasm::rsx;
+    RsxDrawCall dc;
+    dc.vp_hash = 0x1111u;
+    dc.fp_hash = 0x2222u;
+    dc.primitive = RsxPrimitive::Triangles;
+    const uint64_t h_base = PipelineKey::FromDrawCall(dc, static_cast<uint32_t>(RsxSurfaceColorFormat::A8R8G8B8)).ComputeHash();
+    CHECK(h_base == PipelineKey::FromDrawCall(dc, static_cast<uint32_t>(RsxSurfaceColorFormat::A8R8G8B8)).ComputeHash(),
+          "P44 PipelineKey hash deterministic");
+
+    dc.cull_face_enable = true;
+    const uint64_t h_cull = PipelineKey::FromDrawCall(dc, static_cast<uint32_t>(RsxSurfaceColorFormat::A8R8G8B8)).ComputeHash();
+    CHECK(h_cull != h_base, "P44 PipelineKey differentiates cull_face_enable");
+
+    dc.front_face = 0x0900u;
+    const uint64_t h_ff = PipelineKey::FromDrawCall(dc, static_cast<uint32_t>(RsxSurfaceColorFormat::A8R8G8B8)).ComputeHash();
+    CHECK(h_ff != h_cull, "P44 PipelineKey differentiates front_face");
+
+    dc.alpha_test_enable = true;
+    CHECK(PipelineKey::FromDrawCall(dc, static_cast<uint32_t>(RsxSurfaceColorFormat::A8R8G8B8)).ComputeHash() != h_ff,
+          "P44 PipelineKey differentiates alpha_test_enable");
+
+    RsxPipelineCache cache;
+    PipelineCacheEntry e{};
+    e.key_hash = h_base;
+    e.vertex_wgsl = "@vertex fn main() -> @builtin(position) vec4<f32> { return vec4(0.0); }";
+    e.fragment_wgsl = "@fragment fn main() -> @location(0) vec4<f32> { return vec4(1.0); }";
+    e.last_used_frame = 1;
+    CHECK(cache.Insert(e) && cache.Lookup(h_base, 2) != nullptr && cache.Hits() == 1u,
+          "P44 RsxPipelineCache stores and hits FromDrawCall key");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3160,6 +3192,7 @@ int main() {
     test_phase41_prx_reloc_expansion();
     test_phase42_hle_core_modules();
     test_phase43_rsx_nv4097_expansion();
+    test_phase44_webgpu_pipeline_key();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

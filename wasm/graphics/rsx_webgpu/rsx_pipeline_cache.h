@@ -15,8 +15,15 @@ struct PipelineKey {
     uint32_t color_format_hash = 0;
     bool depth_test = false;
     bool depth_write = true;
+    bool stencil_test = false;
     bool blend_enable = false;
+    bool cull_face_enable = false;
+    uint32_t cull_face = 0x0405u;
+    uint32_t front_face = 0x0901u;
+    uint32_t color_mask = 0x01010101u;
+    bool alpha_test_enable = false;
 
+    static PipelineKey FromDrawCall(const RsxDrawCall& dc, uint32_t color_format_hash = 0);
     uint64_t ComputeHash() const;
 };
 
