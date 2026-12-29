@@ -4395,6 +4395,64 @@ static void test_phase84_lv2_prx_hle_stateful_e2e() {
           "P84 cellNetCtl init/getstate/term/error-after-term");
 }
 
+static void test_phase86_ppu_indexed_integer_ls() {
+    auto enc_x = [](uint32_t rd, uint32_t ra, uint32_t rb, uint32_t xo) {
+        return (31u << 26) | (rd << 21) | (ra << 16) | (rb << 11) | (xo << 1);
+    };
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    auto exec1 = [&](uint32_t insn) {
+        ppu.WriteBe32(0x100u, insn);
+        st.cia = 0x100u;
+        return ppu.Step();
+    };
+
+    // STDUX / LDUX
+    st.gpr[3] = 0x0102030405060708ULL;
+    st.gpr[4] = 0x1000u;
+    st.gpr[5] = 0x10u;
+    CHECK(exec1(enc_x(3, 4, 5, 181u)) && st.gpr[4] == 0x1010u, "P86 STDUX updates base register");
+    st.gpr[4] = 0x1000u;
+    CHECK(exec1(enc_x(6, 4, 5, 53u)) && st.gpr[6] == 0x0102030405060708ULL && st.gpr[4] == 0x1010u,
+          "P86 LDUX loads 64-bit BE and updates base");
+
+    // STWUX / LWZUX / LWAX / LWAUX
+    st.gpr[3] = 0xFFFFFF80ULL; // -128
+    st.gpr[4] = 0x2000u;
+    st.gpr[5] = 8u;
+    CHECK(exec1(enc_x(3, 4, 5, 183u)) && st.gpr[4] == 0x2008u, "P86 STWUX updates base");
+    st.gpr[4] = 0x2000u;
+    CHECK(exec1(enc_x(7, 4, 5, 55u)) && st.gpr[7] == 0xFFFFFF80ULL && st.gpr[4] == 0x2008u,
+          "P86 LWZUX zero-extends and updates base");
+    CHECK(exec1(enc_x(8, 0, 4, 341u)) && static_cast<int64_t>(st.gpr[8]) == -128LL,
+          "P86 LWAX sign-extends with ra==0 base 0");
+    st.gpr[4] = 0x2000u;
+    CHECK(exec1(enc_x(9, 4, 5, 373u)) && static_cast<int64_t>(st.gpr[9]) == -128LL && st.gpr[4] == 0x2008u,
+          "P86 LWAUX sign-extends and updates base");
+
+    // STHUX / LHZUX / LHAUX
+    st.gpr[3] = 0xFFF0ULL; // -16
+    st.gpr[4] = 0x3000u;
+    st.gpr[5] = 4u;
+    CHECK(exec1(enc_x(3, 4, 5, 439u)) && st.gpr[4] == 0x3004u, "P86 STHUX updates base");
+    st.gpr[4] = 0x3000u;
+    CHECK(exec1(enc_x(10, 4, 5, 311u)) && st.gpr[10] == 0xFFF0ULL && st.gpr[4] == 0x3004u,
+          "P86 LHZUX zero-extends and updates base");
+    st.gpr[4] = 0x3000u;
+    CHECK(exec1(enc_x(11, 4, 5, 375u)) && static_cast<int64_t>(st.gpr[11]) == -16LL && st.gpr[4] == 0x3004u,
+          "P86 LHAUX sign-extends and updates base");
+
+    // STBUX / LBZUX
+    st.gpr[3] = 0xABULL;
+    st.gpr[4] = 0x4000u;
+    st.gpr[5] = 3u;
+    CHECK(exec1(enc_x(3, 4, 5, 247u)) && st.gpr[4] == 0x4003u, "P86 STBUX updates base");
+    st.gpr[4] = 0x4000u;
+    CHECK(exec1(enc_x(12, 4, 5, 119u)) && st.gpr[12] == 0xABULL && st.gpr[4] == 0x4003u,
+          "P86 LBZUX zero-extends and updates base");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4488,6 +4546,7 @@ int main() {
     test_phase82_ppu_sradi_srad_mfocrf_rldcl();
     test_phase83_rsx_shader_ops_and_modifiers();
     test_phase84_lv2_prx_hle_stateful_e2e();
+    test_phase86_ppu_indexed_integer_ls();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
