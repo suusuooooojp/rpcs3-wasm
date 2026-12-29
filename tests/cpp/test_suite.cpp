@@ -3138,6 +3138,37 @@ static void test_phase44_webgpu_pipeline_key() {
           "P44 RsxPipelineCache stores and hits FromDrawCall key");
 }
 
+static void test_phase45_shader_translator_ops() {
+    using namespace rpcs3_wasm::rsx;
+    RsxShaderTranslator tr;
+    auto mk = [](RsxShaderOp op, uint32_t num_src, bool dst_out = false, uint32_t dst = 0) {
+        RsxShaderInsn i{};
+        i.op = op;
+        i.num_src = num_src;
+        i.dst_is_output = dst_out;
+        i.dst_index = dst;
+        for (uint32_t s = 0; s < num_src; ++s) {
+            i.src[s].type = RsxSrcRegType::Temp;
+            i.src[s].index = s;
+        }
+        return i;
+    };
+    std::vector<RsxShaderInsn> ir = {
+        mk(RsxShaderOp::SEQ, 2, false, 0),
+        mk(RsxShaderOp::SGT, 2, false, 1),
+        mk(RsxShaderOp::SLE, 2, false, 2),
+        mk(RsxShaderOp::LRP, 3, false, 3),
+        mk(RsxShaderOp::POW, 2, true, 0),
+    };
+    auto r1 = tr.TranslateIR(RsxShaderStage::Fragment, ir);
+    CHECK(r1.success && r1.errors.empty(), "P45 Cg->WGSL translation succeeds");
+    CHECK(r1.wgsl.find("==") != std::string::npos && r1.wgsl.find("mix(") != std::string::npos &&
+          r1.wgsl.find("pow(max(") != std::string::npos,
+          "P45 WGSL contains SEQ/LRP/POW emissions");
+    auto r2 = tr.TranslateIR(RsxShaderStage::Fragment, ir);
+    CHECK(r2.success && r2.program_hash == r1.program_hash, "P45 shader translation cache hit");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3193,6 +3224,7 @@ int main() {
     test_phase42_hle_core_modules();
     test_phase43_rsx_nv4097_expansion();
     test_phase44_webgpu_pipeline_key();
+    test_phase45_shader_translator_ops();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

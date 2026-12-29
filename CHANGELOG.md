@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0-wasm] — 2026-12-29
+### Added
+- **Cg → WGSL Shader Translator Expansion (`wasm/graphics/rsx_webgpu/rsx_shader_translator.{h,cpp}`)**: Added `SEQ`, `SGT`, `SLE`, `LRP` (`mix`), and `POW` (`pow(max(...), ...)`) IR ops with WGSL emission and cache reuse.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase45_shader_translator_ops()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.45.0-wasm`.
+- **Verification**: **710 ST / 717 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.44.0-wasm] — 2026-12-29
 ### Added
 - **WebGPU Pipeline Key Expansion (`wasm/graphics/rsx_webgpu/rsx_pipeline_cache.{h,cpp}`)**: Extended `PipelineKey` with `stencil_test`, `cull_face_enable`, `cull_face`, `front_face`, `color_mask`, and `alpha_test_enable`, and added `PipelineKey::FromDrawCall()` so NV4097 rasterizer state maps deterministically into WebGPU pipeline cache entries without hash aliasing.

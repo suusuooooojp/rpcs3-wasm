@@ -126,6 +126,11 @@ std::string RsxShaderTranslator::EmitInstruction(
         case RsxShaderOp::MAX: rhs = "max(" + s0 + ", " + s1 + ")"; break;
         case RsxShaderOp::SLT: rhs = "select(vec4<f32>(0.0), vec4<f32>(1.0), " + s0 + " < " + s1 + ")"; break;
         case RsxShaderOp::SGE: rhs = "select(vec4<f32>(0.0), vec4<f32>(1.0), " + s0 + " >= " + s1 + ")"; break;
+        case RsxShaderOp::SEQ: rhs = "select(vec4<f32>(0.0), vec4<f32>(1.0), " + s0 + " == " + s1 + ")"; break;
+        case RsxShaderOp::SGT: rhs = "select(vec4<f32>(0.0), vec4<f32>(1.0), " + s0 + " > " + s1 + ")"; break;
+        case RsxShaderOp::SLE: rhs = "select(vec4<f32>(0.0), vec4<f32>(1.0), " + s0 + " <= " + s1 + ")"; break;
+        case RsxShaderOp::LRP: rhs = "mix(" + s2 + ", " + s1 + ", " + s0 + ")"; break;
+        case RsxShaderOp::POW: rhs = "pow(max(" + s0 + ", vec4<f32>(1e-6)), " + s1 + ")"; break;
         case RsxShaderOp::RCP: rhs = "(vec4<f32>(1.0) / " + s0 + ")"; break;
         case RsxShaderOp::RSQ: rhs = "inverseSqrt(abs(" + s0 + "))"; break;
         case RsxShaderOp::FLR: rhs = "floor(" + s0 + ")"; break;
