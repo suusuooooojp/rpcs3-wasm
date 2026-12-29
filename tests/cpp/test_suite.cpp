@@ -2058,6 +2058,75 @@ static void test_phase22_spu_control_word_masks() {
     CHECK(s.gpr[18].u8[11] == 0x03u, "P22 SPU CBX inserts byte mask at index 11");
 }
 
+static void test_phase23_cache_msr_and_spu_sync_halt() {
+    auto ppc_xo = [](uint32_t rt, uint32_t ra, uint32_t rb, uint32_t xo) -> uint32_t {
+        return (31u << 26) | ((rt & 31u) << 21) | ((ra & 31u) << 16) | ((rb & 31u) << 11) | ((xo & 1023u) << 1);
+    };
+    auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return ((op11 & 0x7FFu) << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+
+    // 1. PPU DCBZ (128B zero), cache hints, MFMSR/MTMSR/MTMSRD
+    {
+        PpuInterpreter ppu(64u * 1024u);
+        auto& s = ppu.State();
+        std::memset(ppu.MemoryData() + 0x400, 0xAB, 128);
+        ppu.MemoryData()[0x3FF] = 0x77;
+        ppu.MemoryData()[0x480] = 0x99;
+        s.gpr[1] = 0x420; // unaligned within [0x400, 0x480)
+        s.gpr[2] = 0x0;
+
+        const uint32_t prog[] = {
+            ppc_xo(0, 1, 2, 1014), // DCBZ   r1, r2 -> zeroes [0x400..0x47F]
+            ppc_xo(0, 1, 2, 278),  // DCBT
+            ppc_xo(0, 1, 2, 246),  // DCBTST
+            ppc_xo(0, 1, 2, 86),   // DCBF
+            ppc_xo(0, 1, 2, 54),   // DCBST
+            ppc_xo(0, 1, 2, 982),  // ICBI
+            ppc_xo(5, 0, 0, 83),   // MFMSR  r5
+            ppc_xo(5, 0, 0, 146),  // MTMSR  r5
+            ppc_xo(5, 0, 0, 178),  // MTMSRD r5
+        };
+        uint32_t pc = 0x00;
+        for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+        for (int i = 0; i < 9; ++i) CHECK(ppu.Step(), "P23 PPU step succeeds");
+
+        bool all_zero = true;
+        for (int i = 0; i < 128; ++i) if (ppu.MemoryData()[0x400 + i] != 0) all_zero = false;
+        CHECK(all_zero && ppu.MemoryData()[0x3FF] == 0x77 && ppu.MemoryData()[0x480] == 0x99,
+              "P23 PPU DCBZ zeroes exact 128B aligned cache line");
+        CHECK(s.gpr[5] != 0ULL, "P23 PPU MFMSR returns non-zero user-mode MSR snapshot");
+    }
+
+    // 2. SPU LNOP/SYNC/DSYNC/HBR/NOP/ROTQMBI/HGT/HLGT/HEQ
+    {
+        SpuInterpreter spu;
+        auto& s = spu.State();
+        s.gpr[1].u8[0] = 0x02;
+        s.gpr[1].u8[1] = 0x81;
+        s.gpr[2].u32[0] = static_cast<uint32_t>(-1); // ROTQMBI shift right by 1 bit
+        s.gpr[3].u32[0] = 10u;
+        s.gpr[4].u32[0] = 20u;
+
+        const uint32_t prog[] = {
+            spu_rr(0x001u, 0, 0, 0),  // LNOP
+            spu_rr(0x002u, 0, 0, 0),  // SYNC
+            spu_rr(0x003u, 0, 0, 0),  // DSYNC
+            spu_rr(0x1ACu, 0, 0, 0),  // HBR
+            spu_rr(0x201u, 0, 0, 0),  // NOP
+            spu_rr(0x1D9u, 2, 1, 10), // ROTQMBI r10, r1, r2 (shift right 1 bit)
+            spu_rr(0x258u, 4, 3, 0),  // HGT  r3, r4 (10 > 20 -> false)
+            spu_rr(0x2D8u, 4, 3, 0),  // HLGT r3, r4 (10 > 20 -> false)
+            spu_rr(0x3D8u, 3, 3, 0),  // HEQ  r3, r3 (10 == 10 -> HALTS!)
+        };
+        uint32_t pc = 0x00;
+        for (uint32_t insn : prog) { spu.WriteLsBe32(pc, insn); pc += 4; }
+        for (int i = 0; i < 8; ++i) CHECK(spu.Step(), "P23 SPU non-halting step succeeds");
+        CHECK(s.gpr[10].u8[0] == 0x81u && s.gpr[10].u8[1] == 0x40u, "P23 SPU ROTQMBI shifts right 1 bit w/ carry");
+        CHECK(!spu.Step() && s.stop_reason == SpuStopReason::StopSignal, "P23 SPU HEQ halts when equal");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2092,6 +2161,7 @@ int main() {
     test_phase20_prx_cross_module_imports();
     test_phase21_prx_rel24_stub_patching_and_fpscr_rn();
     test_phase22_spu_control_word_masks();
+    test_phase23_cache_msr_and_spu_sync_halt();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

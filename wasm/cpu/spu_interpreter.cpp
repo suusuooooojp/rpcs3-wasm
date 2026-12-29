@@ -849,6 +849,50 @@ bool SpuInterpreter::Step() {
                 state_.gpr[rt] = res;
                 break;
             }
+            case 0x002u: // SYNC (synchronize)
+            case 0x003u: // DSYNC (data synchronize)
+            case 0x1ACu: // HBR (hint for branch)
+                break;
+            case 0x1D9u: { // ROTQMBI (rotate quadword & mask by bits)
+                const uint32_t s = (0u - state_.gpr[rb].u32[0]) & 0x7u;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                if (s == 0) {
+                    res = a;
+                } else {
+                    for (int i = 0; i < 16; ++i) {
+                        const uint8_t cur = a.u8[i] >> s;
+                        const uint8_t nxt = (i + 1 < 16) ? static_cast<uint8_t>(a.u8[i + 1] << (8u - s)) : 0u;
+                        res.u8[i] = static_cast<uint8_t>(cur | nxt);
+                    }
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x258u: { // HGT (halt if greater than signed)
+                if (static_cast<int32_t>(state_.gpr[ra].u32[0]) > static_cast<int32_t>(state_.gpr[rb].u32[0])) {
+                    state_.stop_reason = SpuStopReason::StopSignal;
+                    state_.stop_code = 0x3FFF;
+                    return false;
+                }
+                break;
+            }
+            case 0x2D8u: { // HLGT (halt if logically greater than)
+                if (state_.gpr[ra].u32[0] > state_.gpr[rb].u32[0]) {
+                    state_.stop_reason = SpuStopReason::StopSignal;
+                    state_.stop_code = 0x3FFF;
+                    return false;
+                }
+                break;
+            }
+            case 0x3D8u: { // HEQ (halt if equal)
+                if (state_.gpr[ra].u32[0] == state_.gpr[rb].u32[0]) {
+                    state_.stop_reason = SpuStopReason::StopSignal;
+                    state_.stop_code = 0x3FFF;
+                    return false;
+                }
+                break;
+            }
             case 0x253u: { // SUMB (sum bytes into halfwords)
                 const V128 a = state_.gpr[ra];
                 const V128 b = state_.gpr[rb];

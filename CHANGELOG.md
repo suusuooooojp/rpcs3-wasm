@@ -1,6 +1,17 @@
 # Changelog
 
-## [0.22.0-wasm] — 2026-12-29
+## [0.23.0-wasm] — 2026-12-29
+### Added
+- **PPU Cache Management & MSR Ops (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Added `DCBZ` (`op31 xo=1014`, real 128-byte aligned cache-line zeroing with bounds-checked `MemoryFault`).
+  - Added `DCBST` (`54`), `DCBF` (`86`), `DCBTST` (`246`), `DCBT` (`278`), `ICBI` (`982`), `MFMSR` (`83`), `MTMSR` (`146`), and `MTMSRD` (`178`).
+- **Upstream-Verified SPU Sync/Hint/Rotate/Halt Ops (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Added `SYNC` (`0x002`), `DSYNC` (`0x003`), `HBR` (`0x1AC`), `ROTQMBI` (`0x1D9`), `HGT` (`0x258`), `HLGT` (`0x2D8`), and `HEQ` (`0x3D8`).
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase23_cache_msr_and_spu_sync_halt()` (**412 ST / 419 PT C++ assertions**, **51 JS assertions**, **12 Chrome CDP E2E assertions**).
+- **Prebuilt Artifacts**: Rebuilt and updated tracked `web/wasm/rpcs3_wasm.{js,wasm}` to `0.23.0-wasm`.
+
+## [0.22.0-wasm] — 2026-12-29 (`60c4489` / prebuilt `00736b5`)
 ### Added
 - **Upstream-Verified SPU Control-Word Mask Generators (`wasm/cpu/spu_interpreter.cpp`)**:
   - Verified exact `op11` encodings and formulas in `rpcs3/Emu/Cell/SPUOpcodes.h` and `SPUInterpreter.cpp` and implemented `CBX` (`0x1D4`), `CHX` (`0x1D5`), `CWX` (`0x1D6`), `CDX` (`0x1D7`), `CBD` (`0x1F4`), `CHD` (`0x1F5`), `CWD` (`0x1F6`), and `CDD` (`0x1F7`).

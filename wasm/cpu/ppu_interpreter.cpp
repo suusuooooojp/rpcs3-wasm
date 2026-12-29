@@ -807,6 +807,30 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             }
             return true;
         }
+        case 1014u: { // DCBZ (zero 128-byte aligned Cell BE cache line)
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = (base + static_cast<uint32_t>(state_.gpr[insn.rb])) & ~127u;
+            if (static_cast<uint64_t>(addr) + 128u > memory_.size()) {
+                state_.trap_reason = PpuTrapReason::MemoryFault;
+                state_.trap_info = addr;
+                return false;
+            }
+            std::memset(memory_.data() + addr, 0, 128u);
+            return true;
+        }
+        case 54u:  // DCBST (cache store hint)
+        case 86u:  // DCBF  (cache flush hint)
+        case 246u: // DCBTST (data cache block touch for store)
+        case 278u: // DCBT  (data cache block touch)
+        case 982u: // ICBI  (instruction cache block invalidate)
+            return true;
+        case 83u: { // MFMSR (user-mode baseline MSR snapshot)
+            state_.gpr[insn.rd] = 0x8000000000000000ULL | 0x000000000000D032ULL;
+            return true;
+        }
+        case 146u: // MTMSR
+        case 178u: // MTMSRD (no-op in user-mode HLE interpreter)
+            return true;
         case 597u: { // LSWI (load string word immediate)
             uint32_t addr = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             uint32_t n = (insn.rb == 0) ? 32u : insn.rb;
