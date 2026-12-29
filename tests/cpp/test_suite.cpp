@@ -2581,6 +2581,46 @@ static void test_phase33_vmx_pack_unpack() {
     CHECK((s.vscr & 1u) == 1u, "P33 VPK* sets VSCR[SAT]");
 }
 
+static void test_phase34_vmx_logic_sel_and_pack_shift() {
+    PpuInterpreter ppu(0x10000);
+    auto& s = ppu.State();
+    auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+        return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+    };
+    auto vmx4 = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t vc, uint32_t xo6) -> uint32_t {
+        return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | ((vc & 31u) << 6) | (xo6 & 0x3Fu);
+    };
+    s.vscr = 0u;
+    s.vr[1].u16[0] = 0x1234u; s.vr[2].u16[0] = 0x5678u;
+    s.vr[3].u16[0] = static_cast<uint16_t>(-5); s.vr[4].u16[0] = 500u;
+    s.vr[5].u32[0] = 0xF0F00F0Fu; s.vr[6].u32[0] = 0x0FF0F0F0u; s.vr[7].u32[0] = 0xFFFF0000u;
+    s.vr[8].u8[0] = 0x81u; s.vr[9].u8[0] = 1u;
+
+    const uint32_t prog[] = {
+        vmx(10, 1, 2, 0x00Eu),  // VPKUHUM
+        vmx(11, 3, 4, 0x10Eu),  // VPKSHUS
+        vmx(12, 5, 6, 0x404u),  // VAND
+        vmx(13, 5, 6, 0x444u),  // VANDC
+        vmx(14, 5, 6, 0x484u),  // VOR
+        vmx(15, 5, 6, 0x4C4u),  // VXOR
+        vmx(16, 5, 6, 0x504u),  // VNOR
+        vmx4(17, 5, 6, 7, 42u), // VSEL
+        vmx(18, 8, 9, 0x1C4u),  // VSL by 1
+        vmx(19, 8, 9, 0x2C4u),  // VSR by 1
+    };
+    uint32_t pc = 0x1000u;
+    for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+    s.cia = 0x1000u;
+    for (int i = 0; i < 10; ++i) CHECK(ppu.Step(), "P34 VMX step succeeds");
+    CHECK(s.vr[10].u8[8] == 0x34u && s.vr[10].u8[0] == 0x78u, "P34 VPKUHUM");
+    CHECK(s.vr[11].u8[8] == 0u && s.vr[11].u8[0] == 255u && (s.vscr & 1u) == 1u, "P34 VPKSHUS + VSCR[SAT]");
+    CHECK(s.vr[12].u32[0] == 0x00F00000u && s.vr[13].u32[0] == 0xF0000F0Fu, "P34 VAND/VANDC");
+    CHECK(s.vr[14].u32[0] == 0xFFF0FFFFu && s.vr[15].u32[0] == 0xFF00FFFFu && s.vr[16].u32[0] == 0x000F0000u, "P34 VOR/VXOR/VNOR");
+    CHECK(s.vr[17].u32[0] == 0x0FF00F0Fu, "P34 VSEL");
+    CHECK(s.vr[18].u8[0] == 0x02u && s.vr[18].u8[1] == 0x01u, "P34 VSL carry across byte");
+    CHECK(s.vr[19].u8[0] == 0x40u, "P34 VSR shifts right");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2625,6 +2665,7 @@ int main() {
     test_phase31_vmx_vcmpgt();
     test_phase32_vmx_fp_estimates();
     test_phase33_vmx_pack_unpack();
+    test_phase34_vmx_logic_sel_and_pack_shift();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

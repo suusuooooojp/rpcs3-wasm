@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0-wasm] — 2026-12-29
+### Added
+- **PPU VMX Pack/Shift & Logic Verification (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VPKUHUM` (`0x00E`), `VPKUWUM` (`0x04E`), `VPKSHUS` (`0x10E`), `VPKSWUS` (`0x14E`), `VPKPX` (`0x30E`), `VSL` (`0x1C4`), `VSR` (`0x2C4`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase34_vmx_logic_sel_and_pack_shift()` verifying `VPKUHUM`/`VPKSHUS`, `VAND`/`VANDC`/`VOR`/`VXOR`/`VNOR`/`VSEL`, and `VSL`/`VSR` byte carries.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.34.0-wasm`.
+- **Verification**: **609 ST / 616 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.33.0-wasm] — 2026-12-29
 ### Added
 - **PPU VMX Pack/Unpack Ops (`wasm/cpu/ppu_interpreter.cpp`)**: Added 10 upstream-verified ops: `VPKUHUS` (`0x08E`), `VPKUWUS` (`0x0CE`), `VPKSHSS` (`0x18E`), `VPKSWSS` (`0x1CE`), `VUPKHSB` (`0x20E`), `VUPKHSH` (`0x24E`), `VUPKLSB` (`0x28E`), `VUPKLSH` (`0x2CE`), `VUPKHPX` (`0x34E`), `VUPKLPX` (`0x3CE`) with `VSCR[SAT]` updates. (Note: `VUPKHSW`/`VUPKLSW` are VSX/POWER7, not in Cell/PPU Altivec `PPUOpcodes.h`.)

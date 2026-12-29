@@ -483,6 +483,78 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
             vd = res;
             return true;
         }
+        case 0x00Eu: { // VPKUHUM (pack u16 -> u8 modulo)
+            V128 res{};
+            for (int i = 0; i < 8; ++i) {
+                res.u8[i + 8] = static_cast<uint8_t>(va.u16[i]);
+                res.u8[i]     = static_cast<uint8_t>(vb.u16[i]);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x04Eu: { // VPKUWUM (pack u32 -> u16 modulo)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) {
+                res.u16[i + 4] = static_cast<uint16_t>(va.u32[i]);
+                res.u16[i]     = static_cast<uint16_t>(vb.u32[i]);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x10Eu: { // VPKSHUS (pack s16 -> u8 sat)
+            V128 res{};
+            for (int i = 0; i < 8; ++i) {
+                const int16_t a = static_cast<int16_t>(va.u16[i]), b = static_cast<int16_t>(vb.u16[i]);
+                if (a < 0) { res.u8[i + 8] = 0u; state_.vscr |= 1u; } else if (a > 255) { res.u8[i + 8] = 255u; state_.vscr |= 1u; } else res.u8[i + 8] = static_cast<uint8_t>(a);
+                if (b < 0) { res.u8[i]     = 0u; state_.vscr |= 1u; } else if (b > 255) { res.u8[i]     = 255u; state_.vscr |= 1u; } else res.u8[i]     = static_cast<uint8_t>(b);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x14Eu: { // VPKSWUS (pack s32 -> u16 sat)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) {
+                const int32_t a = static_cast<int32_t>(va.u32[i]), b = static_cast<int32_t>(vb.u32[i]);
+                if (a < 0) { res.u16[i + 4] = 0u; state_.vscr |= 1u; } else if (a > 65535) { res.u16[i + 4] = 65535u; state_.vscr |= 1u; } else res.u16[i + 4] = static_cast<uint16_t>(a);
+                if (b < 0) { res.u16[i]     = 0u; state_.vscr |= 1u; } else if (b > 65535) { res.u16[i]     = 65535u; state_.vscr |= 1u; } else res.u16[i]     = static_cast<uint16_t>(b);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x30Eu: { // VPKPX (pack ARGB32 -> RGB5551)
+            V128 res{};
+            auto pack_px = [](uint32_t px) -> uint16_t {
+                return static_cast<uint16_t>(((px >> 9) & 0x8000u) | ((px >> 6) & 0x7C00u) | ((px >> 3) & 0x03E0u) | (px & 0x001Fu));
+            };
+            for (int i = 0; i < 4; ++i) {
+                res.u16[i + 4] = pack_px(va.u32[i]);
+                res.u16[i]     = pack_px(vb.u32[i]);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x1C4u: { // VSL (vector shift left by 3-bit shift count in vb.u8[0])
+            const uint32_t sh = vb.u8[0] & 7u;
+            V128 res{};
+            for (int i = 0; i < 16; ++i) {
+                const uint8_t cur = static_cast<uint8_t>(va.u8[i] << sh);
+                const uint8_t prv = (i > 0 && sh > 0) ? static_cast<uint8_t>(va.u8[i - 1] >> (8u - sh)) : 0u;
+                res.u8[i] = static_cast<uint8_t>(cur | prv);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x2C4u: { // VSR (vector shift right by 3-bit shift count in vb.u8[0])
+            const uint32_t sh = vb.u8[0] & 7u;
+            V128 res{};
+            for (int i = 0; i < 16; ++i) {
+                const uint8_t cur = static_cast<uint8_t>(va.u8[i] >> sh);
+                const uint8_t nxt = (i < 15 && sh > 0) ? static_cast<uint8_t>(va.u8[i + 1] << (8u - sh)) : 0u;
+                res.u8[i] = static_cast<uint8_t>(cur | nxt);
+            }
+            vd = res;
+            return true;
+        }
         case 0x104u: { // VSLB
             for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(va.u8[i] << (vb.u8[i] & 7u));
             return true;
