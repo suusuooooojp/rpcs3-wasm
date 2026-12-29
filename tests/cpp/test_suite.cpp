@@ -3525,6 +3525,7 @@ static void test_phase57_hle_library_expansion() {
 
     bool ok = false;
     CHECK(reg.Invoke("cellAudio", 0x0B168F92u, 0, 0, 0, 0, ok) == 0 && ok, "P57 invoke cellAudioInit");
+    CHECK(reg.Invoke("cellPad", 0x1CF98800u, 1, 0, 0, 0, ok) == 0 && ok, "P57 invoke cellPadInit");
     CHECK(reg.Invoke("cellPad", 0xA703A51Du, 0, 0, 0, 0, ok) == 0 && ok, "P57 invoke cellPadGetInfo2");
     CHECK(reg.RegisteredCount() >= 20u, "P57 core HLE registry has >= 20 functions");
 }
