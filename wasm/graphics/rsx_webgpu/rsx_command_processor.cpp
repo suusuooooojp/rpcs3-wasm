@@ -20,8 +20,11 @@ uint32_t RsxCommandProcessor::ReadRegister(uint32_t reg) const {
 }
 
 void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
-    regs_[method] = arg;
     commands_processed_++;
+    if (method == NV4097_NO_OPERATION) {
+        return;
+    }
+    regs_[method] = arg;
 
     switch (method) {
         case NV4097_NO_OPERATION:

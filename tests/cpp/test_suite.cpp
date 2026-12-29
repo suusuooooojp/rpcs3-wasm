@@ -3288,6 +3288,28 @@ static void test_phase48_multi_elf_integration() {
     CHECK(lv2.SyscallCount() == 4u, "P48 ELF64 issued all 4 syscalls");
 }
 
+static void test_phase49_perf_and_cache_tuning() {
+    using namespace rpcs3_wasm::rsx;
+    RsxCommandProcessor cp;
+    for (int i = 0; i < 10000; ++i) {
+        cp.ProcessMethod(NV4097_NO_OPERATION, 0u);
+    }
+    CHECK(cp.CommandsProcessed() == 10000u && cp.UnhandledMethods().empty(),
+          "P49 RSX NOP fast path counts commands cleanly");
+
+    RsxPipelineCache cache;
+    for (uint64_t i = 0; i < RsxPipelineCache::kMaxEntries + 16; ++i) {
+        PipelineCacheEntry e{};
+        e.key_hash = 0x1000ULL + i;
+        e.vertex_wgsl = "vs";
+        e.fragment_wgsl = "fs";
+        e.last_used_frame = i;
+        cache.Insert(e);
+    }
+    CHECK(cache.Size() <= RsxPipelineCache::kMaxEntries,
+          "P49 RsxPipelineCache enforces kMaxEntries LRU ceiling");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3347,6 +3369,7 @@ int main() {
     test_phase46_input_bridge_expansion();
     test_phase47_browser_stability_budget();
     test_phase48_multi_elf_integration();
+    test_phase49_perf_and_cache_tuning();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

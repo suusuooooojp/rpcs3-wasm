@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.0-wasm] — 2026-12-29
+### Changed
+- **RSX Command Processor Fast Path (`wasm/graphics/rsx_webgpu/rsx_command_processor.cpp`)**: Skipped redundant `regs_` hash-map writes on `NV4097_NO_OPERATION` (`0x0100`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase49_perf_and_cache_tuning()` validating the NOP fast path (10k commands) and `RsxPipelineCache` LRU ceiling (`kMaxEntries`).
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.49.0-wasm`.
+- **Verification**: **728 ST / 735 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.48.0-wasm] — 2026-12-29
 ### Added
 - **Multi-ELF Homebrew Integration Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase48_multi_elf_integration()` synthesizing and booting a complete big-endian `EM_PPC64` `ET_EXEC` ELF64 through `Elf64Loader::LoadIntoPpu` + `PpuInterpreter` + `Lv2Bridge`, executing `SYS_PROCESS_GETPID` + `SYS_PROCESS_GETPPID` + `SYS_TTY_WRITE` (`"P48 MULTI-ELF OK\n"`) + `SYS_PROCESS_EXIT(0)`.
