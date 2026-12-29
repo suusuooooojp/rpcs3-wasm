@@ -3047,6 +3047,37 @@ static void test_phase41_prx_reloc_expansion() {
     CHECK(read_be16(mem.data() + 0x1000Au) == 0x0002u, "P41 R_PPC64_ADDR16_HIGHEST patched");
 }
 
+static void test_phase42_hle_core_modules() {
+    HleModuleRegistry hle;
+    hle.RegisterCoreModules();
+    CHECK(hle.RegisteredCount() >= 9u, "P42 core HLE modules registered (>=9 NIDs)");
+    CHECK(hle.FindSymbolName("cellSysmodule", 0x32267A31u) == "cellSysmoduleLoadModule",
+          "P42 cellSysmoduleLoadModule NID symbol lookup");
+
+    bool resolved = false;
+    // IsLoaded before LoadModule -> CELL_SYSMODULE_ERROR_UNLOADED (0x80012001)
+    CHECK(hle.Invoke("cellSysmodule", 0x5A59E258u, 0x10u, 0, 0, 0, resolved) ==
+          static_cast<int64_t>(0x80012001LL) && resolved,
+          "P42 cellSysmoduleIsLoaded returns UNLOADED initially");
+    CHECK(hle.Invoke("cellSysmodule", 0x32267A31u, 0x10u, 0, 0, 0, resolved) == 0 && resolved,
+          "P42 cellSysmoduleLoadModule(0x10)");
+    CHECK(hle.Invoke("cellSysmodule", 0x5A59E258u, 0x10u, 0, 0, 0, resolved) == 0 && resolved,
+          "P42 cellSysmoduleIsLoaded returns 0 after LoadModule");
+    CHECK(hle.Invoke("cellSysmodule", 0x112A5EE9u, 0x10u, 0, 0, 0, resolved) == 0 && resolved,
+          "P42 cellSysmoduleUnloadModule(0x10)");
+    CHECK(hle.Invoke("cellSysmodule", 0x5A59E258u, 0x10u, 0, 0, 0, resolved) ==
+          static_cast<int64_t>(0x80012001LL) && resolved,
+          "P42 cellSysmoduleIsLoaded returns UNLOADED after UnloadModule");
+    CHECK(hle.Invoke("cellSysutil", 0x189A74DAu, 0, 0, 0, 0, resolved) == 0 && resolved,
+          "P42 cellSysutilCheckCallback");
+    CHECK(hle.Invoke("sysPrxForUser", 0x350D454Eu, 0, 0, 0, 0, resolved) == 0 && resolved,
+          "P42 sysPrxForUser::sys_ppu_thread_get_id");
+    // Unresolved NID logs properly
+    CHECK(hle.Invoke("cellFakeMod", 0xDEADBEEFu, 0, 0, 0, 0, resolved) ==
+          static_cast<int64_t>(0x80010003LL) && !resolved && !hle.UnresolvedLog().empty(),
+          "P42 unresolved NID returns CELL_ENOSYS and logs");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3099,6 +3130,7 @@ int main() {
     test_phase39_ppu_thread_sync_expansion();
     test_phase40_lv2_syscall_expansion();
     test_phase41_prx_reloc_expansion();
+    test_phase42_hle_core_modules();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

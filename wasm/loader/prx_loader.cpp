@@ -79,8 +79,49 @@ int64_t HleModuleRegistry::Invoke(const std::string& module_name, uint32_t nid,
     return it->second.fn(r3, r4, r5, r6);
 }
 
+std::string HleModuleRegistry::FindSymbolName(const std::string& module_name, uint32_t nid) const {
+    auto it = entries_.find(MakeKey(module_name, nid));
+    return (it == entries_.end()) ? std::string{} : it->second.name;
+}
+
+void HleModuleRegistry::RegisterCoreModules() {
+    // cellSysmodule (stateful load/unload/isLoaded tracking)
+    RegisterFunction("cellSysmodule", 0x63FF6FF9u, "cellSysmoduleInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSysmodule", 0x32267A31u, "cellSysmoduleLoadModule",
+                     [this](uint64_t id, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         loaded_sysmodules_[static_cast<uint32_t>(id)] = true;
+                         return 0;
+                     });
+    RegisterFunction("cellSysmodule", 0x112A5EE9u, "cellSysmoduleUnloadModule",
+                     [this](uint64_t id, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         loaded_sysmodules_.erase(static_cast<uint32_t>(id));
+                         return 0;
+                     });
+    RegisterFunction("cellSysmodule", 0x5A59E258u, "cellSysmoduleIsLoaded",
+                     [this](uint64_t id, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         auto it = loaded_sysmodules_.find(static_cast<uint32_t>(id));
+                         return (it != loaded_sysmodules_.end() && it->second) ? 0 : static_cast<int64_t>(0x80012001LL);
+                     });
+
+    // cellSysutil
+    RegisterFunction("cellSysutil", 0x189A74DAu, "cellSysutilCheckCallback",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSysutil", 0x40E895D3u, "cellSysutilGetSystemParamInt",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // sysPrxForUser
+    RegisterFunction("sysPrxForUser", 0xE6F2C1E7u, "sys_process_exit",
+                     [](uint64_t code, uint64_t, uint64_t, uint64_t) -> int64_t { return static_cast<int64_t>(code); });
+    RegisterFunction("sysPrxForUser", 0x350D454Eu, "sys_ppu_thread_get_id",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("sysPrxForUser", 0x2F85C0EFu, "sys_lwmutex_create",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+}
+
 void HleModuleRegistry::Clear() {
     entries_.clear();
+    loaded_sysmodules_.clear();
     unresolved_log_.clear();
 }
 

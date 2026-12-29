@@ -60,6 +60,7 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
     inst.lv2 = std::make_unique<rpcs3_wasm::Lv2Bridge>();
     inst.prx = std::make_unique<rpcs3_wasm::PrxLoader>();
     inst.hle = std::make_unique<rpcs3_wasm::HleModuleRegistry>();
+    inst.hle->RegisterCoreModules();
 
     inst.lv2->SetTtyCallback([&inst](const std::string& msg) {
         inst.last_tty += msg;
@@ -403,5 +404,5 @@ WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.41.0-wasm";
+    return "0.42.0-wasm";
 }

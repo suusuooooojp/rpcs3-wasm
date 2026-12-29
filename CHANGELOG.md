@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.0-wasm] — 2026-12-29
+### Added
+- **HLE NID Registry & Core Modules (`wasm/loader/prx_loader.{h,cpp}`, `wasm/wasm_exports.cpp`)**: Added `HleModuleRegistry::RegisterCoreModules()` and `FindSymbolName()` registering stateful `cellSysmodule` (`Initialize`, `LoadModule`, `UnloadModule`, `IsLoaded`), `cellSysutil` (`CheckCallback`, `GetSystemParamInt`), and `sysPrxForUser` (`sys_process_exit`, `sys_ppu_thread_get_id`, `sys_lwmutex_create`), auto-registered on WASM init.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase42_hle_core_modules()` verifying stateful module lifecycle and unresolved NID diagnostics.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.42.0-wasm`.
+- **Verification**: **698 ST / 705 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.41.0-wasm] — 2026-12-29
 ### Added
 - **PRX/ELF64 Relocation Expansion (`wasm/loader/prx_loader.cpp`)**: Added 6 PPC64 ELF relocation handlers: `R_PPC64_NONE` (`0`), `R_PPC64_ADDR16_HIGHER` (`39`), `R_PPC64_ADDR16_HIGHERA` (`40`), `R_PPC64_ADDR16_HIGHEST` (`41`), `R_PPC64_ADDR16_HIGHESTA` (`42`), and `R_PPC64_REL64` (`44`).

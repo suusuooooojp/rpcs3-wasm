@@ -74,7 +74,9 @@ public:
     using HleFn = std::function<int64_t(uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6)>;
 
     void RegisterFunction(const std::string& module_name, uint32_t nid, const std::string& symbol_name, HleFn fn);
+    void RegisterCoreModules();
     bool HasFunction(const std::string& module_name, uint32_t nid) const;
+    std::string FindSymbolName(const std::string& module_name, uint32_t nid) const;
     int64_t Invoke(const std::string& module_name, uint32_t nid,
                    uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6, bool& resolved);
     void Clear();
@@ -89,6 +91,7 @@ private:
     };
     static std::string MakeKey(const std::string& mod, uint32_t nid);
     std::unordered_map<std::string, Entry> entries_;
+    std::unordered_map<uint32_t, bool> loaded_sysmodules_;
     std::vector<std::string> unresolved_log_;
 };
 
