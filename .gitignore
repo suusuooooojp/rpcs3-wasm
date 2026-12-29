@@ -9,9 +9,7 @@ dist/
 *.dylib
 *.wasm.map
 
-# Generated WASM outputs (built by CI / scripts/build_wasm.sh)
-web/wasm/*.wasm
-web/wasm/*.js
+# Generated WASM outputs (keep prebuilt rpcs3_wasm.{js,wasm} tracked)
 web/wasm/*.worker.js
 web/wasm/*.d.ts
 
