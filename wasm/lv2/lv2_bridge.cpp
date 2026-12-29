@@ -23,6 +23,8 @@ constexpr int64_t CELL_EBADF     = static_cast<int64_t>(0x8001002ALL);
 // Standard PS3 CellOS LV2 syscall numbers (rpcs3/Emu/Cell/lv2/lv2.cpp)
 constexpr uint64_t SYS_PROCESS_GETPID            = 1;
 constexpr uint64_t SYS_PROCESS_EXIT              = 3;
+constexpr uint64_t SYS_PROCESS_IS_SPU_LOCK_LINE_RESERVATION_ADDRESS = 14;
+constexpr uint64_t SYS_PROCESS_GETPPID           = 18;
 constexpr uint64_t SYS_PROCESS_GET_SDK_VERSION   = 25;
 constexpr uint64_t SYS_PPU_THREAD_EXIT           = 41;
 constexpr uint64_t SYS_PPU_THREAD_YIELD          = 43;
@@ -64,6 +66,7 @@ constexpr uint64_t SYS_EVENT_PORT_SEND           = 140;
 constexpr uint64_t SYS_TIMER_USLEEP              = 141;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
+constexpr uint64_t SYS_TIME_GET_TIMEZONE         = 146;
 constexpr uint64_t SYS_TIME_GET_TIMEBASE_FREQ    = 147;
 constexpr uint64_t SYS_SPU_THREAD_GET_EXIT_STATUS  = 165;
 constexpr uint64_t SYS_SPU_THREAD_SET_ARGUMENT     = 166;
@@ -85,8 +88,11 @@ constexpr uint64_t SYS_FS_WRITE                  = 803;
 constexpr uint64_t SYS_FS_CLOSE                  = 804;
 constexpr uint64_t SYS_FS_STAT                   = 808;
 constexpr uint64_t SYS_FS_FSTAT                  = 809;
+constexpr uint64_t SYS_FS_RENAME                 = 813;
 constexpr uint64_t SYS_FS_UNLINK                 = 814;
 constexpr uint64_t SYS_FS_LSEEK                  = 818;
+constexpr uint64_t SYS_FS_TRUNCATE               = 831;
+constexpr uint64_t SYS_FS_FTRUNCATE              = 832;
 
 constexpr uint64_t kPs3TimebaseFrequencyHz = 79'800'000ULL;
 
@@ -1375,6 +1381,59 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
                 next_pos = it->second.pos;
             }
             if (mem && pos_out + 8 <= mem_size) write_be64(mem + pos_out, next_pos);
+            return CELL_OK;
+        }
+
+        case SYS_PROCESS_GETPPID:
+            return 0;
+
+        case SYS_PROCESS_IS_SPU_LOCK_LINE_RESERVATION_ADDRESS: {
+            const uint32_t addr = static_cast<uint32_t>(ppu.gpr[3]);
+            return (addr < mem_size) ? CELL_OK : CELL_EFAULT;
+        }
+
+        case SYS_TIME_GET_TIMEZONE: {
+            const uint32_t tz_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t st_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            if (!mem || tz_addr + 4 > mem_size || st_addr + 4 > mem_size) return CELL_EFAULT;
+            write_be32(mem + tz_addr, 0u); // UTC
+            write_be32(mem + st_addr, 0u); // DST off
+            return CELL_OK;
+        }
+
+        case SYS_FS_RENAME: {
+            const std::string from = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            const std::string to = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[4]));
+            if (from.empty() || to.empty()) return CELL_EINVAL;
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            auto it = vfs_files_.find(from);
+            if (it == vfs_files_.end()) return CELL_ENOENT;
+            vfs_files_[to] = std::move(it->second);
+            vfs_files_.erase(it);
+            return CELL_OK;
+        }
+
+        case SYS_FS_TRUNCATE: {
+            const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            const int64_t size = static_cast<int64_t>(ppu.gpr[4]);
+            if (size < 0) return CELL_EINVAL;
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            auto it = vfs_files_.find(path);
+            if (it == vfs_files_.end()) return CELL_ENOENT;
+            it->second.resize(static_cast<size_t>(size), 0);
+            return CELL_OK;
+        }
+
+        case SYS_FS_FTRUNCATE: {
+            const uint32_t fd = static_cast<uint32_t>(ppu.gpr[3]);
+            const int64_t size = static_cast<int64_t>(ppu.gpr[4]);
+            if (size < 0) return CELL_EINVAL;
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            auto it = open_fds_.find(fd);
+            if (it == open_fds_.end()) return CELL_EBADF;
+            auto fit = vfs_files_.find(it->second.path);
+            if (fit == vfs_files_.end()) return CELL_ENOENT;
+            fit->second.resize(static_cast<size_t>(size), 0);
             return CELL_OK;
         }
 

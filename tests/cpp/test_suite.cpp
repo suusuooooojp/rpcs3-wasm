@@ -2944,6 +2944,58 @@ static void test_phase39_ppu_thread_sync_expansion() {
           "P39 SYS_COND_SIGNAL_TO");
 }
 
+static void test_phase40_lv2_syscall_expansion() {
+    std::vector<uint8_t> mem(0x40000, 0);
+    PpuState ppu{};
+    Lv2Bridge lv2;
+
+    // GETPPID (18)
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 18) == 0,
+          "P40 SYS_PROCESS_GETPPID == 0");
+
+    // IS_SPU_LOCK_LINE_RESERVATION_ADDRESS (14)
+    ppu.gpr[3] = 0x2000;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 14) == 0,
+          "P40 valid reservation address");
+    ppu.gpr[3] = 0xFFFFFFFF;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 14) ==
+          static_cast<int64_t>(0x8001000DLL),
+          "P40 invalid reservation address returns CELL_EFAULT");
+
+    // TIME_GET_TIMEZONE (146)
+    ppu.gpr[3] = 0x1100;
+    ppu.gpr[4] = 0x1104;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 146) == 0 &&
+          read_be32(mem.data() + 0x1100) == 0u,
+          "P40 SYS_TIME_GET_TIMEZONE returns UTC");
+
+    // FS_RENAME (813) + FS_TRUNCATE (831) + FS_FTRUNCATE (832)
+    lv2.MountFile("/dev_hdd0/a.bin", {'A', 'B', 'C', 'D'});
+    std::memcpy(mem.data() + 0x1200, "/dev_hdd0/a.bin\0", 16);
+    std::memcpy(mem.data() + 0x1240, "/dev_hdd0/b.bin\0", 16);
+    ppu.gpr[3] = 0x1200;
+    ppu.gpr[4] = 0x1240;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 813) == 0 &&
+          !lv2.HasMountedFile("/dev_hdd0/a.bin") && lv2.HasMountedFile("/dev_hdd0/b.bin"),
+          "P40 SYS_FS_RENAME moves file in VFS");
+
+    ppu.gpr[3] = 0x1240;
+    ppu.gpr[4] = 2;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 831) == 0,
+          "P40 SYS_FS_TRUNCATE resizes file");
+    ppu.gpr[3] = 0x1240;
+    ppu.gpr[4] = 0x1300;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 808) == 0 &&
+          read_be64(mem.data() + 0x1300 + 40) == 2ULL,
+          "P40 truncated file size == 2");
+
+    ppu.gpr[3] = 9999; // invalid fd
+    ppu.gpr[4] = 10;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 832) ==
+          static_cast<int64_t>(0x8001002ALL),
+          "P40 SYS_FS_FTRUNCATE bad fd returns CELL_EBADF");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2994,6 +3046,7 @@ int main() {
     test_phase37_spu_channels_mfc();
     test_phase38_spu_double_fp_fpscr();
     test_phase39_ppu_thread_sync_expansion();
+    test_phase40_lv2_syscall_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0-wasm] — 2026-12-29
+### Added
+- **LV2 Syscall Expansion (`wasm/lv2/lv2_bridge.cpp`)**: Added `SYS_PROCESS_IS_SPU_LOCK_LINE_RESERVATION_ADDRESS` (`14`), `SYS_PROCESS_GETPPID` (`18`), `SYS_TIME_GET_TIMEZONE` (`146`), `SYS_FS_RENAME` (`813`), `SYS_FS_TRUNCATE` (`831`), and `SYS_FS_FTRUNCATE` (`832`) with CellOS error codes (`CELL_EFAULT`, `CELL_ENOENT`, `CELL_EBADF`, `CELL_EINVAL`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase40_lv2_syscall_expansion()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.40.0-wasm`.
+- **Verification**: **683 ST / 690 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.39.0-wasm] — 2026-12-29
 ### Added
 - **PPU Thread & Sync Expansion (`wasm/lv2/lv2_bridge.{h,cpp}`)**: Added recursive mutex support (`SYS_SYNC_RECURSIVE` flag `0x10`, `recursion_count`), non-owner `CELL_EPERM` check on `SYS_MUTEX_UNLOCK`, `SYS_PPU_THREAD_GET_STACK_INFORMATION` (`49`), `SYS_PPU_THREAD_RENAME` (`56`), `SYS_COND_SIGNAL_TO` (`110`), and `SYS_SEMAPHORE_GET_VALUE` (`114`).
