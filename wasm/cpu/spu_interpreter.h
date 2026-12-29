@@ -108,6 +108,7 @@ struct SpuState {
     uint32_t event_status = 0;
     uint32_t event_mask = 0;
     uint32_t decrementer = 0;
+    bool     decrementer_running = false;
     uint32_t mach_stat = 0;
     uint32_t srr0 = 0;
     bool     interrupts_enabled = false;
@@ -126,6 +127,8 @@ struct SpuState {
     uint32_t sig_notify2 = 0;
     bool sig_notify1_pending = false;
     bool sig_notify2_pending = false;
+    bool sig_notify1_or_mode = false;
+    bool sig_notify2_or_mode = false;
 
     uint64_t executed_instructions = 0;
     uint64_t dma_transfers = 0;
@@ -152,6 +155,8 @@ public:
     bool PopOutMbox(uint32_t& out);
     uint32_t InMboxCount() const { return state_.in_mbox_count; }
     uint32_t OutMboxCount() const { return state_.out_mbox_count; }
+    void SetSignal1Mode(bool or_mode) { state_.sig_notify1_or_mode = or_mode; }
+    void SetSignal2Mode(bool or_mode) { state_.sig_notify2_or_mode = or_mode; }
     void WriteSignal1(uint32_t val);
     void WriteSignal2(uint32_t val);
 

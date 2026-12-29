@@ -172,13 +172,13 @@ bool SpuInterpreter::PopOutMbox(uint32_t& out) {
 }
 
 void SpuInterpreter::WriteSignal1(uint32_t val) {
-    state_.sig_notify1 = val;
+    state_.sig_notify1 = state_.sig_notify1_or_mode ? (state_.sig_notify1 | val) : val;
     state_.sig_notify1_pending = true;
     state_.event_status |= (1u << 10);
 }
 
 void SpuInterpreter::WriteSignal2(uint32_t val) {
-    state_.sig_notify2 = val;
+    state_.sig_notify2 = state_.sig_notify2_or_mode ? (state_.sig_notify2 | val) : val;
     state_.sig_notify2_pending = true;
     state_.event_status |= (1u << 9);
 }
@@ -1507,7 +1507,11 @@ bool SpuInterpreter::Step() {
                 switch (ra) {
                     case 1u:  state_.event_mask = val; break;
                     case 2u:  state_.event_status &= ~val; break; // SPU_WrEventAck
-                    case 7u:  state_.decrementer = val; break;    // SPU_WrDec
+                    case 7u: // SPU_WrDec
+                        state_.decrementer = val;
+                        state_.decrementer_running = true;
+                        state_.event_status &= ~(1u << 5); // clear prior timer event on reload
+                        break;
                     case 16u: state_.mfc_lsa = val; break;
                     case 17u: state_.mfc_ea_high = val; break;
                     case 18u: state_.mfc_ea_low = val; break;
@@ -1519,7 +1523,18 @@ bool SpuInterpreter::Step() {
                         break;
                     }
                     case 22u: state_.mfc_tag_mask = val; break;
-                    case 23u: state_.mfc_tag_update_mode = val & 3u; break; // MFC_WrTagUpdate
+                    case 23u: { // MFC_WrTagUpdate
+                        state_.mfc_tag_update_mode = val & 3u;
+                        const uint32_t masked = state_.mfc_tag_status & state_.mfc_tag_mask;
+                        const bool satisfied =
+                            (state_.mfc_tag_update_mode == 0u) ||
+                            (state_.mfc_tag_update_mode == 1u && masked != 0u) ||
+                            (state_.mfc_tag_update_mode == 2u && state_.mfc_tag_mask != 0u && masked == state_.mfc_tag_mask);
+                        if (satisfied) {
+                            state_.event_status |= 0x0001u; // MFC_TAG_UPDATE_EVENT
+                        }
+                        break;
+                    }
                     case 26u: state_.mfc_list_stall_stat &= ~val; break;    // MFC_WrListStallAck
                     case 28u: // SPU_WrOutMbox
                         state_.out_mbox = val;
@@ -1579,6 +1594,14 @@ bool SpuInterpreter::Step() {
 
     if (handled) {
         state_.executed_instructions++;
+        const bool is_wrdec = (((raw >> 21) & 0x7FFu) == 0x10Du) && (((raw >> 7) & 0x7Fu) == 7u);
+        if (state_.decrementer_running && !is_wrdec) {
+            const uint32_t prev = state_.decrementer;
+            state_.decrementer = prev - 1u;
+            if (prev == 0u) {
+                state_.event_status |= (1u << 5); // SPU_EVENT_TM (decrementer event)
+            }
+        }
         state_.pc = state_.npc;
     }
     return handled;

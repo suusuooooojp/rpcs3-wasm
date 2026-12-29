@@ -55,6 +55,10 @@ public:
     static bool DecodeDxt1ToRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
     static bool DecodeDxt23ToRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
     static bool DecodeDxt45ToRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
+    static bool DecodeToRgba8(RsxTextureFormat fmt, const uint8_t* src, uint8_t* dst,
+                              uint32_t width, uint32_t height, bool swizzled = false);
+    static bool GenerateMipLevelRgba8(const uint8_t* src, uint32_t src_w, uint32_t src_h,
+                                      uint8_t* dst, uint32_t& dst_w, uint32_t& dst_h);
 
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;

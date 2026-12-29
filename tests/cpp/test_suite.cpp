@@ -5030,6 +5030,91 @@ static void test_phase116_dxt23_dxt45_and_atomic_res() {
           "P116 uncontended LWARX/STWCX. succeeds");
 }
 
+static void test_phase121_spu_dec_sigmode_and_rsx_mips() {
+    // 1. SPU signal notification overwrite vs OR mode
+    {
+        SpuInterpreter spu;
+        spu.SetSignal1Mode(false); // overwrite
+        spu.WriteSignal1(0x0000000Au);
+        spu.WriteSignal1(0x00000005u);
+        CHECK(spu.State().sig_notify1 == 0x00000005u, "P121 SPU signal1 overwrite mode");
+        CHECK((spu.State().event_status & (1u << 10)) != 0u, "P121 SPU signal1 sets event bit 10");
+
+        spu.SetSignal2Mode(true); // OR mode
+        spu.WriteSignal2(0x000000A0u);
+        spu.WriteSignal2(0x00000005u);
+        CHECK(spu.State().sig_notify2 == 0x000000A5u, "P121 SPU signal2 OR mode accumulates bits");
+        CHECK((spu.State().event_status & (1u << 9)) != 0u, "P121 SPU signal2 sets event bit 9");
+    }
+
+    // 2. SPU decrementer ticks on Step() and raises SPU_EVENT_TM (bit 5) on underflow
+    {
+        SpuInterpreter spu;
+        // WRCH op=0x10D, channel=7 (SPU_WrDec), rt=1
+        const uint32_t wrch_dec = (0x10Du << 21) | (7u << 7) | 1u;
+        // WRCH op=0x10D, channel=23 (MFC_WrTagUpdate), rt=2
+        const uint32_t wrch_tag_upd = (0x10Du << 21) | (23u << 7) | 2u;
+        // NOP (LNOP 0x001u << 21)
+        const uint32_t nop = (0x001u << 21);
+        spu.WriteLsBe32(0x00, wrch_dec);
+        spu.WriteLsBe32(0x04, nop);
+        spu.WriteLsBe32(0x08, nop);
+        spu.WriteLsBe32(0x0C, wrch_tag_upd);
+        spu.State().gpr[1].u32[0] = 1u; // decrements: 1->0 (step1), 0->0xFFFFFFFF + event (step2)
+        spu.State().gpr[2].u32[0] = 0u; // immediate MFC_TAG_UPDATE_EVENT
+        spu.State().pc = 0u;
+
+        CHECK(spu.Step(), "P121 SPU WRCH SPU_WrDec");
+        CHECK(spu.State().decrementer_running && spu.State().decrementer == 1u, "P121 SPU dec loaded as 1 without burning write cycle");
+        CHECK(spu.Step(), "P121 SPU NOP ticks dec 1->0");
+        CHECK(spu.State().decrementer == 0u, "P121 SPU dec ticked to 0");
+        CHECK((spu.State().event_status & (1u << 5)) == 0u, "P121 SPU dec event not yet set at 0");
+        CHECK(spu.Step(), "P121 SPU NOP underflows decrementer");
+        CHECK((spu.State().event_status & (1u << 5)) != 0u, "P121 SPU dec event bit 5 raised on underflow");
+        CHECK(spu.State().decrementer == 0xFFFFFFFFu, "P121 SPU dec wraps to 0xFFFFFFFF");
+
+        CHECK(spu.Step(), "P121 SPU WRCH MFC_WrTagUpdate immediate");
+        CHECK((spu.State().event_status & 0x0001u) != 0u, "P121 MFC_TAG_UPDATE_EVENT set on immediate update");
+    }
+
+    // 3. RSX DecodeToRgba8 (R5G6B5, B8, G8B8, A8R8G8B8 swizzled) & GenerateMipLevelRgba8
+    {
+        // R5G6B5 pure red (0xF800 BE)
+        const uint8_t r565[2] = {0xF8u, 0x00u};
+        uint8_t rgba[4] = {};
+        CHECK(rsx::RsxTextureManager::DecodeToRgba8(rsx::RsxTextureFormat::R5G6B5, r565, rgba, 1, 1),
+              "P121 DecodeToRgba8 R5G6B5 ok");
+        CHECK(rgba[0] == 255u && rgba[1] == 0u && rgba[2] == 0u && rgba[3] == 255u,
+              "P121 R5G6B5 pure red decoded accurately");
+
+        // B8 grayscale
+        const uint8_t b8[1] = {0x80u};
+        CHECK(rsx::RsxTextureManager::DecodeToRgba8(rsx::RsxTextureFormat::B8, b8, rgba, 1, 1) &&
+              rgba[0] == 0x80u && rgba[1] == 0x80u && rgba[2] == 0x80u && rgba[3] == 255u,
+              "P121 B8 decoded accurately");
+
+        // G8B8
+        const uint8_t gb8[2] = {0x33u, 0x77u};
+        CHECK(rsx::RsxTextureManager::DecodeToRgba8(rsx::RsxTextureFormat::G8B8, gb8, rgba, 1, 1) &&
+              rgba[0] == 0u && rgba[1] == 0x33u && rgba[2] == 0x77u && rgba[3] == 255u,
+              "P121 G8B8 decoded accurately");
+
+        // 2x2 -> 1x1 box-filter mipmap
+        const uint8_t mip_src[16] = {
+            0, 100, 0, 255,
+            100, 100, 0, 255,
+            0, 200, 0, 255,
+            100, 200, 0, 255,
+        };
+        uint8_t mip_dst[4] = {};
+        uint32_t dw = 0, dh = 0;
+        CHECK(rsx::RsxTextureManager::GenerateMipLevelRgba8(mip_src, 2, 2, mip_dst, dw, dh),
+              "P121 GenerateMipLevelRgba8 2x2->1x1 ok");
+        CHECK(dw == 1u && dh == 1u && mip_dst[0] == 50u && mip_dst[1] == 150u && mip_dst[2] == 0u && mip_dst[3] == 255u,
+              "P121 2x2->1x1 mip average exact");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5141,6 +5226,7 @@ int main() {
     test_phase109_rsx_pipeline_key_and_deswizzle();
     test_phase111_dxt1_pvr_reservation_timer_gcm();
     test_phase116_dxt23_dxt45_and_atomic_res();
+    test_phase121_spu_dec_sigmode_and_rsx_mips();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

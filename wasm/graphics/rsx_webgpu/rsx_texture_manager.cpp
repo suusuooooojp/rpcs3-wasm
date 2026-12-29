@@ -386,4 +386,92 @@ bool RsxTextureManager::DecodeDxt45ToRgba8(const uint8_t* src, uint8_t* dst, uin
     return true;
 }
 
+bool RsxTextureManager::DecodeToRgba8(RsxTextureFormat fmt, const uint8_t* src, uint8_t* dst,
+                                      uint32_t width, uint32_t height, bool swizzled) {
+    if (!src || !dst || width == 0u || height == 0u) return false;
+    const uint32_t pixel_count = width * height;
+    switch (fmt) {
+        case RsxTextureFormat::A8R8G8B8: {
+            if (swizzled) {
+                if (!DeswizzleRgba8(src, dst, width, height)) return false;
+                ConvertArgbToRgba8(dst, dst, pixel_count);
+            } else {
+                ConvertArgbToRgba8(src, dst, pixel_count);
+            }
+            return true;
+        }
+        case RsxTextureFormat::COMPRESSED_DXT1:
+            return DecodeDxt1ToRgba8(src, dst, width, height);
+        case RsxTextureFormat::COMPRESSED_DXT23:
+            return DecodeDxt23ToRgba8(src, dst, width, height);
+        case RsxTextureFormat::COMPRESSED_DXT45:
+            return DecodeDxt45ToRgba8(src, dst, width, height);
+        case RsxTextureFormat::R5G6B5: {
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint16_t p = static_cast<uint16_t>((src[i * 2u] << 8) | src[i * 2u + 1u]);
+                const uint8_t r5 = static_cast<uint8_t>((p >> 11) & 0x1Fu);
+                const uint8_t g6 = static_cast<uint8_t>((p >> 5) & 0x3Fu);
+                const uint8_t b5 = static_cast<uint8_t>(p & 0x1Fu);
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+                dst[o + 1u] = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+                dst[o + 2u] = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+                dst[o + 3u] = 255u;
+            }
+            return true;
+        }
+        case RsxTextureFormat::B8: {
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint8_t v = src[i];
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = v;
+                dst[o + 1u] = v;
+                dst[o + 2u] = v;
+                dst[o + 3u] = 255u;
+            }
+            return true;
+        }
+        case RsxTextureFormat::G8B8: {
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint8_t g = src[i * 2u + 0u];
+                const uint8_t b = src[i * 2u + 1u];
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = 0u;
+                dst[o + 1u] = g;
+                dst[o + 2u] = b;
+                dst[o + 3u] = 255u;
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+bool RsxTextureManager::GenerateMipLevelRgba8(const uint8_t* src, uint32_t src_w, uint32_t src_h,
+                                              uint8_t* dst, uint32_t& dst_w, uint32_t& dst_h) {
+    if (!src || !dst || src_w == 0u || src_h == 0u) return false;
+    dst_w = (src_w > 1u) ? (src_w / 2u) : 1u;
+    dst_h = (src_h > 1u) ? (src_h / 2u) : 1u;
+    for (uint32_t y = 0; y < dst_h; ++y) {
+        const uint32_t sy0 = (y * 2u < src_h) ? (y * 2u) : (src_h - 1u);
+        const uint32_t sy1 = (sy0 + 1u < src_h) ? (sy0 + 1u) : sy0;
+        for (uint32_t x = 0; x < dst_w; ++x) {
+            const uint32_t sx0 = (x * 2u < src_w) ? (x * 2u) : (src_w - 1u);
+            const uint32_t sx1 = (sx0 + 1u < src_w) ? (sx0 + 1u) : sx0;
+            const uint32_t i00 = (sy0 * src_w + sx0) * 4u;
+            const uint32_t i10 = (sy0 * src_w + sx1) * 4u;
+            const uint32_t i01 = (sy1 * src_w + sx0) * 4u;
+            const uint32_t i11 = (sy1 * src_w + sx1) * 4u;
+            const uint32_t di = (y * dst_w + x) * 4u;
+            for (uint32_t c = 0; c < 4u; ++c) {
+                dst[di + c] = static_cast<uint8_t>(
+                    (uint32_t(src[i00 + c]) + uint32_t(src[i10 + c]) +
+                     uint32_t(src[i01 + c]) + uint32_t(src[i11 + c]) + 2u) / 4u);
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace rpcs3_wasm::rsx

@@ -1,3 +1,9 @@
+## [1.25.0-wasm] — 2026-12-29
+- **SPU Decrementer / Signal Modes / MFC Tag Update & RSX Format Dispatch / Mipmaps (`1.21–1.25.0-wasm`)**:
+  - **SPU (`1.21`)**: Added configurable signal notification OR/overwrite modes (`SetSignal1Mode`/`SetSignal2Mode`), live decrementer ticking on `Step()` (without burning the `WRCH SPU_WrDec` write cycle) raising `SPU_EVENT_TM` (bit 5) on underflow, and `MFC_TAG_UPDATE_EVENT` (bit 0) signaling on `MFC_WrTagUpdate` (`immediate`/`any`/`all`).
+  - **RSX (`1.22`)**: Added `RsxTextureManager::DecodeToRgba8()` unified dispatcher (`A8R8G8B8` with optional Morton deswizzle, `COMPRESSED_DXT1/DXT23/DXT45`, `R5G6B5`, `B8`, `G8B8`) and 2×2 box-filter `GenerateMipLevelRgba8()`.
+- **Verified**: ST C++ **1076 passed, 0 failed** (`PPU 25.04 MIPS, SPU 19.06 MIPS`); PT C++ **1083 passed, 0 failed** (`PPU 27.09 MIPS, SPU 18.02 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.20.0-wasm] — 2026-12-29
 - **RSX BC2/BC3 & PPU Cross-Thread Reservation Epoch (`1.16–1.20.0-wasm`)**:
   - **RSX (`1.16`)**: Added CPU fallback BC2 (`DecodeDxt23ToRgba8`) and BC3 (`DecodeDxt45ToRgba8`) 4×4 block decoders on `RsxTextureManager` (completing DXT1/DXT2-3/DXT4-5 CPU decode support for WebGPU devices without native BC textures).
