@@ -83,6 +83,8 @@ public:
     bool ShouldStopSafely() const { return stop_requested_.load(std::memory_order_relaxed); }
 
     uint64_t TotalTrackedBytes() const;
+    uint64_t GetRemainingBytes() const;
+    bool IsWithinBudget(uint64_t additional_bytes) const;
 
 private:
     MemoryBudget() = default;

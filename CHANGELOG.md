@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0-wasm] — 2026-12-29
+### Added
+- **Browser Stability & Memory Budget Monitoring (`wasm/platform/memory_budget.{h,cpp}`)**: Added `GetRemainingBytes()` and `IsWithinBudget(additional_bytes)` for safe preflight allocation checks against the 2.3 GB application ceiling.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase47_browser_stability_budget()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.47.0-wasm`.
+- **Verification**: **721 ST / 728 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.46.0-wasm] — 2026-12-29
 ### Added
 - **InputBridge Expansion (`wasm/input/input_bridge.{h,cpp}`)**: Added `ConnectedCount()`, rising/falling button edge detection (`GetPressedEdges()`, `GetReleasedEdges()`), and DualShock 3 rumble motor state (`SetRumble()`, `GetRumbleSmall()`, `GetRumbleLarge()`).

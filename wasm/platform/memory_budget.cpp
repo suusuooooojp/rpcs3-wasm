@@ -210,4 +210,14 @@ MemoryStatus MemoryBudget::GetStatus() const {
     return static_cast<MemoryStatus>(status_.load(std::memory_order_relaxed));
 }
 
+uint64_t MemoryBudget::GetRemainingBytes() const {
+    const uint64_t used = TotalTrackedBytes();
+    return (used >= kMemoryLimitBytes) ? 0ULL : (kMemoryLimitBytes - used);
+}
+
+bool MemoryBudget::IsWithinBudget(uint64_t additional_bytes) const {
+    const uint64_t used = TotalTrackedBytes();
+    return additional_bytes <= GetRemainingBytes() && (used + additional_bytes) <= kMemoryLimitBytes;
+}
+
 } // namespace rpcs3_wasm

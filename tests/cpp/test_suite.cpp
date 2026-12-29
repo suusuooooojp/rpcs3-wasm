@@ -3195,6 +3195,20 @@ static void test_phase46_input_bridge_expansion() {
           "P46 DisconnectAll resets pads and rumble");
 }
 
+static void test_phase47_browser_stability_budget() {
+    auto& mb = MemoryBudget::Instance();
+    mb.Reset();
+    CHECK(mb.GetRemainingBytes() == kMemoryLimitBytes, "P47 remaining budget equals 2.3GB after reset");
+    CHECK(mb.IsWithinBudget(1024ULL * 1024ULL), "P47 1 MiB fits within budget");
+    CHECK(!mb.IsWithinBudget(kMemoryLimitBytes + 1ULL), "P47 >2.3GB rejected cleanly");
+    CHECK(mb.TryReserve(MemoryCategory::WasmLinear, 64ULL * 1024ULL * 1024ULL),
+          "P47 reserve 64 MiB succeeds");
+    CHECK(mb.GetRemainingBytes() == kMemoryLimitBytes - 64ULL * 1024ULL * 1024ULL,
+          "P47 remaining bytes updated accurately");
+    mb.Release(MemoryCategory::WasmLinear, 64ULL * 1024ULL * 1024ULL);
+    CHECK(mb.GetRemainingBytes() == kMemoryLimitBytes, "P47 release restores budget");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3252,6 +3266,7 @@ int main() {
     test_phase44_webgpu_pipeline_key();
     test_phase45_shader_translator_ops();
     test_phase46_input_bridge_expansion();
+    test_phase47_browser_stability_budget();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
