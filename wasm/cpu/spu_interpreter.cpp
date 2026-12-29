@@ -349,6 +349,7 @@ bool SpuInterpreter::Step() {
     const uint32_t rt_rrr = (raw >> 21) & 0x7Fu;
 
     const uint32_t op11 = (raw >> 21) & 0x7FFu;
+    const uint32_t op10 = (raw >> 22) & 0x3FFu;
     const uint32_t op9  = (raw >> 23) & 0x1FFu;
     const uint32_t op8  = (raw >> 24) & 0xFFu;
     const uint32_t op7  = (raw >> 25) & 0x7Fu;
@@ -356,15 +357,24 @@ bool SpuInterpreter::Step() {
 
     bool handled = true;
 
-    // 4-bit opcode (RRR format): FMA, FNMS, FMS, SELB, SHUFB
-    if (op4 == 0xCu) { // FMA rt, ra, rb, rc
-        spu_fma_f32(state_.gpr[rt_rrr], state_.gpr[ra], state_.gpr[rb], state_.gpr[rc_rrr]);
+    // 4-bit opcode (RRR format, verified upstream SPUOpcodes.h): SELB, SHUFB, MPYA, FNMS, FMA, FMS
+    if (op4 == 0xCu) { // MPYA rt, ra, rb, rc -> (int16)ra * (int16)rb + (int32)rc
+        const auto& va = state_.gpr[ra];
+        const auto& vb = state_.gpr[rb];
+        const auto& vc = state_.gpr[rc_rrr];
+        for (int i = 0; i < 4; ++i) {
+            const int32_t a = static_cast<int16_t>(va.u32[i] & 0xFFFFu);
+            const int32_t b = static_cast<int16_t>(vb.u32[i] & 0xFFFFu);
+            state_.gpr[rt_rrr].u32[i] = static_cast<uint32_t>(a * b + static_cast<int32_t>(vc.u32[i]));
+        }
     } else if (op4 == 0xDu) { // FNMS rt, ra, rb, rc -> rc - ra * rb
         const auto& va = state_.gpr[ra];
         const auto& vb = state_.gpr[rb];
         const auto& vc = state_.gpr[rc_rrr];
         for (int i = 0; i < 4; ++i) state_.gpr[rt_rrr].f32[i] = vc.f32[i] - (va.f32[i] * vb.f32[i]);
-    } else if (op4 == 0xEu) { // FMS rt, ra, rb, rc -> ra * rb - rc
+    } else if (op4 == 0xEu) { // FMA rt, ra, rb, rc -> ra * rb + rc
+        spu_fma_f32(state_.gpr[rt_rrr], state_.gpr[ra], state_.gpr[rb], state_.gpr[rc_rrr]);
+    } else if (op4 == 0xFu) { // FMS rt, ra, rb, rc -> ra * rb - rc
         const auto& va = state_.gpr[ra];
         const auto& vb = state_.gpr[rb];
         const auto& vc = state_.gpr[rc_rrr];
@@ -388,9 +398,45 @@ bool SpuInterpreter::Step() {
             else res.u8[i] = va.u8[sel & 0x0Fu];
         }
         state_.gpr[rt_rrr] = res;
+    } else if (op7 == 0x08u || op7 == 0x09u) { // HBRA, HBRR (branch hint NOPs)
+        // Architectural hint only; no state change in interpreter.
     } else if (op7 == 0x21u) { // ILA (18-bit unsigned)
         const uint32_t imm = (raw >> 7) & 0x3FFFFu;
         for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = imm;
+    } else if (op10 == 0x1D8u) { // CFLTS rt, ra, i8
+        const int scale_exp = 173 - static_cast<int>((raw >> 14) & 0xFFu);
+        const double scale = std::ldexp(1.0, scale_exp);
+        for (int i = 0; i < 4; ++i) {
+            const double v = static_cast<double>(state_.gpr[ra].f32[i]) * scale;
+            int32_t out = 0;
+            if (std::isnan(v) || v <= -2147483648.0) out = std::isnan(v) ? 0 : INT32_MIN;
+            else if (v >= 2147483647.0) out = INT32_MAX;
+            else out = static_cast<int32_t>(v);
+            state_.gpr[rt].u32[i] = static_cast<uint32_t>(out);
+        }
+    } else if (op10 == 0x1D9u) { // CFLTU rt, ra, i8
+        const int scale_exp = 173 - static_cast<int>((raw >> 14) & 0xFFu);
+        const double scale = std::ldexp(1.0, scale_exp);
+        for (int i = 0; i < 4; ++i) {
+            const double v = static_cast<double>(state_.gpr[ra].f32[i]) * scale;
+            uint32_t out = 0;
+            if (std::isnan(v) || v <= 0.0) out = 0u;
+            else if (v >= 4294967295.0) out = UINT32_MAX;
+            else out = static_cast<uint32_t>(v);
+            state_.gpr[rt].u32[i] = out;
+        }
+    } else if (op10 == 0x1DAu) { // CSFLT rt, ra, i8
+        const int scale_exp = static_cast<int>((raw >> 14) & 0xFFu) - 155;
+        const double scale = std::ldexp(1.0, scale_exp);
+        for (int i = 0; i < 4; ++i) {
+            state_.gpr[rt].f32[i] = static_cast<float>(static_cast<double>(static_cast<int32_t>(state_.gpr[ra].u32[i])) * scale);
+        }
+    } else if (op10 == 0x1DBu) { // CUFLT rt, ra, i8
+        const int scale_exp = static_cast<int>((raw >> 14) & 0xFFu) - 155;
+        const double scale = std::ldexp(1.0, scale_exp);
+        for (int i = 0; i < 4; ++i) {
+            state_.gpr[rt].f32[i] = static_cast<float>(static_cast<double>(state_.gpr[ra].u32[i]) * scale);
+        }
     } else if (op8 == 0x1Cu) { // AI
         const int32_t imm = sign_extend((raw >> 14) & 0x3FFu, 10);
         for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] + static_cast<uint32_t>(imm);

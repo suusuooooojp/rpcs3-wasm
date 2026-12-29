@@ -3676,6 +3676,48 @@ static void test_phase60_multi_homebrew_integration() {
     }
 }
 
+static void test_phase61_spu_audit_and_ops() {
+    SpuInterpreter spu;
+    spu.Reset();
+    auto enc_rrr = [](uint32_t op4, uint32_t rt, uint32_t ra, uint32_t rb, uint32_t rc) -> uint32_t {
+        return (op4 << 28) | ((rt & 0x7Fu) << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rc & 0x7Fu);
+    };
+    auto enc_op10 = [](uint32_t op10, uint32_t rt, uint32_t ra, uint32_t i8) -> uint32_t {
+        return (op10 << 22) | ((i8 & 0xFFu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+
+    // MPYA (op4=0xC): (-3) * 4 + 100 = 88
+    spu.State().gpr[1].u32[0] = static_cast<uint32_t>(-3);
+    spu.State().gpr[2].u32[0] = 4u;
+    spu.State().gpr[3].u32[0] = 100u;
+    spu.WriteLsBe32(0x000u, enc_rrr(0xCu, 4, 1, 2, 3));
+    CHECK(spu.Step() && spu.State().gpr[4].u32[0] == 88u, "P61 SPU MPYA op4=0xC computes int16*int16+int32");
+
+    // FMA (op4=0xE): 2.0 * 3.0 + 1.5 = 7.5, FMS (op4=0xF): 2.0 * 3.0 - 1.5 = 4.5
+    spu.State().gpr[5].f32[0] = 2.0f;
+    spu.State().gpr[6].f32[0] = 3.0f;
+    spu.State().gpr[7].f32[0] = 1.5f;
+    spu.WriteLsBe32(0x004u, enc_rrr(0xEu, 8, 5, 6, 7));
+    spu.WriteLsBe32(0x008u, enc_rrr(0xFu, 9, 5, 6, 7));
+    CHECK(spu.Step() && spu.State().gpr[8].f32[0] == 7.5f, "P61 SPU FMA op4=0xE");
+    CHECK(spu.Step() && spu.State().gpr[9].f32[0] == 4.5f, "P61 SPU FMS op4=0xF");
+
+    // CFLTS (scale 2^0 -> i8=173), CFLTU, CSFLT (i8=155), CUFLT
+    spu.State().gpr[10].f32[0] = -42.5f;
+    spu.State().gpr[11].f32[0] = 99.0f;
+    spu.WriteLsBe32(0x00Cu, enc_op10(0x1D8u, 12, 10, 173)); // CFLTS
+    spu.WriteLsBe32(0x010u, enc_op10(0x1D9u, 13, 11, 173)); // CFLTU
+    spu.WriteLsBe32(0x014u, enc_op10(0x1DAu, 14, 12, 155)); // CSFLT
+    spu.WriteLsBe32(0x018u, enc_op10(0x1DBu, 15, 13, 155)); // CUFLT
+    spu.WriteLsBe32(0x01Cu, (0x08u << 25)); // HBRA
+    spu.WriteLsBe32(0x020u, (0x09u << 25)); // HBRR
+    CHECK(spu.Step() && static_cast<int32_t>(spu.State().gpr[12].u32[0]) == -42, "P61 SPU CFLTS");
+    CHECK(spu.Step() && spu.State().gpr[13].u32[0] == 99u, "P61 SPU CFLTU");
+    CHECK(spu.Step() && spu.State().gpr[14].f32[0] == -42.0f, "P61 SPU CSFLT");
+    CHECK(spu.Step() && spu.State().gpr[15].f32[0] == 99.0f, "P61 SPU CUFLT");
+    CHECK(spu.Step() && spu.Step(), "P61 SPU HBRA/HBRR branch hints succeed");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3746,6 +3788,7 @@ int main() {
     test_phase58_rsx_texture_depth_blend();
     test_phase59_webgpu_pipeline_integration();
     test_phase60_multi_homebrew_integration();
+    test_phase61_spu_audit_and_ops();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
