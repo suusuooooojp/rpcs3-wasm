@@ -105,6 +105,7 @@ public:
     bool ResolveExportGlobal(const std::string& symbol_name, uint32_t& out_addr,
                              uint32_t* out_handle = nullptr, uint32_t exclude_handle = 0) const;
     size_t ResolveImportsAcrossModules(uint32_t handle, uint8_t* mem = nullptr, uint32_t mem_size = 0);
+    size_t ResolveAllImports(uint8_t* mem = nullptr, uint32_t mem_size = 0);
     bool InitializeModule(uint32_t handle);
     bool FinalizeModule(uint32_t handle);
     bool ExecuteModuleEntry(PpuInterpreter& ppu, uint32_t handle, uint32_t entry_addr,
@@ -116,6 +117,9 @@ public:
                     uint64_t& out_ret, std::string& out_error);
     bool UnloadModule(uint32_t handle, uint8_t* mem, uint32_t mem_size);
     const PrxModule* GetModule(uint32_t handle) const;
+    const PrxModule* FindModuleByName(const std::string& name) const;
+    std::vector<uint32_t> ListLoadedHandles() const;
+    std::vector<std::string> GetUnresolvedSymbols(uint32_t handle) const;
     size_t LoadedModuleCount() const { return modules_.size(); }
     void Clear();
 

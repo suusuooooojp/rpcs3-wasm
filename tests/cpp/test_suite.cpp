@@ -3495,6 +3495,21 @@ static void test_phase55_vfs_dirs_and_savedata() {
     CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 812) != 0, "P55 SYS_FS_RMDIR missing fails");
 }
 
+static void test_phase56_prx_symbol_resolution() {
+    PrxLoader loader;
+    std::vector<uint8_t> mem(0x40000u, 0);
+
+    // Encrypted SPRX ("SCE\0") must still be explicitly rejected
+    const uint8_t fake_self[16] = {'S', 'C', 'E', '\0', 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0};
+    auto self_res = loader.LoadModule(mem.data(), uint32_t(mem.size()), 0x10000u, fake_self, sizeof(fake_self), "drm.sprx");
+    CHECK(!self_res.success && self_res.is_encrypted_self, "P56 encrypted SPRX rejected explicitly");
+
+    CHECK(loader.ListLoadedHandles().empty(), "P56 ListLoadedHandles empty initially");
+    CHECK(loader.FindModuleByName("nonexistent.prx") == nullptr, "P56 FindModuleByName returns null when absent");
+    CHECK(loader.ResolveAllImports(mem.data(), uint32_t(mem.size())) == 0u, "P56 ResolveAllImports returns 0 when empty");
+    CHECK(loader.GetUnresolvedSymbols(999u).empty(), "P56 GetUnresolvedSymbols returns empty for invalid handle");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3560,6 +3575,7 @@ int main() {
     test_phase53_spu_mfc_dma_expansion();
     test_phase54_lv2_virtual_memory();
     test_phase55_vfs_dirs_and_savedata();
+    test_phase56_prx_symbol_resolution();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

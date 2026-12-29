@@ -680,6 +680,36 @@ size_t PrxLoader::ResolveImportsAcrossModules(uint32_t handle, uint8_t* mem, uin
     return resolved_count;
 }
 
+size_t PrxLoader::ResolveAllImports(uint8_t* mem, uint32_t mem_size) {
+    size_t total = 0;
+    for (const auto& kv : modules_) {
+        total += ResolveImportsAcrossModules(kv.first, mem, mem_size);
+    }
+    return total;
+}
+
+const PrxModule* PrxLoader::FindModuleByName(const std::string& name) const {
+    for (const auto& kv : modules_) {
+        if (kv.second.name == name) return &kv.second;
+    }
+    return nullptr;
+}
+
+std::vector<uint32_t> PrxLoader::ListLoadedHandles() const {
+    std::vector<uint32_t> handles;
+    handles.reserve(modules_.size());
+    for (const auto& kv : modules_) {
+        handles.push_back(kv.first);
+    }
+    return handles;
+}
+
+std::vector<std::string> PrxLoader::GetUnresolvedSymbols(uint32_t handle) const {
+    auto it = modules_.find(handle);
+    if (it == modules_.end()) return {};
+    return it->second.unresolved_symbols;
+}
+
 void PrxLoader::Clear() {
     modules_.clear();
 }
