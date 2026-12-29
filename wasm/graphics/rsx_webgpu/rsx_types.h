@@ -60,6 +60,13 @@ inline constexpr uint32_t NV4097_SET_BACK_POLYGON_MODE     = 0x036C;
 inline constexpr uint32_t NV4097_SET_CULL_FACE             = 0x1830;
 inline constexpr uint32_t NV4097_SET_FRONT_FACE            = 0x1834;
 inline constexpr uint32_t NV4097_SET_CULL_FACE_ENABLE      = 0x183C;
+inline constexpr uint32_t NV4097_SET_BLEND_COLOR           = 0x0314;
+inline constexpr uint32_t NV4097_SET_STENCIL_MASK          = 0x037C;
+inline constexpr uint32_t NV4097_SET_STENCIL_FUNC_REF      = 0x0380;
+inline constexpr uint32_t NV4097_SET_STENCIL_FUNC_MASK     = 0x0384;
+inline constexpr uint32_t NV4097_SET_STENCIL_OP_FAIL       = 0x0388;
+inline constexpr uint32_t NV4097_SET_STENCIL_OP_ZFAIL      = 0x038C;
+inline constexpr uint32_t NV4097_SET_STENCIL_OP_ZPASS      = 0x0390;
 
 // FIFO jump/call/return tags
 inline constexpr uint32_t RSX_METHOD_NON_INC = 0x40000000u;
@@ -142,6 +149,13 @@ struct RsxDrawCall {
     bool poly_offset_fill_enable = false;
     bool logic_op_enable = false;
     uint32_t stencil_func = 0x0207u; // GL_ALWAYS
+    uint32_t stencil_mask = 0xFFu;
+    uint32_t stencil_func_ref = 0u;
+    uint32_t stencil_func_mask = 0xFFu;
+    uint32_t stencil_op_fail = 0x1E00u;  // GL_KEEP
+    uint32_t stencil_op_zfail = 0x1E00u; // GL_KEEP
+    uint32_t stencil_op_zpass = 0x1E00u; // GL_KEEP
+    uint32_t blend_color = 0u;
     uint32_t shade_mode = 0x1D01u;   // GL_SMOOTH
     uint32_t fog_mode = 0;
     uint32_t vertex0_offset = 0;

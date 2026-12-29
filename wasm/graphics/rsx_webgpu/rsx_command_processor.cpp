@@ -56,6 +56,13 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
         case NV4097_SET_CULL_FACE:
         case NV4097_SET_FRONT_FACE:
         case NV4097_SET_CULL_FACE_ENABLE:
+        case NV4097_SET_BLEND_COLOR:
+        case NV4097_SET_STENCIL_MASK:
+        case NV4097_SET_STENCIL_FUNC_REF:
+        case NV4097_SET_STENCIL_FUNC_MASK:
+        case NV4097_SET_STENCIL_OP_FAIL:
+        case NV4097_SET_STENCIL_OP_ZFAIL:
+        case NV4097_SET_STENCIL_OP_ZPASS:
             break;
         case NV4097_SET_VIEWPORT_HORIZONTAL:
             viewport_.x = static_cast<uint16_t>(arg & 0xFFFFu);
@@ -124,6 +131,13 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.poly_offset_fill_enable = ReadRegister(NV4097_SET_POLY_OFFSET_FILL_ENABLE) != 0;
             dc.logic_op_enable = ReadRegister(NV4097_SET_LOGIC_OP_ENABLE) != 0;
             dc.stencil_func = ReadRegister(NV4097_SET_STENCIL_FUNC) ? ReadRegister(NV4097_SET_STENCIL_FUNC) : 0x0207u;
+            dc.stencil_mask = regs_.count(NV4097_SET_STENCIL_MASK) ? ReadRegister(NV4097_SET_STENCIL_MASK) : 0xFFu;
+            dc.stencil_func_ref = ReadRegister(NV4097_SET_STENCIL_FUNC_REF);
+            dc.stencil_func_mask = regs_.count(NV4097_SET_STENCIL_FUNC_MASK) ? ReadRegister(NV4097_SET_STENCIL_FUNC_MASK) : 0xFFu;
+            dc.stencil_op_fail = ReadRegister(NV4097_SET_STENCIL_OP_FAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_FAIL) : 0x1E00u;
+            dc.stencil_op_zfail = ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) : 0x1E00u;
+            dc.stencil_op_zpass = ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) ? ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) : 0x1E00u;
+            dc.blend_color = ReadRegister(NV4097_SET_BLEND_COLOR);
             dc.shade_mode = ReadRegister(NV4097_SET_SHADE_MODE) ? ReadRegister(NV4097_SET_SHADE_MODE) : 0x1D01u;
             dc.fog_mode = ReadRegister(NV4097_SET_FOG_MODE);
             dc.vertex0_offset = ReadRegister(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET0);
@@ -159,6 +173,13 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.poly_offset_fill_enable = ReadRegister(NV4097_SET_POLY_OFFSET_FILL_ENABLE) != 0;
             dc.logic_op_enable = ReadRegister(NV4097_SET_LOGIC_OP_ENABLE) != 0;
             dc.stencil_func = ReadRegister(NV4097_SET_STENCIL_FUNC) ? ReadRegister(NV4097_SET_STENCIL_FUNC) : 0x0207u;
+            dc.stencil_mask = regs_.count(NV4097_SET_STENCIL_MASK) ? ReadRegister(NV4097_SET_STENCIL_MASK) : 0xFFu;
+            dc.stencil_func_ref = ReadRegister(NV4097_SET_STENCIL_FUNC_REF);
+            dc.stencil_func_mask = regs_.count(NV4097_SET_STENCIL_FUNC_MASK) ? ReadRegister(NV4097_SET_STENCIL_FUNC_MASK) : 0xFFu;
+            dc.stencil_op_fail = ReadRegister(NV4097_SET_STENCIL_OP_FAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_FAIL) : 0x1E00u;
+            dc.stencil_op_zfail = ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) : 0x1E00u;
+            dc.stencil_op_zpass = ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) ? ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) : 0x1E00u;
+            dc.blend_color = ReadRegister(NV4097_SET_BLEND_COLOR);
             dc.shade_mode = ReadRegister(NV4097_SET_SHADE_MODE) ? ReadRegister(NV4097_SET_SHADE_MODE) : 0x1D01u;
             dc.fog_mode = ReadRegister(NV4097_SET_FOG_MODE);
             dc.vertex0_offset = ReadRegister(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET0);

@@ -4534,6 +4534,35 @@ static void test_phase88_hle_spurs_sync_fs_prx() {
           "P88 sysPrxForUser lwmutex NIDs registered");
 }
 
+static void test_phase89_rsx_stencil_and_blend_color() {
+    using namespace rpcs3_wasm::rsx;
+    RsxCommandProcessor cp;
+    RsxDrawCall dc{};
+    cp.SetDrawCallback([&](const RsxDrawCall& d) { dc = d; });
+
+    cp.ProcessMethod(NV4097_SET_STENCIL_TEST_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_STENCIL_MASK, 0x7Fu);
+    cp.ProcessMethod(NV4097_SET_STENCIL_FUNC_REF, 0x42u);
+    cp.ProcessMethod(NV4097_SET_STENCIL_FUNC_MASK, 0xFEu);
+    cp.ProcessMethod(NV4097_SET_STENCIL_OP_FAIL, 0x1E01u);  // GL_REPLACE
+    cp.ProcessMethod(NV4097_SET_STENCIL_OP_ZFAIL, 0x1E02u); // GL_INCR
+    cp.ProcessMethod(NV4097_SET_STENCIL_OP_ZPASS, 0x1E03u); // GL_DECR
+    cp.ProcessMethod(NV4097_SET_BLEND_COLOR, 0x11223344u);
+    cp.ProcessMethod(NV4097_DRAW_ARRAYS, (2u << 24) | 0u);
+
+    CHECK(cp.UnhandledMethods().empty(), "P89 NV4097 stencil/blend_color methods handled");
+    CHECK(dc.stencil_mask == 0x7Fu && dc.stencil_func_ref == 0x42u && dc.stencil_func_mask == 0xFEu,
+          "P89 stencil mask/ref/func_mask propagated");
+    CHECK(dc.stencil_op_fail == 0x1E01u && dc.stencil_op_zfail == 0x1E02u && dc.stencil_op_zpass == 0x1E03u,
+          "P89 stencil ops propagated");
+    CHECK(dc.blend_color == 0x11223344u, "P89 blend_color propagated on DRAW_ARRAYS");
+
+    dc = RsxDrawCall{};
+    cp.ProcessMethod(NV4097_DRAW_INDEX_ARRAY, (5u << 24) | 4u);
+    CHECK(dc.indexed && dc.blend_color == 0x11223344u && dc.stencil_op_zpass == 0x1E03u,
+          "P89 stencil/blend_color propagated on DRAW_INDEX_ARRAY");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4630,6 +4659,7 @@ int main() {
     test_phase86_ppu_indexed_integer_ls();
     test_phase87_lv2_timer_and_lwmutex();
     test_phase88_hle_spurs_sync_fs_prx();
+    test_phase89_rsx_stencil_and_blend_color();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
