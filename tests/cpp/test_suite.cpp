@@ -4453,6 +4453,53 @@ static void test_phase86_ppu_indexed_integer_ls() {
           "P86 LBZUX zero-extends and updates base");
 }
 
+static void test_phase87_lv2_timer_and_lwmutex() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(0x10000u, 0);
+    PpuState st{};
+
+    // Timer create / get_information / stop / destroy
+    st.gpr[3] = 0x100u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 70u) == 0, "P87 SYS_TIMER_CREATE ok");
+    const uint32_t tid = read_be32(mem.data() + 0x100u);
+    CHECK(tid != 0u, "P87 timer id non-zero");
+
+    st.gpr[3] = tid;
+    st.gpr[4] = 0x200u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 72u) == 0, "P87 SYS_TIMER_GET_INFORMATION ok");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 74u) == 0, "P87 SYS_TIMER_STOP ok");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 71u) == 0, "P87 SYS_TIMER_DESTROY ok");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 71u) != 0, "P87 double timer destroy returns ESRCH");
+
+    // LwMutex create (recursive) / lock / recursive lock / unlock / unlock / destroy
+    write_be32(mem.data() + 0x304u, 0x10u); // SYS_SYNC_RECURSIVE
+    st.gpr[3] = 0x380u;
+    st.gpr[5] = 0x300u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 95u) == 0, "P87 SYS_LWMUTEX_CREATE recursive ok");
+    const uint32_t mid = read_be32(mem.data() + 0x380u);
+    st.gpr[3] = mid;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 97u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 98u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 99u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 99u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 99u) != 0,
+          "P87 lwmutex recursive lock/trylock/unlock/extra-unlock error ok");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 96u) == 0, "P87 SYS_LWMUTEX_DESTROY ok");
+
+    // Non-recursive lwmutex rejects second lock with EDEADLK and trylock with EBUSY
+    write_be32(mem.data() + 0x404u, 0x20u);
+    st.gpr[3] = 0x480u;
+    st.gpr[5] = 0x400u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 95u) == 0, "P87 non-recursive lwmutex create ok");
+    st.gpr[3] = read_be32(mem.data() + 0x480u);
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 97u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 98u) != 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 97u) != 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 99u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 96u) == 0,
+          "P87 non-recursive lwmutex rejects re-lock and cleans up");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4547,6 +4594,7 @@ int main() {
     test_phase83_rsx_shader_ops_and_modifiers();
     test_phase84_lv2_prx_hle_stateful_e2e();
     test_phase86_ppu_indexed_integer_ls();
+    test_phase87_lv2_timer_and_lwmutex();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

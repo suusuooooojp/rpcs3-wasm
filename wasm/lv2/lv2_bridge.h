@@ -162,6 +162,9 @@ private:
     mutable std::mutex sync_mu_;
     std::condition_variable sync_cv_;
     std::unordered_map<uint32_t, Lv2Mutex> mutexes_;
+    std::unordered_map<uint32_t, Lv2Mutex> lwmutexes_;
+    struct Lv2Timer { bool running = false; uint64_t period_us = 0; uint64_t next_expire_us = 0; };
+    std::unordered_map<uint32_t, Lv2Timer> timers_;
     std::unordered_map<uint32_t, Lv2Semaphore> semaphores_;
     std::unordered_map<uint32_t, Lv2Cond> conds_;
 

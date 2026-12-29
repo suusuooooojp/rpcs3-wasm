@@ -12,6 +12,7 @@ constexpr int64_t CELL_OK        = 0;
 constexpr int64_t CELL_EINVAL    = static_cast<int64_t>(0x80010002LL);
 constexpr int64_t CELL_ENOSYS    = static_cast<int64_t>(0x80010003LL);
 constexpr int64_t CELL_ENOMEM    = static_cast<int64_t>(0x80010004LL);
+constexpr int64_t CELL_ESRCH     = static_cast<int64_t>(0x80010005LL);
 constexpr int64_t CELL_ENOENT    = static_cast<int64_t>(0x80010006LL);
 constexpr int64_t CELL_EDEADLK   = static_cast<int64_t>(0x80010008LL);
 constexpr int64_t CELL_EPERM     = static_cast<int64_t>(0x80010009LL);
@@ -67,6 +68,15 @@ constexpr uint64_t SYS_EVENT_PORT_CREATE         = 138;
 constexpr uint64_t SYS_EVENT_PORT_DESTROY        = 139;
 constexpr uint64_t SYS_EVENT_PORT_SEND           = 140;
 constexpr uint64_t SYS_TIMER_USLEEP              = 141;
+constexpr uint64_t SYS_TIMER_CREATE              = 70;
+constexpr uint64_t SYS_TIMER_DESTROY             = 71;
+constexpr uint64_t SYS_TIMER_GET_INFORMATION     = 72;
+constexpr uint64_t SYS_TIMER_STOP                = 74;
+constexpr uint64_t SYS_LWMUTEX_CREATE            = 95;
+constexpr uint64_t SYS_LWMUTEX_DESTROY           = 96;
+constexpr uint64_t SYS_LWMUTEX_LOCK              = 97;
+constexpr uint64_t SYS_LWMUTEX_TRYLOCK           = 98;
+constexpr uint64_t SYS_LWMUTEX_UNLOCK            = 99;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
 constexpr uint64_t SYS_TIME_GET_TIMEZONE         = 146;
@@ -229,6 +239,8 @@ void Lv2Bridge::Reset() {
     {
         std::lock_guard<std::mutex> lock(sync_mu_);
         mutexes_.clear();
+        lwmutexes_.clear();
+        timers_.clear();
         semaphores_.clear();
         conds_.clear();
         sync_cv_.notify_all();
@@ -1699,6 +1711,102 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             return (vfs_files_.find(path) != vfs_files_.end() || vfs_dirs_.find(path) != vfs_dirs_.end())
                        ? CELL_OK
                        : CELL_ENOENT;
+        }
+
+        case SYS_TIMER_CREATE: {
+            const uint32_t id_out = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                timers_[id] = Lv2Timer{};
+            }
+            if (mem && id_out + 4 <= mem_size) write_be32(mem + id_out, id);
+            return CELL_OK;
+        }
+        case SYS_TIMER_DESTROY: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            return timers_.erase(id) ? CELL_OK : CELL_ESRCH;
+        }
+        case SYS_TIMER_GET_INFORMATION: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t info_out = static_cast<uint32_t>(ppu.gpr[4]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = timers_.find(id);
+            if (it == timers_.end()) return CELL_ESRCH;
+            if (mem && info_out + 24 <= mem_size) {
+                write_be64(mem + info_out, it->second.next_expire_us);
+                write_be64(mem + info_out + 8, it->second.period_us);
+                write_be32(mem + info_out + 16, it->second.running ? 1u : 0u);
+                write_be32(mem + info_out + 20, 0u);
+            }
+            return CELL_OK;
+        }
+        case SYS_TIMER_STOP: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = timers_.find(id);
+            if (it == timers_.end()) return CELL_ESRCH;
+            it->second.running = false;
+            return CELL_OK;
+        }
+        case SYS_LWMUTEX_CREATE: {
+            const uint32_t id_out = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t attr_addr = static_cast<uint32_t>(ppu.gpr[5]);
+            bool recursive = false;
+            if (mem && attr_addr + 8 <= mem_size) {
+                const uint32_t attr_rec = read_be32(mem + attr_addr + 4);
+                recursive = (attr_rec == 0x10u);
+            }
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                Lv2Mutex m{};
+                m.recursive = recursive;
+                lwmutexes_[id] = m;
+            }
+            if (mem && id_out + 4 <= mem_size) write_be32(mem + id_out, id);
+            return CELL_OK;
+        }
+        case SYS_LWMUTEX_DESTROY: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            return lwmutexes_.erase(id) ? CELL_OK : CELL_ESRCH;
+        }
+        case SYS_LWMUTEX_LOCK:
+        case SYS_LWMUTEX_TRYLOCK: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t tid = CurrentThreadId();
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = lwmutexes_.find(id);
+            if (it == lwmutexes_.end()) return CELL_ESRCH;
+            if (it->second.locked) {
+                if (it->second.owner == tid && it->second.recursive) {
+                    it->second.recursion_count++;
+                    return CELL_OK;
+                }
+                return (syscall_num == SYS_LWMUTEX_TRYLOCK) ? CELL_EBUSY : CELL_EDEADLK;
+            }
+            it->second.locked = true;
+            it->second.owner = tid;
+            it->second.recursion_count = 1;
+            return CELL_OK;
+        }
+        case SYS_LWMUTEX_UNLOCK: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t tid = CurrentThreadId();
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = lwmutexes_.find(id);
+            if (it == lwmutexes_.end()) return CELL_ESRCH;
+            if (!it->second.locked || it->second.owner != tid) return CELL_EPERM;
+            if (it->second.recursion_count > 1) {
+                it->second.recursion_count--;
+            } else {
+                it->second.locked = false;
+                it->second.owner = 0;
+                it->second.recursion_count = 0;
+            }
+            return CELL_OK;
         }
 
         default: {
