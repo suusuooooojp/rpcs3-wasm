@@ -771,9 +771,86 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             return true;
         }
         case 4u: { // TW
-            state_.trap_reason = PpuTrapReason::TrapInstruction;
-            state_.trap_info = insn.raw;
-            return false;
+            const uint32_t to = insn.rd;
+            const uint32_t a = static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t b = static_cast<uint32_t>(state_.gpr[insn.rb]);
+            const int32_t sa = static_cast<int32_t>(a);
+            const int32_t sb = static_cast<int32_t>(b);
+            const bool cond = ((to & 0x10u) && sa < sb) ||
+                              ((to & 0x08u) && sa > sb) ||
+                              ((to & 0x04u) && a == b) ||
+                              ((to & 0x02u) && a < b) ||
+                              ((to & 0x01u) && a > b);
+            if (cond) {
+                state_.trap_reason = PpuTrapReason::TrapInstruction;
+                state_.trap_info = insn.raw;
+                return false;
+            }
+            return true;
+        }
+        case 68u: { // TD
+            const uint32_t to = insn.rd;
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t b = state_.gpr[insn.rb];
+            const int64_t sa = static_cast<int64_t>(a);
+            const int64_t sb = static_cast<int64_t>(b);
+            const bool cond = ((to & 0x10u) && sa < sb) ||
+                              ((to & 0x08u) && sa > sb) ||
+                              ((to & 0x04u) && a == b) ||
+                              ((to & 0x02u) && a < b) ||
+                              ((to & 0x01u) && a > b);
+            if (cond) {
+                state_.trap_reason = PpuTrapReason::TrapInstruction;
+                state_.trap_info = insn.raw;
+                return false;
+            }
+            return true;
+        }
+        case 597u: { // LSWI (load string word immediate)
+            uint32_t addr = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            uint32_t n = (insn.rb == 0) ? 32u : insn.rb;
+            uint32_t r = insn.rd;
+            uint32_t byte_idx = 0;
+            uint32_t word = 0;
+            while (n > 0) {
+                if (addr >= memory_.size()) {
+                    state_.trap_reason = PpuTrapReason::MemoryFault;
+                    state_.trap_info = addr;
+                    return false;
+                }
+                word |= static_cast<uint32_t>(memory_[addr++]) << (24u - byte_idx * 8u);
+                ++byte_idx;
+                --n;
+                if (byte_idx == 4u || n == 0u) {
+                    state_.gpr[r] = word;
+                    r = (r + 1u) & 31u;
+                    byte_idx = 0;
+                    word = 0;
+                }
+            }
+            return true;
+        }
+        case 725u: { // STSWI (store string word immediate)
+            uint32_t addr = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            uint32_t n = (insn.rb == 0) ? 32u : insn.rb;
+            uint32_t r = insn.rd;
+            uint32_t byte_idx = 0;
+            while (n > 0) {
+                if (addr >= memory_.size()) {
+                    state_.trap_reason = PpuTrapReason::MemoryFault;
+                    state_.trap_info = addr;
+                    return false;
+                }
+                const uint32_t word = static_cast<uint32_t>(state_.gpr[r]);
+                memory_[addr++] = static_cast<uint8_t>((word >> (24u - byte_idx * 8u)) & 0xFFu);
+                ++byte_idx;
+                --n;
+                if (byte_idx == 4u) {
+                    r = (r + 1u) & 31u;
+                    byte_idx = 0;
+                }
+            }
+            return true;
         }
         default:
             break;
@@ -1099,10 +1176,40 @@ bool PpuInterpreter::Step() {
     bool ok = true;
 
     switch (insn.op) {
+        case 2u: { // TDI
+            const uint32_t to = insn.rd;
+            const int64_t sa = static_cast<int64_t>(state_.gpr[insn.ra]);
+            const int64_t sb = static_cast<int64_t>(insn.simm);
+            const uint64_t ua = static_cast<uint64_t>(sa);
+            const uint64_t ub = static_cast<uint64_t>(sb);
+            const bool cond = ((to & 0x10u) && sa < sb) ||
+                              ((to & 0x08u) && sa > sb) ||
+                              ((to & 0x04u) && ua == ub) ||
+                              ((to & 0x02u) && ua < ub) ||
+                              ((to & 0x01u) && ua > ub);
+            if (cond) {
+                state_.trap_reason = PpuTrapReason::TrapInstruction;
+                state_.trap_info = raw;
+                ok = false;
+            }
+            break;
+        }
         case 3u: { // TWI
-            state_.trap_reason = PpuTrapReason::TrapInstruction;
-            state_.trap_info = raw;
-            ok = false;
+            const uint32_t to = insn.rd;
+            const int32_t sa = static_cast<int32_t>(state_.gpr[insn.ra]);
+            const int32_t sb = static_cast<int32_t>(insn.simm);
+            const uint32_t ua = static_cast<uint32_t>(sa);
+            const uint32_t ub = static_cast<uint32_t>(sb);
+            const bool cond = ((to & 0x10u) && sa < sb) ||
+                              ((to & 0x08u) && sa > sb) ||
+                              ((to & 0x04u) && ua == ub) ||
+                              ((to & 0x02u) && ua < ub) ||
+                              ((to & 0x01u) && ua > ub);
+            if (cond) {
+                state_.trap_reason = PpuTrapReason::TrapInstruction;
+                state_.trap_info = raw;
+                ok = false;
+            }
             break;
         }
         case 4u:

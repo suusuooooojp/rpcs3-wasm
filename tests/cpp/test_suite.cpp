@@ -1693,6 +1693,55 @@ static void test_phase18_ppu_oe_overflow() {
     s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xE0000000u) == 0xE0000000u, "P18 PPU SUBFCO overflow sets OV|SO|CA");
 }
 
+static void test_phase19_traps_and_string_ls() {
+    auto ppc_xo = [](uint32_t to_or_rt, uint32_t ra, uint32_t rb, uint32_t xo) -> uint32_t {
+        return (31u << 26) | ((to_or_rt & 31u) << 21) | ((ra & 31u) << 16) | ((rb & 31u) << 11) | ((xo & 1023u) << 1);
+    };
+    auto ppc_d = [](uint32_t op, uint32_t to, uint32_t ra, int16_t si) -> uint32_t {
+        return (op << 26) | ((to & 31u) << 21) | ((ra & 31u) << 16) | static_cast<uint16_t>(si);
+    };
+
+    // 1. Conditional TW/TD/TWI/TDI (non-triggering continues, triggering traps)
+    {
+        PpuInterpreter ppu(64u * 1024u);
+        auto& s = ppu.State();
+        s.gpr[1] = 10ULL;
+        s.gpr[2] = 20ULL;
+        s.gpr[3] = 0x100000005ULL; // tests 64-bit vs 32-bit comparison
+
+        // Non-triggering sequence
+        ppu.WriteBe32(0x00, ppc_xo(4, 1, 2, 4));    // TW  EQ, r1, r2 (10 == 20 -> false)
+        ppu.WriteBe32(0x04, ppc_xo(8, 1, 2, 68));   // TD  GT, r1, r2 (10 > 20 -> false)
+        ppu.WriteBe32(0x08, ppc_d(3, 4, 3, 5));     // TWI EQ, r3, 5 (32-bit low == 5 -> TRAPS!)
+        ppu.WriteBe32(0x0C, ppc_d(2, 4, 3, 5));     // TDI EQ, r3, 5 (64-bit != 5 -> false)
+
+        CHECK(ppu.Step() && s.trap_reason == PpuTrapReason::None, "P19 PPU TW EQ (10,20) does not trap");
+        CHECK(ppu.Step() && s.trap_reason == PpuTrapReason::None, "P19 PPU TD GT (10,20) does not trap");
+        CHECK(!ppu.Step() && s.trap_reason == PpuTrapReason::TrapInstruction, "P19 PPU TWI EQ 32-bit traps");
+
+        // Reset and verify TDI 64-bit does not trap on 0x100000005 vs 5, then traps on LT signed
+        s.trap_reason = PpuTrapReason::None;
+        s.cia = 0x0C;
+        ppu.WriteBe32(0x10, ppc_d(2, 16, 1, 20));   // TDI LT, r1, 20 (10 < 20 -> TRAPS!)
+        CHECK(ppu.Step() && s.trap_reason == PpuTrapReason::None, "P19 PPU TDI EQ 64-bit (0x100000005, 5) does not trap");
+        CHECK(!ppu.Step() && s.trap_reason == PpuTrapReason::TrapInstruction, "P19 PPU TDI LT (10, 20) traps");
+    }
+
+    // 2. STSWI / LSWI (6 bytes across 2 registers)
+    {
+        PpuInterpreter ppu(64u * 1024u);
+        auto& s = ppu.State();
+        s.gpr[5] = 0x200;
+        s.gpr[10] = 0x41424344u; // "ABCD"
+        s.gpr[11] = 0x45460000u; // "EF\0\0"
+        ppu.WriteBe32(0x00, ppc_xo(10, 5, 6, 725)); // STSWI r10, r5, 6
+        ppu.WriteBe32(0x04, ppc_xo(12, 5, 6, 597)); // LSWI  r12, r5, 6
+        CHECK(ppu.Step(), "P19 PPU STSWI 6 bytes succeeds");
+        CHECK(ppu.Step(), "P19 PPU LSWI 6 bytes succeeds");
+        CHECK(s.gpr[12] == 0x41424344u && s.gpr[13] == 0x45460000u, "P19 PPU STSWI/LSWI 6-byte round-trip matches");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1723,6 +1772,7 @@ int main() {
     test_phase16_lmw_stmw_and_spu_carry();
     test_phase17_div_overflow_and_spu_qshift();
     test_phase18_ppu_oe_overflow();
+    test_phase19_traps_and_string_ls();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -1,6 +1,18 @@
 # Changelog
 
-## [0.18.0-wasm] — 2026-12-29
+## [0.19.0-wasm] — 2026-12-29
+### Fixed & Added
+- **PPU Conditional Trap Instructions (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Fixed a real bug where `TW` (`op31 xo=4`) and `TWI` (`op=3`) trapped unconditionally regardless of `TO` bits.
+  - Implemented exact PowerPC ISA 2.01 5-bit `TO` condition evaluation (signed LT/GT, EQ, unsigned LT/GT) for `TW`, `TWI` (32-bit), and added `TD` (`op31 xo=68`) and `TDI` (`op=2`) (64-bit).
+- **PPU String Load/Store (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Added `LSWI` (`op31 xo=597`) and `STSWI` (`op31 xo=725`) with exact big-endian byte packing across consecutive GPRs and bounds-checked `MemoryFault` trapping.
+- **`WebGpuRenderer` Real Browser E2E (`tests/e2e/browser_cdp_e2e.mjs`)**:
+  - Added live integration test importing `/js/webgpu_renderer.js` inside Chrome `159.0.8154.112`, executing `init()` (`bcTextures=true`, `tsQuery=true`), `createVertexBuffer()`, and `renderDraws()` cleanly (**12 passed, 0 failed, 0 warnings**).
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase19_traps_and_string_ls()` (**359 ST / 366 PT C++ assertions**).
+
+## [0.18.0-wasm] — 2026-12-29 (`e94952d`)
 ### Added
 - **Real Google Chrome CDP E2E Verification (`tests/e2e/browser_cdp_e2e.mjs`)**:
   - Verified live in **Google Chrome `159.0.8154.112`** with bundled Vulkan SwiftShader ICD (`VK_ICD_FILENAMES`/`VK_DRIVER_FILES` → `/usr/lib/google-chrome/vk_swiftshader_icd.json`), zero external Playwright downloads required.

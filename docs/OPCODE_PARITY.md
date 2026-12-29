@@ -1,9 +1,9 @@
 # PPU / SPU Opcode Parity Matrix
 
 Pinned upstream RPCS3 commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`  
-Generated at: `0.18.0-wasm` (base `406fbd3`)
+Generated at: `0.19.0-wasm` (base `e94952d`)
 
-- **PPU**: `wasm/cpu/ppu_interpreter.cpp` (**1,410 LOC**) vs upstream `rpcs3/Emu/Cell/PPUInterpreter.cpp` (**7,915 LOC**)
+- **PPU**: `wasm/cpu/ppu_interpreter.cpp` (**1,517 LOC**) vs upstream `rpcs3/Emu/Cell/PPUInterpreter.cpp` (**7,915 LOC**)
 - **SPU**: `wasm/cpu/spu_interpreter.cpp` (**971 LOC**) vs upstream `rpcs3/Emu/Cell/SPUInterpreter.cpp` (**3,363 LOC**)
 
 Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` / `SpuStopReason::UnimplementedOpcode` and are **never** silently replaced with NOPs.
@@ -15,10 +15,10 @@ Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` 
 | Integer ALU | `ADDI`/`ADDIS`/`ADD`/`ADDO`/`ADDC`/`ADDCO`/`ADDE`/`SUBF`/`SUBFO`/`SUBFC`/`SUBFCO`/`SUBFIC`/`NEG`/`NEGO`/`MULLI`/`MULLW`/`MULLWO`/`MULHW`/`MULHWU`/`MULHD`/`MULHDU`/`MULLD`/`MULLDO`/`DIVW`/`DIVWO`/`DIVWU`/`DIVWUO`/`DIVD`/`DIVDO`/`DIVDU`/`DIVDUO`, `AND`/`OR`/`XOR`/`NAND`/`NOR`/`EQV`/`ANDC`/`ORC`, `SLW`/`SRW`/`SRAW`/`SLD`/`SRD`/`SRAD`, `RLWINM`/`RLWIMI`/`RLWNM`/`RLDICL`/`RLDICR`/`RLDIC`/`RLDIMI`, `EXTSB`/`EXTSH`/`EXTSW`, `CNTLZW`/`CNTLZD`/`POPCNTB`/`CMPB`, `CMP`/`CMPL`/`CMPI`/`CMPLI` | Integer arithmetic, logical, rotate, compare handlers | Yes | No | Yes | `OE=1` `XER[OV|SO]` verified across `ADD`/`ADDC`/`SUBF`/`SUBFC`/`NEG`/`MULLW`/`MULLD`/`DIV*` in P17/P18. |
 | Floating Point | `FADD`/`FSUB`/`FMUL`/`FDIV`/`FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`/`FABS`/`FNABS`/`FNEG`/`FMR`/`FRSP`/`FCTIW`/`FCTIWZ`/`FCTID`/`FCTIDZ`/`FCFID`/`FCMPU`/`FCMPO`/`FRES`/`FRE`/`FRSQRTE`/`MFFS`/`MTFSF` | IEEE-754 scalar FPU handlers | Yes | No | Partial | NaN/`+Inf`/`-Inf`/`-0.0` verified in P15; denormal & `FPSCR[RN]` rounding-mode edge cases pending. |
 | Branch & CR | `B`/`BL`/`BA`/`BLA`/`BC`/`BCL`/`BCLR`/`BCCTR`, `CRAND`/`CRANDC`/`CROR`/`CRORC`/`CRXOR`/`CRNAND`/`CRNOR`/`CREQV`, `MCRF`/`MFCR`/`MTCRF` | Branch / CR handlers | Yes | No | Yes | Core PC-relative & link-register control flow verified. |
-| Load / Store | `LBZ`/`LHZ`/`LHA`/`LWZ`/`LD`, `STB`/`STH`/`STW`/`STD`, `LMW`/`STMW`, indexed & update forms, byte-reverse (`LHBRX`/`LWBRX`/`STHBRX`/`STWBRX`), `LFS`/`LFD`/`STFS`/`STFD`, `LWARX`/`LDARX`/`STWCX.`/`STDCX.` | Memory access & atomic reservation handlers | Yes | No | Partial | `LMW`/`STMW` added in P16; `LSWI`/`STSWI`, unaligned cross-page edge cases pending. |
+| Load / Store | `LBZ`/`LHZ`/`LHA`/`LWZ`/`LD`, `STB`/`STH`/`STW`/`STD`, `LMW`/`STMW`, `LSWI`/`STSWI`, indexed & update forms, byte-reverse (`LHBRX`/`LWBRX`/`STHBRX`/`STWBRX`), `LFS`/`LFD`/`STFS`/`STFD`, `LWARX`/`LDARX`/`STWCX.`/`STDCX.` | Memory access & atomic reservation handlers | Yes | No | Yes | `LMW`/`STMW` (P16) and `LSWI`/`STSWI` (P19) verified. |
 | Vector (VMX / Altivec) | Core SIMD128 vector add/sub/mul/logical/permute/splat subset | VMX handlers | Yes | No | Partial | Full Altivec opcode matrix & VSCR saturation flag parity pending. |
 | System / SPR | `MFSPR`/`MTSPR` (`LR`, `CTR`, `XER`, `TB`), `SC` (dispatched to `Lv2Bridge`), `SYNC`/`ISYNC`/`EIEIO` | System/SPR handlers | Yes | No | Partial | `MFMSR`/`MTMSR`, `DCBT`/`ICBI` cache hints partially handled. |
-| Exception / Trap | Explicit `UnimplementedOpcode`, `BudgetStop`, `Halted`, `Syscall` | Trap / exception handlers | Yes | No | Yes | `TW`/`TD`/`TWI`/`TDI` full trap conditions pending. |
+| Exception / Trap | `TW`/`TD`/`TWI`/`TDI` (full 5-bit `TO` evaluation), explicit `UnimplementedOpcode`, `BudgetStop`, `Halted`, `Syscall` | Trap / exception handlers | Yes | No | Yes | Fixed unconditional `TW`/`TWI` bug and added `TD`/`TDI` in P19. |
 
 ## SPU (Cell Broadband Engine Synergistic Processing Unit)
 

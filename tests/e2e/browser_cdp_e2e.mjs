@@ -267,6 +267,34 @@ async function main() {
             warn(`WebGPU live render unavailable in headless sandbox: ${gpuResult.reason}`);
         }
 
+        // 3b. Real WebGpuRenderer class integration test (init -> vertexBuffer -> renderDraws)
+        const rendererResult = await cdp.eval(`(async () => {
+            try {
+                const { WebGpuRenderer } = await import('/js/webgpu_renderer.js');
+                const c = document.createElement('canvas');
+                c.width = 256;
+                c.height = 256;
+                const r = new WebGpuRenderer(c);
+                const caps = await r.init();
+                if (!caps.available) return { ok: false, reason: 'WebGpuRenderer caps unavailable' };
+                const verts = new Float32Array([
+                    0.0,  0.6, 0.0,  1.0, 0.3, 0.2,
+                   -0.6, -0.6, 0.0,  0.2, 0.9, 0.4,
+                    0.6, -0.6, 0.0,  0.2, 0.5, 1.0,
+                ]);
+                const vbuf = r.createVertexBuffer(verts);
+                const ok = r.renderDraws([{ vertexBuffer: vbuf, vertexCount: 3 }], { r: 0.05, g: 0.08, b: 0.14, a: 1.0 });
+                await r.device.queue.onSubmittedWorkDone();
+                const gpuBytes = r.getEstimatedGpuBytes();
+                r.destroy && r.destroy();
+                return { ok: Boolean(ok && vbuf), gpuBytes, bcTextures: caps.bcTextures, tsQuery: caps.timestampQuery };
+            } catch (e) {
+                return { ok: false, reason: String(e) };
+            }
+        })()`);
+        console.log('WebGpuRenderer Result:', JSON.stringify(rendererResult));
+        check(rendererResult.ok === true, `WebGpuRenderer.renderDraws() executed cleanly (gpuBytes=${rendererResult.gpuBytes})`);
+
         // 4. AudioWorklet live 440Hz PCM output verification via AnalyserNode
         const audioResult = await cdp.eval(`(async () => {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
