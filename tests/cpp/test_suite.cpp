@@ -3718,6 +3718,28 @@ static void test_phase61_spu_audit_and_ops() {
     CHECK(spu.Step() && spu.Step(), "P61 SPU HBRA/HBRR branch hints succeed");
 }
 
+static void test_phase62_spu_dma_list_stall_and_sndsig() {
+    SpuInterpreter spu;
+    spu.Reset();
+    std::vector<uint8_t> mem(4096, 0);
+    spu.AttachMainMemory(mem.data(), static_cast<uint32_t>(mem.size()));
+
+    // DMA list entry with stall-and-notify bit (0x80000000) set
+    spu.WriteLsBe32(0x100u, 0x80000010u); // stall=1, size=16
+    spu.WriteLsBe32(0x104u, 0x200u);      // eal=0x200
+    mem[0x200] = 0x5Au;
+    MfcCommand getl{0x300u, 0x100u, 0u, 8u, 2u, MFC_GETL_CMD};
+    CHECK(spu.ExecuteMfcDma(getl) && spu.LocalStore()[0x300] == 0x5Au, "P62 MFC_GETL transfers data");
+    CHECK((spu.State().mfc_list_stall_stat & (1u << 2u)) != 0u && (spu.State().event_status & 2u) != 0u,
+          "P62 DMA list stall-and-notify sets stall stat and event bit");
+
+    // MFC_SNDSIG / MFC_GETS / MFC_PUTS
+    MfcCommand snd{0x300u, 0x400u, 0u, 16u, 3u, MFC_SNDSIG_CMD};
+    CHECK(spu.ExecuteMfcDma(snd) && mem[0x400] == 0x5Au, "P62 MFC_SNDSIG transfers signal payload");
+    MfcCommand gets{0x500u, 0x400u, 0u, 16u, 4u, MFC_GETS_CMD};
+    CHECK(spu.ExecuteMfcDma(gets) && spu.LocalStore()[0x500] == 0x5Au, "P62 MFC_GETS transfers into LS");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3789,6 +3811,7 @@ int main() {
     test_phase59_webgpu_pipeline_integration();
     test_phase60_multi_homebrew_integration();
     test_phase61_spu_audit_and_ops();
+    test_phase62_spu_dma_list_stall_and_sndsig();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

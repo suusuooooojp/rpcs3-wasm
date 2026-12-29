@@ -223,6 +223,10 @@ bool SpuInterpreter::ExecuteMfcListDma(const MfcCommand& cmd) {
         } else {
             std::memcpy(main_mem_ + eal, local_store_.data() + cur_lsa, xfer_size);
         }
+        if (size_and_stall & 0x80000000u) {
+            state_.mfc_list_stall_stat |= (1u << (cmd.tag & 31u));
+            state_.event_status |= 0x0002u; // MFC_LIST_STALL_NOTIFY_EVENT
+        }
         // Per Cell BE spec, LSA advances by max(16, xfer_size) aligned to 16 bytes
         cur_lsa = (cur_lsa + ((xfer_size + 15u) & ~15u)) & kSpuLsMask;
         state_.dma_bytes_transferred += xfer_size;
@@ -311,11 +315,13 @@ bool SpuInterpreter::ExecuteMfcDma(const MfcCommand& cmd) {
     }
 
     const uint32_t lsa = cmd.lsa & kSpuLsMask;
-    if (cmd.cmd == MFC_GET_CMD || cmd.cmd == MFC_GETB_CMD || cmd.cmd == MFC_GETF_CMD) {
+    if (cmd.cmd == MFC_GET_CMD || cmd.cmd == MFC_GETB_CMD || cmd.cmd == MFC_GETF_CMD || cmd.cmd == MFC_GETS_CMD) {
         if (cmd.cmd != MFC_GET_CMD) std::atomic_thread_fence(std::memory_order_acquire);
         std::memcpy(local_store_.data() + lsa, main_mem_ + cmd.ea_low, cmd.size);
     } else if (cmd.cmd == MFC_PUT_CMD || cmd.cmd == MFC_PUTB_CMD || cmd.cmd == MFC_PUTF_CMD ||
-               cmd.cmd == MFC_PUTR_CMD || cmd.cmd == MFC_PUTRB_CMD || cmd.cmd == MFC_PUTRF_CMD) {
+               cmd.cmd == MFC_PUTR_CMD || cmd.cmd == MFC_PUTRB_CMD || cmd.cmd == MFC_PUTRF_CMD ||
+               cmd.cmd == MFC_PUTS_CMD || cmd.cmd == MFC_SNDSIG_CMD ||
+               cmd.cmd == MFC_SNDSIGB_CMD || cmd.cmd == MFC_SNDSIGF_CMD) {
         std::memcpy(main_mem_ + cmd.ea_low, local_store_.data() + lsa, cmd.size);
         if (cmd.cmd != MFC_PUT_CMD) std::atomic_thread_fence(std::memory_order_release);
     } else {
