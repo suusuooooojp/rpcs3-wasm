@@ -281,8 +281,64 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
         }
         return true;
     }
+    if (vop_ma == 43u) { // VPERM (big-endian byte index in vc & 31 across va||vb)
+        V128 res{};
+        for (int i = 0; i < 16; ++i) {
+            const uint32_t idx = vc.u8[i] & 31u;
+            res.u8[i] = (idx < 16u) ? va.u8[15u - idx] : vb.u8[31u - idx];
+        }
+        vd = res;
+        return true;
+    }
+    if (vop_ma == 44u) { // VSLDOI (shift left double by octet imm shb = (raw >> 6) & 15)
+        const uint32_t shb = (insn.raw >> 6) & 15u;
+        uint8_t buf[32];
+        for (int i = 0; i < 16; ++i) {
+            buf[i]      = va.u8[15 - i];
+            buf[16 + i] = vb.u8[15 - i];
+        }
+        V128 res{};
+        for (int i = 0; i < 16; ++i) {
+            res.u8[15 - i] = buf[shb + i];
+        }
+        vd = res;
+        return true;
+    }
 
     switch (vop) {
+        case 0x004u: { // VRLB
+            for (int i = 0; i < 16; ++i) {
+                const uint32_t sh = vb.u8[i] & 7u;
+                vd.u8[i] = sh ? static_cast<uint8_t>((va.u8[i] << sh) | (va.u8[i] >> (8u - sh))) : va.u8[i];
+            }
+            return true;
+        }
+        case 0x044u: { // VRLH
+            for (int i = 0; i < 8; ++i) {
+                const uint32_t sh = vb.u16[i] & 15u;
+                vd.u16[i] = sh ? static_cast<uint16_t>((va.u16[i] << sh) | (va.u16[i] >> (16u - sh))) : va.u16[i];
+            }
+            return true;
+        }
+        case 0x084u: { // VRLW
+            for (int i = 0; i < 4; ++i) {
+                const uint32_t sh = vb.u32[i] & 31u;
+                vd.u32[i] = sh ? ((va.u32[i] << sh) | (va.u32[i] >> (32u - sh))) : va.u32[i];
+            }
+            return true;
+        }
+        case 0x304u: { // VSRAB
+            for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(static_cast<int8_t>(va.u8[i]) >> (vb.u8[i] & 7u));
+            return true;
+        }
+        case 0x344u: { // VSRAH
+            for (int i = 0; i < 8; ++i) vd.u16[i] = static_cast<uint16_t>(static_cast<int16_t>(va.u16[i]) >> (vb.u16[i] & 15u));
+            return true;
+        }
+        case 0x384u: { // VSRAW
+            for (int i = 0; i < 4; ++i) vd.u32[i] = static_cast<uint32_t>(static_cast<int32_t>(va.u32[i]) >> (vb.u32[i] & 31u));
+            return true;
+        }
         case 0x006u: { // VCMPEQUB
             for (int i = 0; i < 16; ++i) vd.u8[i] = (va.u8[i] == vb.u8[i]) ? 0xFFu : 0u;
             return true;

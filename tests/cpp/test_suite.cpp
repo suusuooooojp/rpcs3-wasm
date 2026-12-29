@@ -2421,6 +2421,73 @@ static void test_phase29_vmx_cmp_splat_shift_and_fixes() {
     CHECK(s.vr[21].u8[0] == 0xFFu && s.vr[22].u16[0] == 0xFFFFu && s.vr[23].u32[0] == 0xFFFFFFFEu, "P29 VSPLTISB/H/W signed imm");
 }
 
+static void test_phase30_vmx_perm_rot_sra_and_spu_mpy() {
+    // 1. PPU VMX VPERM, VSLDOI, VRLB/H/W, VSRAB/H/W
+    {
+        PpuInterpreter ppu(0x10000);
+        auto& s = ppu.State();
+        auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+            return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+        };
+        auto vmx4 = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t vc, uint32_t xo6) -> uint32_t {
+            return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | ((vc & 31u) << 6) | (xo6 & 0x3Fu);
+        };
+        for (int i = 0; i < 16; ++i) {
+            s.vr[1].u8[15 - i] = static_cast<uint8_t>(0x10 + i);
+            s.vr[2].u8[15 - i] = static_cast<uint8_t>(0x20 + i);
+        }
+        s.vr[3].u8[0] = 0u;  // va[0] -> 0x10
+        s.vr[3].u8[1] = 16u; // vb[0] -> 0x20
+        s.vr[4].u32[0] = 0x80000001u; s.vr[5].u32[0] = 1u;
+        s.vr[4].u16[2] = 0x8001u;     s.vr[5].u16[2] = 1u;
+        s.vr[4].u8[8]  = 0x81u;       s.vr[5].u8[8]  = 1u;
+
+        const uint32_t prog[] = {
+            vmx4(10, 1, 2, 3, 43u), // VPERM
+            vmx4(11, 1, 2, 4, 44u), // VSLDOI shb=4
+            vmx(12, 4, 5, 0x004u),  // VRLB
+            vmx(13, 4, 5, 0x044u),  // VRLH
+            vmx(14, 4, 5, 0x084u),  // VRLW
+            vmx(15, 4, 5, 0x304u),  // VSRAB
+            vmx(16, 4, 5, 0x344u),  // VSRAH
+            vmx(17, 4, 5, 0x384u),  // VSRAW
+        };
+        uint32_t pc = 0x1000u;
+        for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+        s.cia = 0x1000u;
+        for (int i = 0; i < 8; ++i) CHECK(ppu.Step(), "P30 VMX step succeeds");
+        CHECK(s.vr[10].u8[0] == 0x10u && s.vr[10].u8[1] == 0x20u, "P30 VPERM selects from va||vb");
+        CHECK(s.vr[11].u8[15] == 0x14u && s.vr[11].u8[0] == 0x23u, "P30 VSLDOI shifts octet left by 4");
+        CHECK(s.vr[12].u8[8] == 0x03u && s.vr[13].u16[2] == 0x0003u && s.vr[14].u32[0] == 0x00000003u, "P30 VRLB/H/W rotate left");
+        CHECK(s.vr[15].u8[8] == 0xC0u && s.vr[16].u16[2] == 0xC000u && s.vr[17].u32[0] == 0xC0000000u, "P30 VSRAB/H/W sign-extend");
+    }
+
+    // 2. SPU MPYHHU, MPYHHA, MPYHHAU
+    {
+        SpuInterpreter spu;
+        auto& s = spu.State();
+        auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+            return (op11 << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+        };
+        s.gpr[1].u32[0] = 0xFFFF0000u; // hi = -1 signed, 65535 unsigned
+        s.gpr[2].u32[0] = 0x00030000u; // hi = 3
+        s.gpr[11].u32[0] = 10u;
+        s.gpr[12].u32[0] = 10u;
+
+        const uint32_t prog[] = {
+            spu_rr(0x3CEu, 2, 1, 10), // MPYHHU  -> 65535 * 3 = 196605
+            spu_rr(0x346u, 2, 1, 11), // MPYHHA  -> 10 + (-1 * 3) = 7
+            spu_rr(0x34Eu, 2, 1, 12), // MPYHHAU -> 10 + (65535 * 3) = 196615
+        };
+        uint32_t pc = 0x00;
+        for (uint32_t insn : prog) { spu.WriteLsBe32(pc, insn); pc += 4; }
+        for (int i = 0; i < 3; ++i) CHECK(spu.Step(), "P30 SPU MPY step succeeds");
+        CHECK(s.gpr[10].u32[0] == 196605u, "P30 SPU MPYHHU");
+        CHECK(s.gpr[11].s32[0] == 7, "P30 SPU MPYHHA");
+        CHECK(s.gpr[12].u32[0] == 196615u, "P30 SPU MPYHHAU");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2461,6 +2528,7 @@ int main() {
     test_phase27_vmx_minmax_sub_and_spu_imm_logic();
     test_phase28_vmx_wrap_merge_and_spu_half_cmp();
     test_phase29_vmx_cmp_splat_shift_and_fixes();
+    test_phase30_vmx_perm_rot_sra_and_spu_mpy();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

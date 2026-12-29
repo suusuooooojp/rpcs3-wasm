@@ -1086,6 +1086,30 @@ bool SpuInterpreter::Step() {
                 }
                 break;
             }
+            case 0x3CEu: { // MPYHHU (multiply high-high unsigned halfwords -> u32)
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t ha = state_.gpr[ra].u32[i] >> 16;
+                    const uint32_t hb = state_.gpr[rb].u32[i] >> 16;
+                    state_.gpr[rt].u32[i] = ha * hb;
+                }
+                break;
+            }
+            case 0x346u: { // MPYHHA (multiply high-high signed halfwords & add -> s32)
+                for (int i = 0; i < 4; ++i) {
+                    const int16_t ha = static_cast<int16_t>(state_.gpr[ra].u32[i] >> 16);
+                    const int16_t hb = static_cast<int16_t>(state_.gpr[rb].u32[i] >> 16);
+                    state_.gpr[rt].s32[i] = state_.gpr[rt].s32[i] + static_cast<int32_t>(ha) * static_cast<int32_t>(hb);
+                }
+                break;
+            }
+            case 0x34Eu: { // MPYHHAU (multiply high-high unsigned halfwords & add -> u32)
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t ha = state_.gpr[ra].u32[i] >> 16;
+                    const uint32_t hb = state_.gpr[rb].u32[i] >> 16;
+                    state_.gpr[rt].u32[i] = state_.gpr[rt].u32[i] + ha * hb;
+                }
+                break;
+            }
             case 0x250u: { // CGTB (compare greater than signed byte)
                 for (int i = 0; i < 16; ++i) {
                     state_.gpr[rt].u8[i] = static_cast<int8_t>(state_.gpr[ra].u8[i]) > static_cast<int8_t>(state_.gpr[rb].u8[i]) ? 0xFFu : 0x00u;

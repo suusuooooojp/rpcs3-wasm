@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.30.0-wasm] — 2026-12-29
+### Added
+- **PPU VMX Permute/Shift/Rotate Ops (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Verified against pinned `RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b` `PPUOpcodes.h`:
+  - Added `VPERM` (`vop_ma=0x2B`), `VSLDOI` (`vop_ma=0x2C`), `VRLB` (`0x004`), `VRLH` (`0x044`), `VRLW` (`0x084`), `VSRAB` (`0x304`), `VSRAH` (`0x344`), and `VSRAW` (`0x384`).
+- **SPU High-High Halfword Multiply Ops (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified against upstream `SPUOpcodes.h` and added `MPYHHU` (`0x3CE`), `MPYHHA` (`0x346`), and `MPYHHAU` (`0x34E`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase30_vmx_perm_rot_sra_and_spu_mpy()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.30.0-wasm`.
+- **Verification**: **557 ST / 564 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.29.0-wasm] — 2026-12-29
 ### Audited, Fixed & Added
 - **Automated Upstream Opcode Audits (`RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`)**:
