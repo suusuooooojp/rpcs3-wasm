@@ -1,3 +1,12 @@
+## [0.80.0-wasm] — 2026-12-29
+- **Integrated Release**: Verified PPU/HLE/RSX expansions through Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**), ST C++ (**877 passed, 0 failed**), PT C++ (**884 passed, 0 failed**), and JS (**51 passed, 0 failed**).
+
+## [0.76.0-wasm] — [0.79.0-wasm] Summary
+- `0.76.0-wasm`: PPU indexed float load/store (`LFSX`/`LFSUX`/`LFDX`/`LFDUX`/`STFSX`/`STFSUX`/`STFDX`/`STFDUX`).
+- `0.77.0-wasm`: PPU `SUBFZE`/`ADDZE`/`SUBFME`/`ADDME` (with `XER[CA]`/`OV`) + `op63` `MCRFS`/`MTFSFI`.
+- `0.78.0-wasm`: HLE NID expansion (`cellPngDec`, `cellJpgDec`, `cellFont`, `cellNetCtl`, `cellUserInfo`, `cellSaveData` → >= 53 functions).
+- `0.79.0-wasm`: RSX `shade_mode`, `fog_mode`, `vertex0_offset`/`format` propagation & WebGPU `PipelineKey` hashing.
+
 ## [0.75.0-wasm] — 2026-12-29
 - **RSX Render State**: Added `NV4097_SET_POLY_OFFSET_FILL_ENABLE`/`FACTOR`/`BIAS`, `NV4097_SET_LOGIC_OP_ENABLE`, and `NV4097_SET_STENCIL_FUNC` propagation in `RsxCommandProcessor` / `RsxDrawCall`.
 - **Verified**: ST C++ **859 passed, 0 failed**; PT C++ **866 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
