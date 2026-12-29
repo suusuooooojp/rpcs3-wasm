@@ -4029,6 +4029,20 @@ static void test_phase72_ppu_float_update_ls() {
           "P72 PPU LFSU reads back float and updates base");
 }
 
+static void test_phase73_lv2_process_and_timebase() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(0x10000u, 0);
+    PpuState st{};
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 2) == 2, "P73 SYS_PROCESS_GET_STATUS returns RUN");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 147) == 79800000LL,
+          "P73 SYS_TIME_GET_TIMEBASE_FREQUENCY returns 79.8 MHz");
+    st.gpr[3] = 0x85u; st.gpr[4] = 0x100u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 12) == 0,
+          "P73 SYS_PROCESS_GET_NUMBER_OF_OBJECT succeeds");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 30) != 0,
+          "P73 SYS_PROCESS_GET_PARAMSFO returns ENOENT when absent");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4111,6 +4125,7 @@ int main() {
     test_phase70_comprehensive_homebrew_e2e();
     test_phase71_spu_complete_tables();
     test_phase72_ppu_float_update_ls();
+    test_phase73_lv2_process_and_timebase();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -22,10 +22,13 @@ constexpr int64_t CELL_EBADF     = static_cast<int64_t>(0x8001002ALL);
 
 // Standard PS3 CellOS LV2 syscall numbers (rpcs3/Emu/Cell/lv2/lv2.cpp)
 constexpr uint64_t SYS_PROCESS_GETPID            = 1;
+constexpr uint64_t SYS_PROCESS_GET_STATUS        = 2;
 constexpr uint64_t SYS_PROCESS_EXIT              = 3;
+constexpr uint64_t SYS_PROCESS_GET_NUMBER_OF_OBJECT = 12;
 constexpr uint64_t SYS_PROCESS_IS_SPU_LOCK_LINE_RESERVATION_ADDRESS = 14;
 constexpr uint64_t SYS_PROCESS_GETPPID           = 18;
 constexpr uint64_t SYS_PROCESS_GET_SDK_VERSION   = 25;
+constexpr uint64_t SYS_PROCESS_GET_PARAMSFO      = 30;
 constexpr uint64_t SYS_PPU_THREAD_EXIT           = 41;
 constexpr uint64_t SYS_PPU_THREAD_YIELD          = 43;
 constexpr uint64_t SYS_PPU_THREAD_JOIN           = 44;
@@ -324,6 +327,24 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             }
             return CELL_OK;
         }
+
+        case SYS_PROCESS_GET_STATUS:
+            return exited_.load() ? 3 : 2; // CELL_PROCESS_STATUS_EXIT : CELL_PROCESS_STATUS_RUN
+
+        case SYS_PROCESS_GET_NUMBER_OF_OBJECT: {
+            const uint32_t obj_type = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            uint32_t count = 0;
+            if (obj_type == 0x85u) { std::lock_guard<std::mutex> l(sync_mu_); count = static_cast<uint32_t>(mutexes_.size()); }
+            else if (obj_type == 0x86u) { std::lock_guard<std::mutex> l(sync_mu_); count = static_cast<uint32_t>(conds_.size()); }
+            else if (obj_type == 0x8Du) { std::lock_guard<std::mutex> l(eq_mu_); count = static_cast<uint32_t>(event_queues_.size()); }
+            else if (obj_type == 0x96u) { std::lock_guard<std::mutex> l(sync_mu_); count = static_cast<uint32_t>(semaphores_.size()); }
+            if (mem && out_addr + 4 <= mem_size) write_be32(mem + out_addr, count);
+            return CELL_OK;
+        }
+
+        case SYS_PROCESS_GET_PARAMSFO:
+            return CELL_ENOENT;
 
         case SYS_PPU_THREAD_EXIT: {
             ppu.trap_reason = PpuTrapReason::Halted;
