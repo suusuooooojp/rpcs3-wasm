@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0-wasm] — 2026-12-29
+### Added
+- **PPU VMX FP Rounding & Convert Ops (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VRFIN` (`0x20A`), `VRFIZ` (`0x24A`), `VRFIP` (`0x28A`), `VRFIM` (`0x2CA`), `VCFUX` (`0x30A`), `VCFSX` (`0x34A`), `VCTUXS` (`0x38A`), `VCTSXS` (`0x3CA`) with NaN/Inf/saturation (`VSCR[SAT]`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase35_vmx_fp_round_convert()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.35.0-wasm`.
+- **Verification**: **625 ST / 632 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.34.0-wasm] — 2026-12-29
 ### Added
 - **PPU VMX Pack/Shift & Logic Verification (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VPKUHUM` (`0x00E`), `VPKUWUM` (`0x04E`), `VPKSHUS` (`0x10E`), `VPKSWUS` (`0x14E`), `VPKPX` (`0x30E`), `VSL` (`0x1C4`), `VSR` (`0x2C4`).

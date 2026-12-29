@@ -2621,6 +2621,40 @@ static void test_phase34_vmx_logic_sel_and_pack_shift() {
     CHECK(s.vr[19].u8[0] == 0x40u, "P34 VSR shifts right");
 }
 
+static void test_phase35_vmx_fp_round_convert() {
+    PpuInterpreter ppu(0x10000);
+    auto& s = ppu.State();
+    auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+        return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+    };
+    s.vscr = 0u;
+    s.vr[1].f32[0] = 2.7f; s.vr[1].f32[1] = -2.7f; s.vr[1].f32[2] = NAN; s.vr[1].f32[3] = 1e20f;
+    s.vr[2].u32[0] = 8u;   s.vr[3].u32[0] = static_cast<uint32_t>(-8);
+
+    const uint32_t prog[] = {
+        vmx(10, 0, 1, 0x20Au), // VRFIN
+        vmx(11, 0, 1, 0x24Au), // VRFIZ
+        vmx(12, 0, 1, 0x28Au), // VRFIP
+        vmx(13, 0, 1, 0x2CAu), // VRFIM
+        vmx(14, 1, 2, 0x30Au), // VCFUX uimm=1 (8 * 0.5 = 4.0)
+        vmx(15, 1, 3, 0x34Au), // VCFSX uimm=1 (-8 * 0.5 = -4.0)
+        vmx(16, 1, 1, 0x38Au), // VCTUXS uimm=1 (2.7*2=5, -2.7*2->0 sat, NaN->0 sat, 1e20->MAX sat)
+        vmx(17, 1, 1, 0x3CAu), // VCTSXS uimm=1 (2.7*2=5, -2.7*2=-5, NaN->0 sat, 1e20->INT32_MAX sat)
+    };
+    uint32_t pc = 0x1000u;
+    for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+    s.cia = 0x1000u;
+    for (int i = 0; i < 8; ++i) CHECK(ppu.Step(), "P35 VMX FP round/convert step succeeds");
+    CHECK(s.vr[10].f32[0] == 3.0f && s.vr[10].f32[1] == -3.0f, "P35 VRFIN");
+    CHECK(s.vr[11].f32[0] == 2.0f && s.vr[11].f32[1] == -2.0f, "P35 VRFIZ");
+    CHECK(s.vr[12].f32[0] == 3.0f && s.vr[12].f32[1] == -2.0f, "P35 VRFIP");
+    CHECK(s.vr[13].f32[0] == 2.0f && s.vr[13].f32[1] == -3.0f, "P35 VRFIM");
+    CHECK(s.vr[14].f32[0] == 4.0f && s.vr[15].f32[0] == -4.0f, "P35 VCFUX/VCFSX");
+    CHECK(s.vr[16].u32[0] == 5u && s.vr[16].u32[1] == 0u && s.vr[16].u32[2] == 0u && s.vr[16].u32[3] == 0xFFFFFFFFu, "P35 VCTUXS");
+    CHECK(s.vr[17].u32[0] == 5u && static_cast<int32_t>(s.vr[17].u32[1]) == -5 && s.vr[17].u32[2] == 0u && s.vr[17].u32[3] == 0x7FFFFFFFu, "P35 VCTSXS");
+    CHECK((s.vscr & 1u) == 1u, "P35 VCT*XS sets VSCR[SAT]");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2666,6 +2700,7 @@ int main() {
     test_phase32_vmx_fp_estimates();
     test_phase33_vmx_pack_unpack();
     test_phase34_vmx_logic_sel_and_pack_shift();
+    test_phase35_vmx_fp_round_convert();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

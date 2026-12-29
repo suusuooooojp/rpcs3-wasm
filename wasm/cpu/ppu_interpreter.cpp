@@ -393,6 +393,48 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
             }
             return true;
         }
+        case 0x20Au: for (int i = 0; i < 4; ++i) vd.f32[i] = std::rint(vb.f32[i]);  return true; // VRFIN
+        case 0x24Au: for (int i = 0; i < 4; ++i) vd.f32[i] = std::trunc(vb.f32[i]); return true; // VRFIZ
+        case 0x28Au: for (int i = 0; i < 4; ++i) vd.f32[i] = std::ceil(vb.f32[i]);  return true; // VRFIP
+        case 0x2CAu: for (int i = 0; i < 4; ++i) vd.f32[i] = std::floor(vb.f32[i]); return true; // VRFIM
+        case 0x30Au: { // VCFUX (u32 -> f32 * 2^-uimm)
+            const float scale = std::ldexp(1.0f, -static_cast<int>(insn.ra & 31u));
+            for (int i = 0; i < 4; ++i) vd.f32[i] = static_cast<float>(vb.u32[i]) * scale;
+            return true;
+        }
+        case 0x34Au: { // VCFSX (s32 -> f32 * 2^-uimm)
+            const float scale = std::ldexp(1.0f, -static_cast<int>(insn.ra & 31u));
+            for (int i = 0; i < 4; ++i) vd.f32[i] = static_cast<float>(static_cast<int32_t>(vb.u32[i])) * scale;
+            return true;
+        }
+        case 0x38Au: { // VCTUXS (f32 * 2^uimm -> u32 sat)
+            const double scale = std::ldexp(1.0, static_cast<int>(insn.ra & 31u));
+            for (int i = 0; i < 4; ++i) {
+                const float x = vb.f32[i];
+                if (std::isnan(x)) { vd.u32[i] = 0u; state_.vscr |= 1u; }
+                else {
+                    const double v = static_cast<double>(x) * scale;
+                    if (v >= 4294967295.0) { vd.u32[i] = 0xFFFFFFFFu; state_.vscr |= 1u; }
+                    else if (v <= 0.0) { vd.u32[i] = 0u; if (v < 0.0) state_.vscr |= 1u; }
+                    else vd.u32[i] = static_cast<uint32_t>(v);
+                }
+            }
+            return true;
+        }
+        case 0x3CAu: { // VCTSXS (f32 * 2^uimm -> s32 sat)
+            const double scale = std::ldexp(1.0, static_cast<int>(insn.ra & 31u));
+            for (int i = 0; i < 4; ++i) {
+                const float x = vb.f32[i];
+                if (std::isnan(x)) { vd.u32[i] = 0u; state_.vscr |= 1u; }
+                else {
+                    const double v = static_cast<double>(x) * scale;
+                    if (v >= 2147483647.0) { vd.u32[i] = 0x7FFFFFFFu; state_.vscr |= 1u; }
+                    else if (v <= -2147483648.0) { vd.u32[i] = 0x80000000u; state_.vscr |= 1u; }
+                    else vd.u32[i] = static_cast<uint32_t>(static_cast<int32_t>(v));
+                }
+            }
+            return true;
+        }
         case 0x08Eu: { // VPKUHUS (pack u16 -> u8 sat, va=high, vb=low)
             V128 res{};
             for (int i = 0; i < 8; ++i) {

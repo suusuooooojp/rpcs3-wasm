@@ -1,7 +1,7 @@
 # Test & Benchmark Results
 
 Date: 2026-12-29  
-Version: `0.33.0-wasm`  
+Version: `0.35.0-wasm`  
 Upstream RPCS3 Commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`  
 Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chrome `159.0.8154.112` (Vulkan SwiftShader)
 
@@ -9,8 +9,8 @@ Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chro
 
 | Suite | Mode | Result | Evidence |
 | --- | --- | --- | --- |
-| C++ WASM Unit Tests | Single-Thread + SIMD128 | **592 passed, 0 failed** (incl. P33 VMX pack/unpack `VPK*`/`VUPK*`) | `node build-wasm/rpcs3_wasm_tests.js` |
-| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **599 passed, 0 failed** (incl. P33..P13 integration + concurrent PPU/SPU workers) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
+| C++ WASM Unit Tests | Single-Thread + SIMD128 | **625 passed, 0 failed** (incl. P35 VMX FP round/convert `VRF*`/`VCF*`/`VCT*`) | `node build-wasm/rpcs3_wasm_tests.js` |
+| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **632 passed, 0 failed** (incl. P35..P13 integration + concurrent PPU/SPU workers) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
 | JS Runtime & WASM Load Tests | Node.js ESM | **51 passed, 0 failed** (incl. PRX/HLE exports & encrypted SPRX rejection, 440Hz PCM round-trip) | `node tests/js/browser_runtime.test.mjs` |
 | **Real Browser CDP E2E** | **Chrome 159 (SwiftShader Vulkan + 2x PPC64 ELF64 + RSX→WebGPU + AudioBridge→AudioWorklet)** | **18 passed, 0 failed, 0 warnings** (`elf1`, `elf2` multi-syscall, `rsxGpuPixel=[51,102,153,255]`, `AudioBridge→AudioWorklet peak=0.250`, `selfRc=-2`) | `node tests/e2e/browser_cdp_e2e.mjs` + `docs/screenshots/e2e_webgpu_canvas.png` |
 
@@ -18,10 +18,10 @@ Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chro
 
 | Interpreter | Mode | Elapsed (ms) | Throughput (MIPS) | Decode Cache Hits |
 | --- | --- | --- | --- | --- |
-| PPU Interpreter | Single-Thread + SIMD128 | 42.56 ms | **23.50 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Single-Thread + SIMD128 | 32.63 ms | **30.65 MIPS** | N/A |
-| PPU Interpreter | Pthreads + SIMD128 (10 cores) | 36.12 ms | **27.68 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Pthreads + SIMD128 (10 cores) | 40.88 ms | **24.46 MIPS** | N/A |
+| PPU Interpreter | Single-Thread + SIMD128 | 40.47 ms | **24.71 MIPS** | 999,998 / 1,000,000 |
+| SPU Interpreter | Single-Thread + SIMD128 | 45.87 ms | **21.80 MIPS** | N/A |
+| PPU Interpreter | Pthreads + SIMD128 (10 cores) | 36.13 ms | **27.68 MIPS** | 999,998 / 1,000,000 |
+| SPU Interpreter | Pthreads + SIMD128 (10 cores) | 45.50 ms | **21.98 MIPS** | N/A |
 
 *Benchmark program: tight 2-instruction loop (`addi`/`b` for PPU, `a`/`br` for SPU).*
 
