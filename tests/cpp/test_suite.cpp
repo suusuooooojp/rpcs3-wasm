@@ -4009,6 +4009,26 @@ static void test_phase71_spu_complete_tables() {
     CHECK(spu.Step() && spu.State().pc == 0x120u, "P71 SPU BRHNZ taken");
 }
 
+static void test_phase72_ppu_float_update_ls() {
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto enc_d = [](uint32_t op, uint32_t fr, uint32_t ra, int16_t d) -> uint32_t {
+        return (op << 26) | ((fr & 0x1Fu) << 21) | ((ra & 0x1Fu) << 16) | uint16_t(d);
+    };
+    ppu.State().gpr[3] = 0x1000u;
+    ppu.State().fpr[1] = 2.5;
+    ppu.State().fpr[2] = -7.25;
+    ppu.WriteBe32(0x000u, enc_d(53u, 1, 3, 16));  // STFSU f1, 16(r3) -> r3=0x1010
+    ppu.WriteBe32(0x004u, enc_d(55u, 2, 3, 16));  // STFDU f2, 16(r3) -> r3=0x1020
+    ppu.WriteBe32(0x008u, enc_d(51u, 4, 3, 0));   // LFDU  f4, 0(r3)
+    ppu.WriteBe32(0x00Cu, enc_d(49u, 3, 3, -16)); // LFSU  f3, -16(r3) -> r3=0x1010
+    CHECK(ppu.Step() && ppu.State().gpr[3] == 0x1010u, "P72 PPU STFSU updates base");
+    CHECK(ppu.Step() && ppu.State().gpr[3] == 0x1020u, "P72 PPU STFDU updates base");
+    CHECK(ppu.Step() && ppu.State().fpr[4] == -7.25, "P72 PPU LFDU reads back double");
+    CHECK(ppu.Step() && ppu.State().fpr[3] == 2.5 && ppu.State().gpr[3] == 0x1010u,
+          "P72 PPU LFSU reads back float and updates base");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4090,6 +4110,7 @@ int main() {
     test_phase69_webgpu_audio_input_integration();
     test_phase70_comprehensive_homebrew_e2e();
     test_phase71_spu_complete_tables();
+    test_phase72_ppu_float_update_ls();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
