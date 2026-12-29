@@ -4283,6 +4283,46 @@ static void test_phase82_ppu_sradi_srad_mfocrf_rldcl() {
     CHECK(st.gpr[4] == 0x2345678900000000ULL, "P82 RLDCR rotl=8 me=31 mask");
 }
 
+static void test_phase83_rsx_shader_ops_and_modifiers() {
+    using namespace rpcs3_wasm::rsx;
+    RsxShaderTranslator tr;
+
+    RsxShaderInsn lit{};
+    lit.op = RsxShaderOp::LIT; lit.num_src = 1; lit.dst_index = 1;
+    lit.src[0].abs_val = true; lit.src[0].negate = true;
+    lit.saturate = true;
+
+    RsxShaderInsn dst{};
+    dst.op = RsxShaderOp::DST; dst.num_src = 2; dst.dst_index = 2;
+
+    RsxShaderInsn dph{};
+    dph.op = RsxShaderOp::DPH; dph.num_src = 2; dph.dst_index = 3;
+
+    RsxShaderInsn ssg{};
+    ssg.op = RsxShaderOp::SSG; ssg.num_src = 1; ssg.dst_index = 4;
+
+    RsxShaderInsn txl0{};
+    txl0.op = RsxShaderOp::TXL; txl0.num_src = 1; txl0.tex_unit = 0; txl0.dst_is_output = true;
+    RsxShaderInsn txb0{};
+    txb0.op = RsxShaderOp::TXB; txb0.num_src = 1; txb0.tex_unit = 0; txb0.dst_is_output = true;
+    txb0.is_end = true;
+
+    auto res = tr.TranslateIR(RsxShaderStage::Fragment, {lit, dst, dph, ssg, txl0, txb0});
+    CHECK(res.success && res.errors.empty(), "P83 RsxShaderTranslator LIT/DST/DPH/SSG/TXL/TXB succeeds");
+    CHECK(res.wgsl.find("pow(max(") != std::string::npos && res.wgsl.find("1e-6") != std::string::npos,
+          "P83 LIT guards pow() base with epsilon");
+    CHECK(res.wgsl.find("abs(") != std::string::npos && res.wgsl.find("(-(") != std::string::npos &&
+              res.wgsl.find("clamp(") != std::string::npos,
+          "P83 abs/negate/saturate modifiers emitted");
+    CHECK(res.wgsl.find("sign(") != std::string::npos &&
+              res.wgsl.find("dot(vec4<f32>(") != std::string::npos,
+          "P83 SSG and DPH emitted");
+    CHECK(res.wgsl.find("textureSampleLevel(tex0, samp0") != std::string::npos &&
+              res.wgsl.find("textureSampleBias(tex0, samp0") != std::string::npos &&
+              res.used_textures.size() == 1u,
+          "P83 TXL/TXB use consistent tex0/samp0 bindings and deduplicate");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4374,6 +4414,7 @@ int main() {
     test_phase79_rsx_vertex_fog_pipeline_key();
     test_phase81_stateful_hle_lifecycles();
     test_phase82_ppu_sradi_srad_mfocrf_rldcl();
+    test_phase83_rsx_shader_ops_and_modifiers();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

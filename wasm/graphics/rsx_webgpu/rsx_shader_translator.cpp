@@ -121,7 +121,7 @@ std::string RsxShaderTranslator::EmitInstruction(
         case RsxShaderOp::DPH: rhs = "vec4<f32>(dot(vec4<f32>((" + s0 + ").xyz, 1.0), " + s1 + "))"; break;
         case RsxShaderOp::DST: rhs = "vec4<f32>(1.0, (" + s0 + ").y * (" + s1 + ").y, (" + s0 + ").z, (" + s1 + ").w)"; break;
         case RsxShaderOp::SSG: rhs = "sign(" + s0 + ")"; break;
-        case RsxShaderOp::LIT: rhs = "vec4<f32>(1.0, max((" + s0 + ").x, 0.0), select(0.0, pow(max((" + s0 + ").y, 0.0), clamp((" + s0 + ").w, -128.0, 128.0)), (" + s0 + ").x > 0.0), 1.0)"; break;
+        case RsxShaderOp::LIT: rhs = "vec4<f32>(1.0, max((" + s0 + ").x, 0.0), select(0.0, pow(max((" + s0 + ").y, 1e-6), clamp((" + s0 + ").w, -128.0, 128.0)), (" + s0 + ").x > 0.0), 1.0)"; break;
         case RsxShaderOp::MIN: rhs = "min(" + s0 + ", " + s1 + ")"; break;
         case RsxShaderOp::MAX: rhs = "max(" + s0 + ", " + s1 + ")"; break;
         case RsxShaderOp::SLT: rhs = "select(vec4<f32>(0.0), vec4<f32>(1.0), " + s0 + " < " + s1 + ")"; break;
@@ -133,14 +133,18 @@ std::string RsxShaderTranslator::EmitInstruction(
         case RsxShaderOp::LRP: rhs = "mix(" + s2 + ", " + s1 + ", " + s0 + ")"; break;
         case RsxShaderOp::POW: rhs = "pow(max(" + s0 + ", vec4<f32>(1e-6)), " + s1 + ")"; break;
         case RsxShaderOp::TXL:
-            textures.push_back(insn.tex_unit);
-            rhs = "textureSampleLevel(tex_" + std::to_string(insn.tex_unit) +
-                  ", samp_" + std::to_string(insn.tex_unit) + ", " + s0 + ".xy, " + s0 + ".w)";
+            if (std::find(textures.begin(), textures.end(), insn.tex_unit) == textures.end()) {
+                textures.push_back(insn.tex_unit);
+            }
+            rhs = "textureSampleLevel(tex" + std::to_string(insn.tex_unit) +
+                  ", samp" + std::to_string(insn.tex_unit) + ", (" + s0 + ").xy, (" + s0 + ").w)";
             break;
         case RsxShaderOp::TXB:
-            textures.push_back(insn.tex_unit);
-            rhs = "textureSampleBias(tex_" + std::to_string(insn.tex_unit) +
-                  ", samp_" + std::to_string(insn.tex_unit) + ", " + s0 + ".xy, " + s0 + ".w)";
+            if (std::find(textures.begin(), textures.end(), insn.tex_unit) == textures.end()) {
+                textures.push_back(insn.tex_unit);
+            }
+            rhs = "textureSampleBias(tex" + std::to_string(insn.tex_unit) +
+                  ", samp" + std::to_string(insn.tex_unit) + ", (" + s0 + ").xy, (" + s0 + ").w)";
             break;
         case RsxShaderOp::RCP: rhs = "(vec4<f32>(1.0) / " + s0 + ")"; break;
         case RsxShaderOp::RSQ: rhs = "inverseSqrt(abs(" + s0 + "))"; break;
