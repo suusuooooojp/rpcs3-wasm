@@ -459,6 +459,39 @@ const PrxModule* PrxLoader::GetModule(uint32_t handle) const {
     return it == modules_.end() ? nullptr : &it->second;
 }
 
+bool PrxLoader::ResolveExportGlobal(const std::string& symbol_name, uint32_t& out_addr,
+                                    uint32_t* out_handle, uint32_t exclude_handle) const {
+    for (const auto& [h, mod] : modules_) {
+        if (h == exclude_handle) continue;
+        auto it = mod.export_addresses.find(symbol_name);
+        if (it != mod.export_addresses.end()) {
+            out_addr = it->second;
+            if (out_handle) *out_handle = h;
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t PrxLoader::ResolveImportsAcrossModules(uint32_t handle) {
+    auto it = modules_.find(handle);
+    if (it == modules_.end()) return 0;
+    PrxModule& mod = it->second;
+    std::vector<std::string> remaining;
+    size_t resolved_count = 0;
+    for (const auto& sym : mod.unresolved_symbols) {
+        uint32_t addr = 0;
+        if (ResolveExportGlobal(sym, addr, nullptr, handle)) {
+            mod.resolved_imports[sym] = addr;
+            ++resolved_count;
+        } else {
+            remaining.push_back(sym);
+        }
+    }
+    mod.unresolved_symbols.swap(remaining);
+    return resolved_count;
+}
+
 void PrxLoader::Clear() {
     modules_.clear();
 }

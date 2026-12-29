@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.19.0-wasm] — 2026-12-29
+## [0.20.0-wasm] — 2026-12-29
+### Added
+- **PRX Multi-Module Cross-Import Resolution (`wasm/loader/prx_loader.{h,cpp}`)**:
+  - Added `resolved_imports` map to `PrxModule`.
+  - Added `PrxLoader::ResolveExportGlobal(symbol_name, out_addr, out_handle, exclude_handle)` searching across all loaded PRX modules' export tables.
+  - Added `PrxLoader::ResolveImportsAcrossModules(handle)` resolving unresolved symbols from peer loaded PRXs into `resolved_imports` while honestly preserving genuinely missing symbols in `unresolved_symbols`.
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase20_prx_cross_module_imports()` loading `libmath.prx` + `app.prx`, verifying cross-module export lookup, 1-of-2 import resolution to `0x1010`, and honest preservation of `missing_sym`.
+  - Expanded to **365 ST / 372 PT C++ assertions**, **51 JS assertions**, and **12 Chrome CDP E2E assertions**.
+
+## [0.19.0-wasm] — 2026-12-29 (`5f98380`)
 ### Fixed & Added
 - **PPU Conditional Trap Instructions (`wasm/cpu/ppu_interpreter.cpp`)**:
   - Fixed a real bug where `TW` (`op31 xo=4`) and `TWI` (`op=3`) trapped unconditionally regardless of `TO` bits.

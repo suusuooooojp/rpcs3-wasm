@@ -26,7 +26,8 @@ Pinned upstream RPCS3 commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`
 - [x] **M19 — 0.16.0 PPU `LMW`/`STMW` & SPU Carry/Borrow Word Ops** (`8515e7f`): Added PPU `LMW` (`op=46`), `STMW` (`op=47`), and SPU `BG`/`CG`/`ADDX`/`SFX` (**323 ST / 330 PT C++, 51 JS**).
 - [x] **M20 — 0.17.0 PPU `DIV*O` Overflow & SPU Quadword Bit/Byte Shifts** (`406fbd3`): Added `DIVDUO`/`DIVWUO`/`DIVDO`/`DIVWO` sticky `XER[OV|SO]` and SPU `ROTQBYBI`/`ROTQMBYBI`/`SHLQBYBI`/`ROTQBI`/`SHLQBI`/`ROTQBII` (**343 ST / 350 PT C++, 51 JS**).
 - [x] **M21 — 0.18.0 Real Chrome CDP E2E (WebGPU + AudioWorklet) & PPU `OE=1` Overflow** (`e94952d`): Verified real **Chrome 159** WebGPU Vulkan SwiftShader render + pixel readback `[88,169,176,255]`, live AudioWorklet 440Hz PCM (`peak=0.500`, `rms=0.355`), screenshots saved, plus PPU `ADDO`/`ADDCO`/`SUBFO`/`SUBFCO`/`NEGO`/`MULLWO`/`MULLDO` (**351 ST / 358 PT C++, 51 JS, 11 E2E**).
-- [x] **M22 — 0.19.0 PPU Conditional Traps, `LSWI`/`STSWI` & `WebGpuRenderer` Browser E2E** (`0.19.0-wasm`): Fixed `TW`/`TWI` TO-bit evaluation, added `TD`/`TDI` & `LSWI`/`STSWI`, verified `WebGpuRenderer.renderDraws()` live in Chrome 159 (**359 ST / 366 PT C++, 51 JS, 12 E2E**).
+- [x] **M22 — 0.19.0 PPU Conditional Traps, `LSWI`/`STSWI` & `WebGpuRenderer` Browser E2E** (`5f98380`): Fixed `TW`/`TWI` TO-bit evaluation, added `TD`/`TDI` & `LSWI`/`STSWI`, verified `WebGpuRenderer.renderDraws()` live in Chrome 159 (**359 ST / 366 PT C++, 51 JS, 12 E2E**).
+- [x] **M23 — 0.20.0 PRX Cross-Module Import Resolution** (`0.20.0-wasm`): Added `resolved_imports`, `ResolveExportGlobal()`, and `ResolveImportsAcrossModules()` (**365 ST / 372 PT C++, 51 JS, 12 E2E**).
 
 ## Next Tasks (Resume Point)
 1. **Upstream Interpreter Parity (Phase A)**: Close remaining gaps between `wasm/cpu/{ppu,spu}_interpreter.cpp` (`1,266` / `530` LOC) and upstream `rpcs3/Emu/Cell/{PPU,SPU}Interpreter.cpp` (`7,915` / `3,363` LOC) with native RPCS3 test vectors.

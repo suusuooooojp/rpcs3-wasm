@@ -46,6 +46,7 @@ struct PrxModule {
     std::vector<PrxSectionInfo> sections;
     std::vector<std::string> exported_symbols;
     std::unordered_map<std::string, uint32_t> export_addresses;
+    std::unordered_map<std::string, uint32_t> resolved_imports;
     std::vector<std::string> unresolved_symbols;
     PrxRelocationStats relocs;
 };
@@ -90,6 +91,9 @@ public:
     PrxLoadResult LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t load_base,
                              const uint8_t* data, size_t size, const std::string& name = "");
     bool ResolveExport(uint32_t handle, const std::string& symbol_name, uint32_t& out_addr) const;
+    bool ResolveExportGlobal(const std::string& symbol_name, uint32_t& out_addr,
+                             uint32_t* out_handle = nullptr, uint32_t exclude_handle = 0) const;
+    size_t ResolveImportsAcrossModules(uint32_t handle);
     bool InitializeModule(uint32_t handle);
     bool FinalizeModule(uint32_t handle);
     bool ExecuteModuleEntry(PpuInterpreter& ppu, uint32_t handle, uint32_t entry_addr,

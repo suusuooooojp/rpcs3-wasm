@@ -1742,6 +1742,113 @@ static void test_phase19_traps_and_string_ls() {
     }
 }
 
+static void test_phase20_prx_cross_module_imports() {
+    auto make_be16 = [](std::vector<uint8_t>& v, size_t off, uint16_t x) {
+        v[off] = static_cast<uint8_t>(x >> 8);
+        v[off + 1] = static_cast<uint8_t>(x & 0xFF);
+    };
+    auto make_be32 = [](std::vector<uint8_t>& v, size_t off, uint32_t x) {
+        v[off] = static_cast<uint8_t>(x >> 24);
+        v[off + 1] = static_cast<uint8_t>((x >> 16) & 0xFF);
+        v[off + 2] = static_cast<uint8_t>((x >> 8) & 0xFF);
+        v[off + 3] = static_cast<uint8_t>(x & 0xFF);
+    };
+    auto make_be64 = [](std::vector<uint8_t>& v, size_t off, uint64_t x) {
+        for (int i = 0; i < 8; ++i) v[off + i] = static_cast<uint8_t>((x >> (56 - i * 8)) & 0xFF);
+    };
+
+    auto build_prx = [&](const std::vector<std::tuple<std::string, uint16_t, uint64_t>>& syms) -> std::vector<uint8_t> {
+        // ELF64 header (64) + .text (64) + .strtab + .symtab + shdrs (4 * 64)
+        std::vector<uint8_t> strtab(1, 0);
+        std::vector<uint32_t> name_offs;
+        for (const auto& [name, shndx, val] : syms) {
+            (void)shndx; (void)val;
+            name_offs.push_back(static_cast<uint32_t>(strtab.size()));
+            strtab.insert(strtab.end(), name.begin(), name.end());
+            strtab.push_back(0);
+        }
+        const size_t text_off = 64;
+        const size_t text_sz = 64;
+        const size_t str_off = text_off + text_sz;
+        const size_t sym_off = str_off + strtab.size();
+        const size_t sym_sz = (1 + syms.size()) * 24;
+        const size_t sh_off = sym_off + sym_sz;
+        std::vector<uint8_t> elf(sh_off + 4 * 64, 0);
+
+        // Ident: ELF64 big-endian
+        elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+        elf[4] = 2; elf[5] = 2; elf[6] = 1;
+        make_be16(elf, 16, 0xFFA4u); // ET_SCE_PPURELOCATABLEEXEC
+        make_be16(elf, 18, 21u);     // EM_PPC64
+        make_be32(elf, 20, 1u);
+        make_be64(elf, 40, sh_off);
+        make_be16(elf, 52, 64u);
+        make_be16(elf, 58, 64u);
+        make_be16(elf, 60, 4u);
+        make_be16(elf, 62, 0u);
+
+        // Copy strtab
+        std::copy(strtab.begin(), strtab.end(), elf.begin() + static_cast<ptrdiff_t>(str_off));
+
+        // Symtab entries (entry 0 is NULL)
+        for (size_t i = 0; i < syms.size(); ++i) {
+            const auto& [name, shndx, val] = syms[i];
+            (void)name;
+            const size_t e = sym_off + (1 + i) * 24;
+            make_be32(elf, e + 0, name_offs[i]);
+            elf[e + 4] = static_cast<uint8_t>((1u << 4) | 2u); // STB_GLOBAL | STT_FUNC
+            make_be16(elf, e + 6, shndx);
+            make_be64(elf, e + 8, val);
+        }
+
+        // Section 1: .text (SHT_PROGBITS=1, SHF_ALLOC|SHF_EXECINSTR=6)
+        const size_t sh1 = sh_off + 1 * 64;
+        make_be32(elf, sh1 + 4, 1u);
+        make_be64(elf, sh1 + 8, 6u);
+        make_be64(elf, sh1 + 16, 0u);
+        make_be64(elf, sh1 + 24, text_off);
+        make_be64(elf, sh1 + 32, text_sz);
+
+        // Section 2: .strtab (SHT_STRTAB=3)
+        const size_t sh2 = sh_off + 2 * 64;
+        make_be32(elf, sh2 + 4, 3u);
+        make_be64(elf, sh2 + 24, str_off);
+        make_be64(elf, sh2 + 32, strtab.size());
+
+        // Section 3: .symtab (SHT_SYMTAB=2, sh_link=2)
+        const size_t sh3 = sh_off + 3 * 64;
+        make_be32(elf, sh3 + 4, 2u);
+        make_be64(elf, sh3 + 24, sym_off);
+        make_be64(elf, sh3 + 32, sym_sz);
+        make_be32(elf, sh3 + 40, 2u);
+        return elf;
+    };
+
+    std::vector<uint8_t> mem(64 * 1024, 0);
+    PrxLoader loader;
+
+    auto prx_a = build_prx({{"math_helper", 1u, 0x10u}});
+    auto prx_b = build_prx({{"math_helper", 0u, 0u}, {"missing_sym", 0u, 0u}});
+
+    auto ra = loader.LoadModule(mem.data(), static_cast<uint32_t>(mem.size()), 0x1000u, prx_a.data(), prx_a.size(), "libmath.prx");
+    auto rb = loader.LoadModule(mem.data(), static_cast<uint32_t>(mem.size()), 0x2000u, prx_b.data(), prx_b.size(), "app.prx");
+    CHECK(ra.success && rb.success, "P20 PRX load libmath.prx and app.prx");
+    CHECK(loader.GetModule(rb.handle)->unresolved_symbols.size() == 2, "P20 app.prx initially has 2 unresolved imports");
+
+    uint32_t found_addr = 0, found_handle = 0;
+    CHECK(loader.ResolveExportGlobal("math_helper", found_addr, &found_handle, rb.handle) &&
+          found_handle == ra.handle && found_addr == 0x1010u,
+          "P20 ResolveExportGlobal finds math_helper in libmath.prx");
+
+    const size_t resolved = loader.ResolveImportsAcrossModules(rb.handle);
+    const PrxModule* mod_b = loader.GetModule(rb.handle);
+    CHECK(resolved == 1, "P20 ResolveImportsAcrossModules resolved 1 of 2 imports");
+    CHECK(mod_b->resolved_imports.count("math_helper") == 1 && mod_b->resolved_imports.at("math_helper") == 0x1010u,
+          "P20 app.prx math_helper resolved to 0x1010");
+    CHECK(mod_b->unresolved_symbols.size() == 1 && mod_b->unresolved_symbols[0] == "missing_sym",
+          "P20 app.prx missing_sym remains honestly unresolved");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1773,6 +1880,7 @@ int main() {
     test_phase17_div_overflow_and_spu_qshift();
     test_phase18_ppu_oe_overflow();
     test_phase19_traps_and_string_ls();
+    test_phase20_prx_cross_module_imports();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
