@@ -3456,6 +3456,45 @@ static void test_phase54_lv2_virtual_memory() {
           "P54 SYS_MEMORY_GET_PAGE_ATTRIBUTE rejects unmapped addr");
 }
 
+static void test_phase55_vfs_dirs_and_savedata() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(0x10000u, 0);
+    PpuState st{};
+    auto put_str = [&](uint32_t a, const char* s) {
+        std::memcpy(mem.data() + a, s, std::strlen(s) + 1);
+    };
+    auto rd32 = [&](uint32_t a) {
+        return (uint32_t(mem[a]) << 24) | (uint32_t(mem[a+1]) << 16) | (uint32_t(mem[a+2]) << 8) | uint32_t(mem[a+3]);
+    };
+
+    const char* save_dir = "/dev_hdd0/home/00000001/savedata/TEST00001";
+    const char* save_file = "/dev_hdd0/home/00000001/savedata/TEST00001/PARAM.SFO";
+    put_str(0x100u, save_dir);
+    put_str(0x200u, save_file);
+
+    st.gpr[3] = 0x100u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 811) == 0, "P55 SYS_FS_MKDIR savedata dir");
+
+    lv2.MountFile(save_file, {'\0', 'P', 'S', 'F'});
+
+    st.gpr[3] = 0x100u; st.gpr[4] = 0x300u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 805) == 0, "P55 SYS_FS_OPENDIR ok");
+    const uint32_t dfd = rd32(0x300u);
+
+    st.gpr[3] = dfd; st.gpr[4] = 0x400u; st.gpr[5] = 0x500u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 806) == 0 && mem[0x507u] == 1u,
+          "P55 SYS_FS_READDIR returns PARAM.SFO");
+    CHECK(std::strcmp(reinterpret_cast<const char*>(mem.data() + 0x402u), "PARAM.SFO") == 0,
+          "P55 SYS_FS_READDIR entry name matches");
+
+    st.gpr[3] = dfd;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 807) == 0, "P55 SYS_FS_CLOSEDIR ok");
+
+    st.gpr[3] = 0x100u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 812) == 0, "P55 SYS_FS_RMDIR ok");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 812) != 0, "P55 SYS_FS_RMDIR missing fails");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3520,6 +3559,7 @@ int main() {
     test_phase52_ppu_context_switch();
     test_phase53_spu_mfc_dma_expansion();
     test_phase54_lv2_virtual_memory();
+    test_phase55_vfs_dirs_and_savedata();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

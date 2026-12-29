@@ -91,11 +91,17 @@ constexpr uint64_t SYS_FS_OPEN                   = 801;
 constexpr uint64_t SYS_FS_READ                   = 802;
 constexpr uint64_t SYS_FS_WRITE                  = 803;
 constexpr uint64_t SYS_FS_CLOSE                  = 804;
+constexpr uint64_t SYS_FS_OPENDIR                = 805;
+constexpr uint64_t SYS_FS_READDIR                = 806;
+constexpr uint64_t SYS_FS_CLOSEDIR               = 807;
 constexpr uint64_t SYS_FS_STAT                   = 808;
 constexpr uint64_t SYS_FS_FSTAT                  = 809;
+constexpr uint64_t SYS_FS_MKDIR                  = 811;
+constexpr uint64_t SYS_FS_RMDIR                  = 812;
 constexpr uint64_t SYS_FS_RENAME                 = 813;
 constexpr uint64_t SYS_FS_UNLINK                 = 814;
 constexpr uint64_t SYS_FS_LSEEK                  = 818;
+constexpr uint64_t SYS_FS_FSYNC                  = 820;
 constexpr uint64_t SYS_FS_TRUNCATE               = 831;
 constexpr uint64_t SYS_FS_FTRUNCATE              = 832;
 
@@ -1510,6 +1516,79 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             if (fit == vfs_files_.end()) return CELL_ENOENT;
             fit->second.resize(static_cast<size_t>(size), 0);
             return CELL_OK;
+        }
+
+        case SYS_FS_MKDIR: {
+            const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            if (path.empty()) return CELL_EINVAL;
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            vfs_dirs_[path] = true;
+            return CELL_OK;
+        }
+
+        case SYS_FS_RMDIR: {
+            const std::string path = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            return vfs_dirs_.erase(path) ? CELL_OK : CELL_ENOENT;
+        }
+
+        case SYS_FS_OPENDIR: {
+            const std::string dir = read_cstr(mem, mem_size, static_cast<uint32_t>(ppu.gpr[3]));
+            const uint32_t out_fd_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            int32_t fd = 0;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                if (vfs_dirs_.find(dir) == vfs_dirs_.end()) return CELL_ENOENT;
+                const std::string prefix = (!dir.empty() && dir.back() == '/') ? dir : (dir + "/");
+                OpenDir od{};
+                for (const auto& kv : vfs_files_) {
+                    if (kv.first.rfind(prefix, 0) == 0 && kv.first.size() > prefix.size()) {
+                        const std::string rest = kv.first.substr(prefix.size());
+                        if (rest.find('/') == std::string::npos) od.entries.push_back(rest);
+                    }
+                }
+                fd = static_cast<int32_t>(next_fd_++);
+                vfs_dir_handles_[fd] = std::move(od);
+            }
+            if (mem && out_fd_addr + 4 <= mem_size) write_be32(mem + out_fd_addr, static_cast<uint32_t>(fd));
+            return CELL_OK;
+        }
+
+        case SYS_FS_READDIR: {
+            const int32_t fd = static_cast<int32_t>(ppu.gpr[3]);
+            const uint32_t dirent_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            const uint32_t read_addr = static_cast<uint32_t>(ppu.gpr[5]);
+            std::string name;
+            bool has_entry = false;
+            {
+                std::lock_guard<std::mutex> lock(vfs_mu_);
+                auto it = vfs_dir_handles_.find(fd);
+                if (it == vfs_dir_handles_.end()) return CELL_EBADF;
+                if (it->second.cursor < it->second.entries.size()) {
+                    name = it->second.entries[it->second.cursor++];
+                    has_entry = true;
+                }
+            }
+            if (has_entry && mem && dirent_addr + 2 + name.size() + 1 <= mem_size) {
+                mem[dirent_addr] = 2u; // CELL_FS_TYPE_REGULAR
+                mem[dirent_addr + 1] = static_cast<uint8_t>(std::min<size_t>(name.size(), 255u));
+                std::memcpy(mem + dirent_addr + 2, name.data(), mem[dirent_addr + 1]);
+                mem[dirent_addr + 2 + mem[dirent_addr + 1]] = 0u;
+            }
+            if (mem && read_addr + 8 <= mem_size) {
+                write_be64(mem + read_addr, has_entry ? 1ULL : 0ULL);
+            }
+            return CELL_OK;
+        }
+
+        case SYS_FS_CLOSEDIR: {
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            return vfs_dir_handles_.erase(static_cast<int32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EBADF;
+        }
+
+        case SYS_FS_FSYNC: {
+            std::lock_guard<std::mutex> lock(vfs_mu_);
+            return open_fds_.find(static_cast<uint32_t>(ppu.gpr[3])) != open_fds_.end() ? CELL_OK : CELL_EBADF;
         }
 
         default: {

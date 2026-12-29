@@ -170,6 +170,9 @@ private:
 
     mutable std::mutex vfs_mu_;
     std::unordered_map<std::string, std::vector<uint8_t>> vfs_files_;
+    std::unordered_map<std::string, bool> vfs_dirs_;
+    struct OpenDir { std::vector<std::string> entries; size_t cursor = 0; };
+    std::unordered_map<int32_t, OpenDir> vfs_dir_handles_;
     std::unordered_map<uint32_t, Lv2OpenFile> open_fds_;
 
     mutable std::mutex diag_mu_;
