@@ -1,3 +1,9 @@
+## [1.35.0-wasm] — 2026-12-29
+- **Phase C Kickoff — Pure-C++ PNG IHDR/CRC-32 Parser & PPU Hot Basic-Block Profiler (`1.31–1.35.0-wasm`)**:
+  - **RSX / Assets (`1.31`)**: Added `RsxTextureManager::ComputeCrc32()` (IEEE 802.3 CRC-32) and `RsxTextureManager::ParsePngHeader()` (`PngHeaderInfo` — validates 8-byte PNG signature, `IHDR` length=13, non-zero dimensions, and CRC-32).
+  - **PPU Tiered Execution Groundwork (`1.32`)**: Added 4 KiB direct-mapped basic-block hit table (`bb_hits_[1024]`, `kHotBlockThreshold = 64`, `BasicBlockHitCount()`, `hot_blocks_detected`) updated on control-flow transitions inside `PpuInterpreter::Run()` and cleared on `ClearDecodeCache()`/`Reset()`.
+- **Verified**: ST C++ **1097 passed, 0 failed** (`PPU 30.92 MIPS, SPU 19.60 MIPS`); PT C++ **1104 passed, 0 failed** (`PPU 36.04 MIPS, SPU 19.16 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.30.0-wasm] — 2026-12-29
 - **Phase B Closing Milestone — PPU IEEE-754 `FPSCR` Completion (`1.26–1.30.0-wasm`)**:
   - **PPU (`1.30`)**: Added `MTFSB0` (`op=63, xo=70`) and `MTFSB1` (`op=63, xo=38`) (**253** opcode cases); synchronized `std::fesetround()` on `MTFSFI` (`crfd == 7`), `MTFSF` (`fm & 1`), `MTFSB0`, and `MTFSB1` when RN bits (`0..1`) change.

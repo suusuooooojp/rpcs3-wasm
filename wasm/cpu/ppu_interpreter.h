@@ -68,6 +68,7 @@ struct PpuState {
     uint64_t executed_instructions = 0;
     uint64_t decode_cache_hits = 0;
     uint64_t decode_cache_misses = 0;
+    uint64_t hot_blocks_detected = 0;
 
     // PowerPC LL/SC reservation state (LWARX/STWCX., LDARX/STDCX.)
     bool     reservation_valid = false;
@@ -81,6 +82,8 @@ struct PpuState {
 class PpuInterpreter {
 public:
     static constexpr size_t kDecodeCacheSize = 4096; // Power of 2, bounded memory footprint
+    static constexpr size_t kBasicBlockTableSize = 1024; // Power of 2 (4 KiB profiler table)
+    static constexpr uint32_t kHotBlockThreshold = 64u;
     static constexpr uint32_t kDefaultMainMemSize = 16u * 1024u * 1024u; // 16 MiB default window
 
     using SyscallHandler = std::function<int64_t(PpuState&, uint64_t syscall_num)>;
@@ -107,6 +110,7 @@ public:
     // Execution
     bool Step();
     uint64_t Run(uint64_t max_instructions);
+    uint32_t BasicBlockHitCount(uint32_t pc) const;
 
     // Context switching (clears LL/SC reservation across thread switches)
     void SaveContext(PpuState& out) const;
@@ -143,6 +147,7 @@ private:
     uint8_t* ext_mem_ = nullptr;
     uint32_t ext_mem_size_ = 0;
     std::vector<PpuDecodedInsn> decode_cache_;
+    std::vector<uint32_t> bb_hits_;
     SyscallHandler syscall_handler_;
     uint64_t context_switches_ = 0;
 };

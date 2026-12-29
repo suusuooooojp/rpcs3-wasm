@@ -102,6 +102,7 @@ inline void vmx_xor(V128& dst, const V128& a, const V128& b) {
 
 PpuInterpreter::PpuInterpreter(uint32_t main_mem_size) {
     decode_cache_.resize(kDecodeCacheSize);
+    bb_hits_.assign(kBasicBlockTableSize, 0u);
     MemoryBudget::Instance().TryReserve(
         MemoryCategory::EmulatorCache,
         static_cast<uint64_t>(decode_cache_.size() * sizeof(PpuDecodedInsn)));
@@ -147,6 +148,9 @@ void PpuInterpreter::Reset() {
 uint64_t PpuInterpreter::ClearDecodeCache() {
     for (auto& entry : decode_cache_) {
         entry.pc = 0xFFFFFFFFu;
+    }
+    if (!bb_hits_.empty()) {
+        std::memset(bb_hits_.data(), 0, bb_hits_.size() * sizeof(uint32_t));
     }
     // Metadata stays allocated; return logical bytes cleared for reporting.
     return 0;
@@ -2494,9 +2498,25 @@ bool PpuInterpreter::Step() {
     return ok;
 }
 
+uint32_t PpuInterpreter::BasicBlockHitCount(uint32_t pc) const {
+    if (bb_hits_.empty()) return 0u;
+    return bb_hits_[(pc >> 2) & (kBasicBlockTableSize - 1u)];
+}
+
 uint64_t PpuInterpreter::Run(uint64_t max_instructions) {
     uint64_t count = 0;
-    while (count < max_instructions && Step()) {
+    uint32_t prev_pc = 0xFFFFFFFFu;
+    while (count < max_instructions) {
+        const uint32_t cur_pc = state_.cia;
+        if (cur_pc != prev_pc + 4u && !bb_hits_.empty()) {
+            uint32_t& hits = bb_hits_[(cur_pc >> 2) & (kBasicBlockTableSize - 1u)];
+            hits++;
+            if (hits == kHotBlockThreshold) {
+                state_.hot_blocks_detected++;
+            }
+        }
+        prev_pc = cur_pc;
+        if (!Step()) break;
         count++;
     }
     return count;

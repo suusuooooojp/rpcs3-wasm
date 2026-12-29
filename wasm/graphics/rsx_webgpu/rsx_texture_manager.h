@@ -60,6 +60,19 @@ public:
     static bool GenerateMipLevelRgba8(const uint8_t* src, uint32_t src_w, uint32_t src_h,
                                       uint8_t* dst, uint32_t& dst_w, uint32_t& dst_h);
 
+    struct PngHeaderInfo {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint8_t bit_depth = 0;
+        uint8_t color_type = 0;
+        uint8_t compression = 0;
+        uint8_t filter = 0;
+        uint8_t interlace = 0;
+        uint32_t crc32 = 0;
+    };
+    static uint32_t ComputeCrc32(const uint8_t* data, size_t size);
+    static bool ParsePngHeader(const uint8_t* data, size_t size, PngHeaderInfo& out);
+
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
 

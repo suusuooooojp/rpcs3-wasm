@@ -5168,6 +5168,56 @@ static void test_phase130_ppu_fpscr_exceptions_and_mtfsb() {
     CHECK(((st.fpscr >> 12) & 0x1Fu) == 0x11u, "P130 FSQRT(-4) sets FPRF=QNaN");
 }
 
+static void test_phase135_png_ihdr_crc_and_ppu_hot_bb() {
+    // 1. IEEE CRC-32 known test vector ("123456789" -> 0xCBF43926)
+    const uint8_t tv[9] = {'1','2','3','4','5','6','7','8','9'};
+    CHECK(rsx::RsxTextureManager::ComputeCrc32(tv, 9u) == 0xCBF43926u,
+          "P135 IEEE CRC-32 vector matches 0xCBF43926");
+
+    // 2. Valid PNG signature + IHDR chunk (128x64, 8-bit RGBA, non-interlaced)
+    uint8_t png[33] = {
+        0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au,
+        0x00u, 0x00u, 0x00u, 0x0Du, // length = 13
+        'I', 'H', 'D', 'R',
+        0x00u, 0x00u, 0x00u, 0x80u, // width = 128
+        0x00u, 0x00u, 0x00u, 0x40u, // height = 64
+        8u, 6u, 0u, 0u, 0u,         // 8-bit RGBA, deflate, filter 0, no interlace
+        0u, 0u, 0u, 0u              // CRC placeholder
+    };
+    const uint32_t crc = rsx::RsxTextureManager::ComputeCrc32(png + 12, 17u);
+    png[29] = static_cast<uint8_t>((crc >> 24) & 0xFFu);
+    png[30] = static_cast<uint8_t>((crc >> 16) & 0xFFu);
+    png[31] = static_cast<uint8_t>((crc >> 8) & 0xFFu);
+    png[32] = static_cast<uint8_t>(crc & 0xFFu);
+
+    rsx::RsxTextureManager::PngHeaderInfo info;
+    CHECK(rsx::RsxTextureManager::ParsePngHeader(png, sizeof(png), info),
+          "P135 ParsePngHeader accepts valid PNG IHDR");
+    CHECK(info.width == 128u && info.height == 64u && info.bit_depth == 8u && info.color_type == 6u,
+          "P135 ParsePngHeader extracts exact IHDR fields");
+    CHECK(info.crc32 == crc, "P135 ParsePngHeader reports CRC-32");
+
+    // Corrupt CRC -> must reject
+    png[32] ^= 0x01u;
+    CHECK(!rsx::RsxTextureManager::ParsePngHeader(png, sizeof(png), info),
+          "P135 ParsePngHeader rejects corrupted CRC");
+
+    // 3. PPU hot basic-block profiler triggers on tight loop (>= 64 entries)
+    PpuInterpreter ppu(0x10000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    // 0x1000: addi r3, r3, 1   (14 << 26 | 3<<21 | 3<<16 | 1)
+    // 0x1004: b 0x1000         (18 << 26 | (-4 & 0x03FFFFFC))
+    ppu.WriteBe32(0x1000u, (14u << 26) | (3u << 21) | (3u << 16) | 1u);
+    ppu.WriteBe32(0x1004u, (18u << 26) | (static_cast<uint32_t>(-4) & 0x03FFFFFCu));
+    st.cia = 0x1000u;
+    st.gpr[3] = 0u;
+    ppu.Run(140u); // 70 iterations of the 2-insn loop
+    CHECK(st.gpr[3] == 70u, "P135 PPU loop executed 70 iterations");
+    CHECK(ppu.BasicBlockHitCount(0x1000u) == 70u, "P135 BB hit count recorded accurately");
+    CHECK(st.hot_blocks_detected == 1u, "P135 hot block detected once at threshold 64");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5281,6 +5331,7 @@ int main() {
     test_phase116_dxt23_dxt45_and_atomic_res();
     test_phase121_spu_dec_sigmode_and_rsx_mips();
     test_phase130_ppu_fpscr_exceptions_and_mtfsb();
+    test_phase135_png_ihdr_crc_and_ppu_hot_bb();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

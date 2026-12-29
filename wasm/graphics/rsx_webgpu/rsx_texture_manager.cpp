@@ -474,4 +474,51 @@ bool RsxTextureManager::GenerateMipLevelRgba8(const uint8_t* src, uint32_t src_w
     return true;
 }
 
+uint32_t RsxTextureManager::ComputeCrc32(const uint8_t* data, size_t size) {
+    if (!data && size > 0u) return 0u;
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < size; ++i) {
+        crc ^= static_cast<uint32_t>(data[i]);
+        for (int b = 0; b < 8; ++b) {
+            const uint32_t mask = static_cast<uint32_t>(-static_cast<int32_t>(crc & 1u));
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+    return ~crc;
+}
+
+bool RsxTextureManager::ParsePngHeader(const uint8_t* data, size_t size, PngHeaderInfo& out) {
+    out = PngHeaderInfo{};
+    // Minimum valid PNG header: 8B sig + 4B len + 4B "IHDR" + 13B payload + 4B CRC = 33 bytes
+    if (!data || size < 33u) return false;
+    static constexpr uint8_t kPngSig[8] = {0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au};
+    for (int i = 0; i < 8; ++i) {
+        if (data[i] != kPngSig[i]) return false;
+    }
+    auto rd32 = [](const uint8_t* p) -> uint32_t {
+        return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+    };
+    const uint32_t chunk_len = rd32(data + 8);
+    if (chunk_len != 13u) return false;
+    if (data[12] != 'I' || data[13] != 'H' || data[14] != 'D' || data[15] != 'R') return false;
+
+    const uint32_t expected_crc = rd32(data + 29);
+    const uint32_t actual_crc = ComputeCrc32(data + 12, 17u); // "IHDR" + 13B payload
+    if (actual_crc != expected_crc) return false;
+
+    const uint32_t w = rd32(data + 16);
+    const uint32_t h = rd32(data + 20);
+    if (w == 0u || h == 0u) return false;
+
+    out.width = w;
+    out.height = h;
+    out.bit_depth = data[24];
+    out.color_type = data[25];
+    out.compression = data[26];
+    out.filter = data[27];
+    out.interlace = data[28];
+    out.crc32 = actual_crc;
+    return true;
+}
+
 } // namespace rpcs3_wasm::rsx
