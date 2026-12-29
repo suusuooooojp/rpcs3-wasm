@@ -779,13 +779,21 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             break;
     }
 
+    const bool oe = (insn.raw & (1u << 10)) != 0;
+    auto set_ov = [&](bool overflow) {
+        if (overflow) state_.xer |= 0xC0000000u; // OV | SO
+        else state_.xer &= ~0x40000000u;         // clear OV, keep SO sticky
+    };
+
     switch (xo9) {
-        case 8u: { // SUBFC
+        case 8u: { // SUBFC / SUBFCO
             const uint64_t a = state_.gpr[insn.ra];
             const uint64_t b = state_.gpr[insn.rb];
-            state_.gpr[insn.rd] = b - a;
+            const uint64_t r = b - a;
+            state_.gpr[insn.rd] = r;
             if (b >= a) state_.xer |= 0x20000000u; else state_.xer &= ~0x20000000u;
-            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            if (oe) set_ov(static_cast<int64_t>((b ^ r) & (~a ^ r)) < 0);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
             return true;
         }
         case 9u: { // MULHDU (unsigned 64x64 -> high 64)
@@ -833,41 +841,60 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
-        case 104u: { // NEG
-            state_.gpr[insn.rd] = 0ULL - state_.gpr[insn.ra];
-            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+        case 104u: { // NEG / NEGO
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t r = 0ULL - a;
+            state_.gpr[insn.rd] = r;
+            if (oe) set_ov(a == static_cast<uint64_t>(INT64_MIN));
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
             return true;
         }
-        case 233u: { // MULLD
-            state_.gpr[insn.rd] = state_.gpr[insn.ra] * state_.gpr[insn.rb];
-            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+        case 233u: { // MULLD / MULLDO
+            const __int128 a = static_cast<int64_t>(state_.gpr[insn.ra]);
+            const __int128 b = static_cast<int64_t>(state_.gpr[insn.rb]);
+            const __int128 prod = a * b;
+            const int64_t r = static_cast<int64_t>(prod);
+            state_.gpr[insn.rd] = static_cast<uint64_t>(r);
+            if (oe) set_ov(prod != static_cast<__int128>(r));
+            if (insn.rc_bit) UpdateCr0Signed(r);
             return true;
         }
-        case 266u: { // ADD
-            state_.gpr[insn.rd] = state_.gpr[insn.ra] + state_.gpr[insn.rb];
-            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+        case 266u: { // ADD / ADDO
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t b = state_.gpr[insn.rb];
+            const uint64_t r = a + b;
+            state_.gpr[insn.rd] = r;
+            if (oe) set_ov(static_cast<int64_t>((~(a ^ b)) & (a ^ r)) < 0);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
             return true;
         }
-        case 10u: { // ADDC
+        case 10u: { // ADDC / ADDCO
             const uint64_t a = state_.gpr[insn.ra];
             const uint64_t b = state_.gpr[insn.rb];
             const uint64_t r = a + b;
             state_.gpr[insn.rd] = r;
             if (r < a) state_.xer |= 0x20000000u;
             else state_.xer &= ~0x20000000u;
+            if (oe) set_ov(static_cast<int64_t>((~(a ^ b)) & (a ^ r)) < 0);
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
             return true;
         }
-        case 40u: { // SUBF
-            state_.gpr[insn.rd] = state_.gpr[insn.rb] - state_.gpr[insn.ra];
-            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+        case 40u: { // SUBF / SUBFO
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t b = state_.gpr[insn.rb];
+            const uint64_t r = b - a;
+            state_.gpr[insn.rd] = r;
+            if (oe) set_ov(static_cast<int64_t>((b ^ r) & (~a ^ r)) < 0);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
             return true;
         }
-        case 235u: { // MULLW
+        case 235u: { // MULLW / MULLWO
             const int64_t a = static_cast<int32_t>(state_.gpr[insn.ra]);
             const int64_t b = static_cast<int32_t>(state_.gpr[insn.rb]);
-            state_.gpr[insn.rd] = static_cast<uint64_t>(a * b);
-            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            const int64_t prod = a * b;
+            state_.gpr[insn.rd] = static_cast<uint64_t>(prod);
+            if (oe) set_ov(prod < static_cast<int64_t>(INT32_MIN) || prod > static_cast<int64_t>(INT32_MAX));
+            if (insn.rc_bit) UpdateCr0Signed(prod);
             return true;
         }
         case 457u:

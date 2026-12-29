@@ -1,6 +1,20 @@
 # Changelog
 
-## [0.17.0-wasm] — 2026-12-28
+## [0.18.0-wasm] — 2026-12-29
+### Added
+- **Real Google Chrome CDP E2E Verification (`tests/e2e/browser_cdp_e2e.mjs`)**:
+  - Verified live in **Google Chrome `159.0.8154.112`** with bundled Vulkan SwiftShader ICD (`VK_ICD_FILENAMES`/`VK_DRIVER_FILES` → `/usr/lib/google-chrome/vk_swiftshader_icd.json`), zero external Playwright downloads required.
+  - Verified `crossOriginIsolated === true`, `SharedArrayBuffer`, `OPFS`, `WASM 0.18.0-wasm`, and zero uncaught runtime exceptions.
+  - Verified live **WebGPU Vulkan SwiftShader** gradient triangle rendering with `copyTextureToBuffer` + `mapAsync` RGBA pixel readback (`[88, 169, 176, 255]`).
+  - Verified live **AudioWorklet 440Hz stereo PCM** output via `AnalyserNode` (`state=running`, `48000 Hz`, `peak=0.500`, `rms=0.355`).
+  - Captured real browser screenshots: `docs/screenshots/e2e_browser.png` and `docs/screenshots/e2e_webgpu_canvas.png`.
+  - **11 passed, 0 failed, 0 warnings**.
+- **PPU `OE=1` Integer Overflow (`XER[OV|SO]`) (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Extended `SUBFC`/`SUBFCO` (`xo=8`), `ADDC`/`ADDCO` (`xo=10`), `SUBF`/`SUBFO` (`xo=40`), `NEG`/`NEGO` (`xo=104`), `MULLD`/`MULLDO` (`xo=233`), `MULLW`/`MULLWO` (`xo=235`), and `ADD`/`ADDO` (`xo=266`) with exact `XER[OV]` and sticky `XER[SO]` handling.
+  - Added `test_phase18_ppu_oe_overflow()` (**351 ST / 358 PT C++ assertions**).
+- **Fixed**: Updated stale `0.1.0-wasm` version labels in `web/index.html` (`<title>` and About dialog) to `0.18.0-wasm`.
+
+## [0.17.0-wasm] — 2026-12-28 (`406fbd3`)
 ### Added
 - **PPU Division Overflow (`OE=1`) & `XER[OV]`/`XER[SO]` (`wasm/cpu/ppu_interpreter.cpp`)**:
   - Extended `DIVDU`/`DIVWU`/`DIVD`/`DIVW` (`xo | 512`) to handle `DIVDUO`/`DIVWUO`/`DIVDO`/`DIVWO`, setting `XER[OV]` and sticky `XER[SO]` on divide-by-zero or `INT_MIN / -1` overflow and clearing `XER[OV]` on non-overflowing divides.

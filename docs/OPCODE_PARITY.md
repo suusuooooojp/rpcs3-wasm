@@ -1,9 +1,9 @@
 # PPU / SPU Opcode Parity Matrix
 
 Pinned upstream RPCS3 commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`  
-Generated at: `0.17.0-wasm` (base `8515e7f`)
+Generated at: `0.18.0-wasm` (base `406fbd3`)
 
-- **PPU**: `wasm/cpu/ppu_interpreter.cpp` (**1,383 LOC**) vs upstream `rpcs3/Emu/Cell/PPUInterpreter.cpp` (**7,915 LOC**)
+- **PPU**: `wasm/cpu/ppu_interpreter.cpp` (**1,410 LOC**) vs upstream `rpcs3/Emu/Cell/PPUInterpreter.cpp` (**7,915 LOC**)
 - **SPU**: `wasm/cpu/spu_interpreter.cpp` (**971 LOC**) vs upstream `rpcs3/Emu/Cell/SPUInterpreter.cpp` (**3,363 LOC**)
 
 Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` / `SpuStopReason::UnimplementedOpcode` and are **never** silently replaced with NOPs.
@@ -12,7 +12,7 @@ Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` 
 
 | Category | Implemented (WASM) | Upstream Reference (`PPUInterpreter.cpp`) | Unit Tested | Native Parity Verified | Boundary Values Tested | Notes / Remaining Gaps |
 | --- | --- | --- | --- | --- | --- | --- |
-| Integer ALU | `ADDI`/`ADDIS`/`ADD`/`ADDC`/`ADDE`/`SUBF`/`SUBFIC`/`MULLI`/`MULLW`/`MULHW`/`MULHWU`/`MULHD`/`MULHDU`/`DIVW`/`DIVWO`/`DIVWU`/`DIVWUO`/`DIVD`/`DIVDO`/`DIVDU`/`DIVDUO`, `AND`/`OR`/`XOR`/`NAND`/`NOR`/`EQV`/`ANDC`/`ORC`, `SLW`/`SRW`/`SRAW`/`SLD`/`SRD`/`SRAD`, `RLWINM`/`RLWIMI`/`RLWNM`/`RLDICL`/`RLDICR`/`RLDIC`/`RLDIMI`, `EXTSB`/`EXTSH`/`EXTSW`, `CNTLZW`/`CNTLZD`/`POPCNTB`/`CMPB`, `CMP`/`CMPL`/`CMPI`/`CMPLI` | Integer arithmetic, logical, rotate, compare handlers | Yes | No | Partial | `DIV*O` `XER[OV|SO]` verified in P17; remaining `ADD*O`/`SUBF*O`/`MULL*O` overflow bits pending. |
+| Integer ALU | `ADDI`/`ADDIS`/`ADD`/`ADDO`/`ADDC`/`ADDCO`/`ADDE`/`SUBF`/`SUBFO`/`SUBFC`/`SUBFCO`/`SUBFIC`/`NEG`/`NEGO`/`MULLI`/`MULLW`/`MULLWO`/`MULHW`/`MULHWU`/`MULHD`/`MULHDU`/`MULLD`/`MULLDO`/`DIVW`/`DIVWO`/`DIVWU`/`DIVWUO`/`DIVD`/`DIVDO`/`DIVDU`/`DIVDUO`, `AND`/`OR`/`XOR`/`NAND`/`NOR`/`EQV`/`ANDC`/`ORC`, `SLW`/`SRW`/`SRAW`/`SLD`/`SRD`/`SRAD`, `RLWINM`/`RLWIMI`/`RLWNM`/`RLDICL`/`RLDICR`/`RLDIC`/`RLDIMI`, `EXTSB`/`EXTSH`/`EXTSW`, `CNTLZW`/`CNTLZD`/`POPCNTB`/`CMPB`, `CMP`/`CMPL`/`CMPI`/`CMPLI` | Integer arithmetic, logical, rotate, compare handlers | Yes | No | Yes | `OE=1` `XER[OV|SO]` verified across `ADD`/`ADDC`/`SUBF`/`SUBFC`/`NEG`/`MULLW`/`MULLD`/`DIV*` in P17/P18. |
 | Floating Point | `FADD`/`FSUB`/`FMUL`/`FDIV`/`FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`/`FABS`/`FNABS`/`FNEG`/`FMR`/`FRSP`/`FCTIW`/`FCTIWZ`/`FCTID`/`FCTIDZ`/`FCFID`/`FCMPU`/`FCMPO`/`FRES`/`FRE`/`FRSQRTE`/`MFFS`/`MTFSF` | IEEE-754 scalar FPU handlers | Yes | No | Partial | NaN/`+Inf`/`-Inf`/`-0.0` verified in P15; denormal & `FPSCR[RN]` rounding-mode edge cases pending. |
 | Branch & CR | `B`/`BL`/`BA`/`BLA`/`BC`/`BCL`/`BCLR`/`BCCTR`, `CRAND`/`CRANDC`/`CROR`/`CRORC`/`CRXOR`/`CRNAND`/`CRNOR`/`CREQV`, `MCRF`/`MFCR`/`MTCRF` | Branch / CR handlers | Yes | No | Yes | Core PC-relative & link-register control flow verified. |
 | Load / Store | `LBZ`/`LHZ`/`LHA`/`LWZ`/`LD`, `STB`/`STH`/`STW`/`STD`, `LMW`/`STMW`, indexed & update forms, byte-reverse (`LHBRX`/`LWBRX`/`STHBRX`/`STWBRX`), `LFS`/`LFD`/`STFS`/`STFD`, `LWARX`/`LDARX`/`STWCX.`/`STDCX.` | Memory access & atomic reservation handlers | Yes | No | Partial | `LMW`/`STMW` added in P16; `LSWI`/`STSWI`, unaligned cross-page edge cases pending. |
@@ -34,5 +34,8 @@ Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` 
 | Control | `STOP` (records `stop_code` as thread exit status) | SPU control handlers | Yes | No | Yes | Verified across 2 concurrent SPU threads (`0x11`, `0x22`). |
 
 ## Browser E2E Status
-- **Playwright**: Not installed in the sandbox environment (`which: no playwright`, `which: no chromium`; only `/usr/bin/npx` and `/usr/bin/google-chrome` are present).
-- Live WebGPU Canvas screenshots and AudioWorklet speaker output remain **unverified** in-sandbox; Node.js tests are **never** reported as browser E2E verification.
+- **Real Google Chrome `159.0.8154.112` CDP E2E (`tests/e2e/browser_cdp_e2e.mjs`)**: **11 passed, 0 failed, 0 warnings**
+  - `crossOriginIsolated === true`, `SharedArrayBuffer`, `OPFS`, `WASM 0.18.0-wasm`, zero runtime exceptions.
+  - **WebGPU Vulkan SwiftShader** live gradient triangle rendered + `copyTextureToBuffer`/`mapAsync` pixel readback `[88, 169, 176, 255]`.
+  - **AudioWorklet 440Hz stereo PCM** live output verified via `AnalyserNode` (`state=running`, `48000 Hz`, `peak=0.500`, `rms=0.355`).
+  - Screenshots: `docs/screenshots/e2e_browser.png` and `docs/screenshots/e2e_webgpu_canvas.png`.

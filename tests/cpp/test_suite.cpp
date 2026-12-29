@@ -1655,6 +1655,44 @@ static void test_phase17_div_overflow_and_spu_qshift() {
     }
 }
 
+static void test_phase18_ppu_oe_overflow() {
+    auto ppc_xo = [](uint32_t rt, uint32_t ra, uint32_t rb, uint32_t xo) -> uint32_t {
+        return (31u << 26) | ((rt & 31u) << 21) | ((ra & 31u) << 16) | ((rb & 31u) << 11) | ((xo & 1023u) << 1);
+    };
+    PpuInterpreter ppu(64u * 1024u);
+    auto& s = ppu.State();
+
+    uint32_t pc = 0x00;
+    const uint32_t prog[] = {
+        ppc_xo(3, 1, 2, 266u | 512u), // ADDO   r3, r1, r2 (INT64_MAX + 1 -> OV|SO)
+        ppc_xo(4, 5, 6, 266u | 512u), // ADDO   r4, r5, r6 (10 + 20 -> clears OV, keeps SO)
+        ppc_xo(7, 1, 8, 40u  | 512u), // SUBFO  r7, r1, r8 (INT64_MIN - INT64_MAX -> OV|SO)
+        ppc_xo(9, 8, 0, 104u | 512u), // NEGO   r9, r8 (-INT64_MIN -> OV|SO)
+        ppc_xo(10, 11, 11, 235u | 512u), // MULLWO r10, r11, r11 (0x10000 * 0x10000 -> OV|SO)
+        ppc_xo(12, 1, 13, 233u | 512u),  // MULLDO r12, r1, r13 (INT64_MAX * 2 -> OV|SO)
+        ppc_xo(14, 1, 2, 10u | 512u),    // ADDCO  r14, r1, r2 (INT64_MAX + 1 -> OV|SO, CA=0)
+        ppc_xo(15, 1, 8, 8u  | 512u),    // SUBFCO r15, r1, r8 (INT64_MIN - INT64_MAX -> OV|SO, CA=1)
+    };
+    for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+
+    s.gpr[1] = static_cast<uint64_t>(INT64_MAX);
+    s.gpr[2] = 1ULL;
+    s.gpr[5] = 10ULL;
+    s.gpr[6] = 20ULL;
+    s.gpr[8] = static_cast<uint64_t>(INT64_MIN);
+    s.gpr[11] = 0x10000ULL;
+    s.gpr[13] = 2ULL;
+
+    s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xC0000000u) == 0xC0000000u, "P18 PPU ADDO overflow sets OV|SO");
+    CHECK(ppu.Step() && s.gpr[4] == 30ULL && (s.xer & 0xC0000000u) == 0x80000000u, "P18 PPU ADDO clears OV, keeps SO sticky");
+    s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xC0000000u) == 0xC0000000u, "P18 PPU SUBFO overflow sets OV|SO");
+    s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xC0000000u) == 0xC0000000u, "P18 PPU NEGO INT64_MIN sets OV|SO");
+    s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xC0000000u) == 0xC0000000u, "P18 PPU MULLWO overflow sets OV|SO");
+    s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xC0000000u) == 0xC0000000u, "P18 PPU MULLDO overflow sets OV|SO");
+    s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xE0000000u) == 0xC0000000u, "P18 PPU ADDCO overflow sets OV|SO, leaves CA=0");
+    s.xer = 0; CHECK(ppu.Step() && (s.xer & 0xE0000000u) == 0xE0000000u, "P18 PPU SUBFCO overflow sets OV|SO|CA");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1684,6 +1722,7 @@ int main() {
     test_phase15_opcode_parity_and_fpu_boundaries();
     test_phase16_lmw_stmw_and_spu_carry();
     test_phase17_div_overflow_and_spu_qshift();
+    test_phase18_ppu_oe_overflow();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
