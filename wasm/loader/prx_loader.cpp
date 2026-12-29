@@ -128,14 +128,19 @@ void HleModuleRegistry::Clear() {
 PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t load_base,
                                     const uint8_t* data, size_t size, const std::string& name) {
     PrxLoadResult res;
-    if (!mem || !data || size < 64) {
-        res.error = "Invalid PRX input buffer or size (< 64 bytes).";
+    if (!mem || !data || size < 4) {
+        res.error = "Invalid PRX input buffer or size (< 4 bytes).";
         return res;
     }
 
     if (Elf64Loader::IsSelfMagic(data, size)) {
         res.is_encrypted_self = true;
         res.error = "Encrypted SPRX/SELF detected (SCE\\0). DRM/decryption bypass is intentionally not implemented.";
+        return res;
+    }
+
+    if (size < 64) {
+        res.error = "Invalid PRX input buffer or size (< 64 bytes).";
         return res;
     }
 
