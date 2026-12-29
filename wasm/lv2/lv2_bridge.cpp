@@ -77,8 +77,13 @@ constexpr uint64_t SYS_SPU_THREAD_GROUP_START      = 173;
 constexpr uint64_t SYS_SPU_THREAD_GROUP_JOIN       = 178;
 constexpr uint64_t SYS_SPU_THREAD_WRITE_LS         = 181;
 constexpr uint64_t SYS_SPU_THREAD_READ_LS          = 182;
+constexpr uint64_t SYS_MEMORY_CONTAINER_CREATE   = 324;
+constexpr uint64_t SYS_MEMORY_CONTAINER_DESTROY  = 325;
+constexpr uint64_t SYS_MMAPPER_ALLOCATE_ADDRESS  = 330;
+constexpr uint64_t SYS_MEMORY_CONTAINER_GET_SIZE = 343;
 constexpr uint64_t SYS_MEMORY_ALLOCATE           = 348;
 constexpr uint64_t SYS_MEMORY_FREE               = 349;
+constexpr uint64_t SYS_MEMORY_GET_PAGE_ATTRIBUTE = 351;
 constexpr uint64_t SYS_MEMORY_GET_USER_MEM_SIZE  = 352;
 constexpr uint64_t SYS_TTY_READ                  = 402;
 constexpr uint64_t SYS_TTY_WRITE                 = 403;
@@ -1223,6 +1228,76 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             if (mem && out_addr + 8 <= mem_size) {
                 write_be32(mem + out_addr, mem_size);
                 write_be32(mem + out_addr + 4, used < mem_size ? (mem_size - used) : 0);
+            }
+            return CELL_OK;
+        }
+
+        case SYS_MEMORY_CONTAINER_CREATE: {
+            const uint32_t out_id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t size = static_cast<uint32_t>(ppu.gpr[4]);
+            if (size == 0 || size > mem_size) return CELL_ENOMEM;
+            uint32_t cid = 0;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                cid = next_container_id_++;
+                mem_containers_[cid] = size;
+            }
+            if (mem && out_id_addr + 4 <= mem_size) write_be32(mem + out_id_addr, cid);
+            return CELL_OK;
+        }
+
+        case SYS_MEMORY_CONTAINER_DESTROY: {
+            std::lock_guard<std::mutex> lock(mem_mu_);
+            return mem_containers_.erase(static_cast<uint32_t>(ppu.gpr[3])) ? CELL_OK : CELL_EINVAL;
+        }
+
+        case SYS_MEMORY_CONTAINER_GET_SIZE: {
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t cid = static_cast<uint32_t>(ppu.gpr[4]);
+            uint32_t csize = 0;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                auto it = mem_containers_.find(cid);
+                if (it == mem_containers_.end()) return CELL_EINVAL;
+                csize = it->second;
+            }
+            if (mem && out_addr + 8 <= mem_size) {
+                write_be32(mem + out_addr, csize);
+                write_be32(mem + out_addr + 4, csize);
+            }
+            return CELL_OK;
+        }
+
+        case SYS_MMAPPER_ALLOCATE_ADDRESS: {
+            const uint32_t size = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[6]);
+            if (size == 0) return CELL_EINVAL;
+            uint32_t aligned = 0;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                aligned = (bump_alloc_ptr_ + 0xFFFFFu) & ~0xFFFFFu;
+                if (aligned + size > mem_size || aligned + size < aligned) return CELL_ENOMEM;
+                allocations_[aligned] = size;
+                bump_alloc_ptr_ = aligned + size;
+            }
+            if (mem && out_addr + 4 <= mem_size) write_be32(mem + out_addr, aligned);
+            return CELL_OK;
+        }
+
+        case SYS_MEMORY_GET_PAGE_ATTRIBUTE: {
+            const uint32_t addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t out_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            bool found = false;
+            {
+                std::lock_guard<std::mutex> lock(mem_mu_);
+                for (const auto& kv : allocations_) {
+                    if (addr >= kv.first && addr < kv.first + kv.second) { found = true; break; }
+                }
+            }
+            if (!found) return CELL_EINVAL;
+            if (mem && out_addr + 16 <= mem_size) {
+                write_be64(mem + out_addr, 0x40000ULL);     // attribute: RW user memory
+                write_be64(mem + out_addr + 8, 0x10000ULL); // page_size: 64 KiB
             }
             return CELL_OK;
         }

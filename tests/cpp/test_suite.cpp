@@ -3419,6 +3419,43 @@ static void test_phase53_spu_mfc_dma_expansion() {
           "P53 MFC ordering commands set tag status bits");
 }
 
+static void test_phase54_lv2_virtual_memory() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(4u * 1024u * 1024u, 0);
+    PpuState st{};
+    auto rd32 = [&](uint32_t a) {
+        return (uint32_t(mem[a]) << 24) | (uint32_t(mem[a+1]) << 16) | (uint32_t(mem[a+2]) << 8) | uint32_t(mem[a+3]);
+    };
+
+    // Container create / get size / destroy
+    st.gpr[3] = 0x100u; st.gpr[4] = 0x100000u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 324) == 0, "P54 SYS_MEMORY_CONTAINER_CREATE ok");
+    const uint32_t cid = rd32(0x100u);
+    CHECK(cid != 0u, "P54 container id non-zero");
+
+    st.gpr[3] = 0x110u; st.gpr[4] = cid;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 343) == 0 && rd32(0x110u) == 0x100000u,
+          "P54 SYS_MEMORY_CONTAINER_GET_SIZE matches");
+
+    st.gpr[3] = cid;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 325) == 0, "P54 SYS_MEMORY_CONTAINER_DESTROY ok");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 325) != 0, "P54 double destroy fails");
+
+    // Mmapper allocate address (1 MiB aligned) + get page attribute
+    st.gpr[3] = 0x20000u; st.gpr[6] = 0x120u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 330) == 0, "P54 SYS_MMAPPER_ALLOCATE_ADDRESS ok");
+    const uint32_t mapped = rd32(0x120u);
+    CHECK((mapped & 0xFFFFFu) == 0u && mapped != 0u, "P54 mmapper address is 1 MiB aligned");
+
+    st.gpr[3] = mapped; st.gpr[4] = 0x140u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 351) == 0 && rd32(0x14Cu) == 0x10000u,
+          "P54 SYS_MEMORY_GET_PAGE_ATTRIBUTE reports 64 KiB page");
+
+    st.gpr[3] = 0xDEAD0000u; st.gpr[4] = 0x140u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 351) != 0,
+          "P54 SYS_MEMORY_GET_PAGE_ATTRIBUTE rejects unmapped addr");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3482,6 +3519,7 @@ int main() {
     test_phase51_spu_op11_complete();
     test_phase52_ppu_context_switch();
     test_phase53_spu_mfc_dma_expansion();
+    test_phase54_lv2_virtual_memory();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

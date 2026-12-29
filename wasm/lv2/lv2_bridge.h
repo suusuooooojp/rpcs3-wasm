@@ -165,6 +165,8 @@ private:
     mutable std::mutex mem_mu_;
     uint32_t bump_alloc_ptr_ = 0x00200000u;
     std::unordered_map<uint32_t, uint32_t> allocations_;
+    std::unordered_map<uint32_t, uint32_t> mem_containers_;
+    uint32_t next_container_id_ = 1;
 
     mutable std::mutex vfs_mu_;
     std::unordered_map<std::string, std::vector<uint8_t>> vfs_files_;
