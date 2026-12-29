@@ -4500,6 +4500,40 @@ static void test_phase87_lv2_timer_and_lwmutex() {
           "P87 non-recursive lwmutex rejects re-lock and cleans up");
 }
 
+static void test_phase88_hle_spurs_sync_fs_prx() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    bool ok = false;
+
+    CHECK(reg.RegisteredCount() >= 65u, "P88 HLE registry has >= 65 NIDs");
+
+    // Stateful cellSpurs lifecycle
+    CHECK(reg.Invoke("cellSpurs", 0x82275C1Cu, 0, 0, 0, 0, ok) != 0 && ok,
+          "P88 cellSpursCreateTaskset fails before Initialize");
+    CHECK(reg.Invoke("cellSpurs", 0xACFC8DBCu, 0, 0, 0, 0, ok) == 0 && ok,
+          "P88 cellSpursInitialize ok");
+    CHECK(reg.Invoke("cellSpurs", 0xACFC8DBCu, 0, 0, 0, 0, ok) != 0 && ok,
+          "P88 double cellSpursInitialize returns BUSY");
+    CHECK(reg.Invoke("cellSpurs", 0x82275C1Cu, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellSpurs", 0x9F72ADD3u, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellSpurs", 0xCA4C4600u, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellSpurs", 0xCA4C4600u, 0, 0, 0, 0, ok) != 0,
+          "P88 cellSpurs taskset/finalize/double-finalize lifecycle ok");
+
+    // cellSync, extended cellFs, sysPrxForUser lwmutex
+    CHECK(reg.FindSymbolName("cellSync", 0xA9072DEEu) == "cellSyncMutexInitialize" &&
+              reg.FindSymbolName("cellSync", 0x07254FDAu) == "cellSyncBarrierInitialize",
+          "P88 cellSync NIDs registered");
+    CHECK(reg.FindSymbolName("cellFs", 0xA397D042u) == "cellFsLseek" &&
+              reg.FindSymbolName("cellFs", 0xEF3EFA34u) == "cellFsFstat" &&
+              reg.FindSymbolName("cellFs", 0x7F4677A8u) == "cellFsUnlink" &&
+              reg.FindSymbolName("cellFs", 0xBA901FE6u) == "cellFsMkdir",
+          "P88 extended cellFs NIDs registered");
+    CHECK(reg.FindSymbolName("sysPrxForUser", 0x2F85C0EFu) == "sys_lwmutex_create" &&
+              reg.FindSymbolName("sysPrxForUser", 0x1BC200F4u) == "sys_lwmutex_unlock",
+          "P88 sysPrxForUser lwmutex NIDs registered");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4595,6 +4629,7 @@ int main() {
     test_phase84_lv2_prx_hle_stateful_e2e();
     test_phase86_ppu_indexed_integer_ls();
     test_phase87_lv2_timer_and_lwmutex();
+    test_phase88_hle_spurs_sync_fs_prx();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

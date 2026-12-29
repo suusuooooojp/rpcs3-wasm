@@ -307,6 +307,59 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellSaveData", 0x2A8EADA2u, "cellSaveDataListSave2",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellSpurs (stateful init/finalize lifecycle)
+    auto spurs_initialized = std::make_shared<bool>(false);
+    RegisterFunction("cellSpurs", 0xACFC8DBCu, "cellSpursInitialize",
+                     [spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (*spurs_initialized) return static_cast<int64_t>(0x80410703LL); // CELL_SPURS_CORE_ERROR_BUSY
+                         *spurs_initialized = true;
+                         return 0;
+                     });
+    RegisterFunction("cellSpurs", 0xCA4C4600u, "cellSpursFinalize",
+                     [spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!*spurs_initialized) return static_cast<int64_t>(0x80410702LL); // CELL_SPURS_CORE_ERROR_STAT
+                         *spurs_initialized = false;
+                         return 0;
+                     });
+    RegisterFunction("cellSpurs", 0xAA6269A8u, "cellSpursAttributeInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x82275C1Cu, "cellSpursCreateTaskset",
+                     [spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return *spurs_initialized ? 0 : static_cast<int64_t>(0x80410702LL);
+                     });
+    RegisterFunction("cellSpurs", 0x9F72ADD3u, "cellSpursShutdownTaskset",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellSync
+    RegisterFunction("cellSync", 0xA9072DEEu, "cellSyncMutexInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x1BB675C2u, "cellSyncMutexLock",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x91F2B7B0u, "cellSyncMutexUnlock",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x07254FDAu, "cellSyncBarrierInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Extended cellFs
+    RegisterFunction("cellFs", 0xA397D042u, "cellFsLseek",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0xEF3EFA34u, "cellFsFstat",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0x7F4677A8u, "cellFsUnlink",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0xBA901FE6u, "cellFsMkdir",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // sysPrxForUser lightweight mutex helpers
+    RegisterFunction("sysPrxForUser", 0x2F85C0EFu, "sys_lwmutex_create",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("sysPrxForUser", 0xC3476D0Cu, "sys_lwmutex_destroy",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("sysPrxForUser", 0x1573DC3Fu, "sys_lwmutex_lock",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("sysPrxForUser", 0x1BC200F4u, "sys_lwmutex_unlock",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 }
 
 void HleModuleRegistry::Clear() {
