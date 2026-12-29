@@ -393,6 +393,96 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
             }
             return true;
         }
+        case 0x08Eu: { // VPKUHUS (pack u16 -> u8 sat, va=high, vb=low)
+            V128 res{};
+            for (int i = 0; i < 8; ++i) {
+                const uint16_t a = va.u16[i], b = vb.u16[i];
+                if (a > 0xFFu) { res.u8[i + 8] = 0xFFu; state_.vscr |= 1u; } else res.u8[i + 8] = static_cast<uint8_t>(a);
+                if (b > 0xFFu) { res.u8[i]     = 0xFFu; state_.vscr |= 1u; } else res.u8[i]     = static_cast<uint8_t>(b);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x0CEu: { // VPKUWUS (pack u32 -> u16 sat)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) {
+                const uint32_t a = va.u32[i], b = vb.u32[i];
+                if (a > 0xFFFFu) { res.u16[i + 4] = 0xFFFFu; state_.vscr |= 1u; } else res.u16[i + 4] = static_cast<uint16_t>(a);
+                if (b > 0xFFFFu) { res.u16[i]     = 0xFFFFu; state_.vscr |= 1u; } else res.u16[i]     = static_cast<uint16_t>(b);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x18Eu: { // VPKSHSS (pack s16 -> s8 sat)
+            V128 res{};
+            for (int i = 0; i < 8; ++i) {
+                const int16_t a = static_cast<int16_t>(va.u16[i]), b = static_cast<int16_t>(vb.u16[i]);
+                if (a > 127) { res.u8[i + 8] = 0x7Fu; state_.vscr |= 1u; }
+                else if (a < -128) { res.u8[i + 8] = 0x80u; state_.vscr |= 1u; }
+                else res.u8[i + 8] = static_cast<uint8_t>(static_cast<int8_t>(a));
+                if (b > 127) { res.u8[i] = 0x7Fu; state_.vscr |= 1u; }
+                else if (b < -128) { res.u8[i] = 0x80u; state_.vscr |= 1u; }
+                else res.u8[i] = static_cast<uint8_t>(static_cast<int8_t>(b));
+            }
+            vd = res;
+            return true;
+        }
+        case 0x1CEu: { // VPKSWSS (pack s32 -> s16 sat)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) {
+                const int32_t a = static_cast<int32_t>(va.u32[i]), b = static_cast<int32_t>(vb.u32[i]);
+                if (a > 32767) { res.u16[i + 4] = 0x7FFFu; state_.vscr |= 1u; }
+                else if (a < -32768) { res.u16[i + 4] = 0x8000u; state_.vscr |= 1u; }
+                else res.u16[i + 4] = static_cast<uint16_t>(static_cast<int16_t>(a));
+                if (b > 32767) { res.u16[i] = 0x7FFFu; state_.vscr |= 1u; }
+                else if (b < -32768) { res.u16[i] = 0x8000u; state_.vscr |= 1u; }
+                else res.u16[i] = static_cast<uint16_t>(static_cast<int16_t>(b));
+            }
+            vd = res;
+            return true;
+        }
+        case 0x20Eu: { // VUPKHSB (unpack high s8 -> s16)
+            V128 res{};
+            for (int i = 0; i < 8; ++i) res.u16[i] = static_cast<uint16_t>(static_cast<int16_t>(static_cast<int8_t>(vb.u8[i + 8])));
+            vd = res;
+            return true;
+        }
+        case 0x24Eu: { // VUPKHSH (unpack high s16 -> s32)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) res.u32[i] = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(vb.u16[i + 4])));
+            vd = res;
+            return true;
+        }
+        case 0x28Eu: { // VUPKLSB (unpack low s8 -> s16)
+            V128 res{};
+            for (int i = 0; i < 8; ++i) res.u16[i] = static_cast<uint16_t>(static_cast<int16_t>(static_cast<int8_t>(vb.u8[i])));
+            vd = res;
+            return true;
+        }
+        case 0x2CEu: { // VUPKLSH (unpack low s16 -> s32)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) res.u32[i] = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(vb.u16[i])));
+            vd = res;
+            return true;
+        }
+        case 0x34Eu: { // VUPKHPX (unpack high RGB5551 pixel -> ARGB32)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) {
+                const uint16_t p = vb.u16[i + 4];
+                res.u32[i] = ((p & 0x8000u) ? 0x01000000u : 0u) | ((p & 0x7C00u) << 6) | ((p & 0x03E0u) << 3) | (p & 0x001Fu);
+            }
+            vd = res;
+            return true;
+        }
+        case 0x3CEu: { // VUPKLPX (unpack low RGB5551 pixel -> ARGB32)
+            V128 res{};
+            for (int i = 0; i < 4; ++i) {
+                const uint16_t p = vb.u16[i];
+                res.u32[i] = ((p & 0x8000u) ? 0x01000000u : 0u) | ((p & 0x7C00u) << 6) | ((p & 0x03E0u) << 3) | (p & 0x001Fu);
+            }
+            vd = res;
+            return true;
+        }
         case 0x104u: { // VSLB
             for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(va.u8[i] << (vb.u8[i] & 7u));
             return true;

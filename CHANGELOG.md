@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0-wasm] — 2026-12-29
+### Added
+- **PPU VMX Pack/Unpack Ops (`wasm/cpu/ppu_interpreter.cpp`)**: Added 10 upstream-verified ops: `VPKUHUS` (`0x08E`), `VPKUWUS` (`0x0CE`), `VPKSHSS` (`0x18E`), `VPKSWSS` (`0x1CE`), `VUPKHSB` (`0x20E`), `VUPKHSH` (`0x24E`), `VUPKLSB` (`0x28E`), `VUPKLSH` (`0x2CE`), `VUPKHPX` (`0x34E`), `VUPKLPX` (`0x3CE`) with `VSCR[SAT]` updates. (Note: `VUPKHSW`/`VUPKLSW` are VSX/POWER7, not in Cell/PPU Altivec `PPUOpcodes.h`.)
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase33_vmx_pack_unpack()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.33.0-wasm`.
+- **Verification**: **592 ST / 599 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.32.0-wasm] — 2026-12-29
 ### Added
 - **PPU VMX FP Estimates (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VREFP` (`0x10A`), `VRSQRTEFP` (`0x14A`), `VEXPTEFP` (`0x18A`), `VLOGEFP` (`0x1CA`) with Altivec NaN/Inf/signed-zero special-value semantics.

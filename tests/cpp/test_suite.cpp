@@ -2541,6 +2541,46 @@ static void test_phase32_vmx_fp_estimates() {
     CHECK(std::fabs(s.vr[13].f32[0] - 2.0f) < 1e-4f && std::isinf(s.vr[13].f32[1]) && std::isnan(s.vr[13].f32[3]), "P32 VLOGEFP(4)=2, (0)=-Inf, (-4)=NaN");
 }
 
+static void test_phase33_vmx_pack_unpack() {
+    PpuInterpreter ppu(0x10000);
+    auto& s = ppu.State();
+    auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+        return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+    };
+    s.vscr = 0u;
+    s.vr[1].u16[0] = 300u; s.vr[2].u16[0] = 42u;
+    s.vr[3].u32[0] = 70000u; s.vr[4].u32[0] = 100u;
+    s.vr[5].u16[0] = static_cast<uint16_t>(-200); s.vr[6].u16[0] = 50u;
+    s.vr[7].u32[0] = static_cast<uint32_t>(-40000); s.vr[8].u32[0] = 123u;
+    s.vr[9].u8[8]  = 0xFEu; // -2 signed in high half
+    s.vr[9].u8[0]  = 0xFDu; // -3 signed in low half
+    s.vr[9].u16[5] = 0x8421u; // RGB5551: a=1, r=1, g=1, b=1 (non-overlapping w/ u8[8])
+
+    const uint32_t prog[] = {
+        vmx(10, 1, 2, 0x08Eu), // VPKUHUS
+        vmx(11, 3, 4, 0x0CEu), // VPKUWUS
+        vmx(12, 5, 6, 0x18Eu), // VPKSHSS
+        vmx(13, 7, 8, 0x1CEu), // VPKSWSS
+        vmx(14, 0, 9, 0x20Eu), // VUPKHSB
+        vmx(15, 0, 9, 0x28Eu), // VUPKLSB
+        vmx(16, 0, 9, 0x24Eu), // VUPKHSH
+        vmx(17, 0, 9, 0x2CEu), // VUPKLSH
+        vmx(18, 0, 9, 0x34Eu), // VUPKHPX
+        vmx(19, 0, 9, 0x3CEu), // VUPKLPX
+    };
+    uint32_t pc = 0x1000u;
+    for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+    s.cia = 0x1000u;
+    for (int i = 0; i < 10; ++i) CHECK(ppu.Step(), "P33 VMX pack/unpack step succeeds");
+    CHECK(s.vr[10].u8[8] == 255u && s.vr[10].u8[0] == 42u, "P33 VPKUHUS");
+    CHECK(s.vr[11].u16[4] == 65535u && s.vr[11].u16[0] == 100u, "P33 VPKUWUS");
+    CHECK(s.vr[12].u8[8] == 0x80u && s.vr[12].u8[0] == 50u, "P33 VPKSHSS");
+    CHECK(s.vr[13].u16[4] == 0x8000u && s.vr[13].u16[0] == 123u, "P33 VPKSWSS");
+    CHECK(static_cast<int16_t>(s.vr[14].u16[0]) == -2 && static_cast<int16_t>(s.vr[15].u16[0]) == -3, "P33 VUPKHSB/VUPKLSB");
+    CHECK((s.vr[18].u32[1] & 0x01010101u) == 0x01010101u, "P33 VUPKHPX");
+    CHECK((s.vscr & 1u) == 1u, "P33 VPK* sets VSCR[SAT]");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2584,6 +2624,7 @@ int main() {
     test_phase30_vmx_perm_rot_sra_and_spu_mpy();
     test_phase31_vmx_vcmpgt();
     test_phase32_vmx_fp_estimates();
+    test_phase33_vmx_pack_unpack();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
