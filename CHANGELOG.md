@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0-wasm] — 2026-12-29
+### Released
+- **Integrated Milestone Release (`0.32.0-wasm` → `0.50.0-wasm`)**: Consolidated VMX FP/pack/unpack/round/convert, SPU `op11` (**136/140, 0 mismatches**), SPU channels & double-precision FPSCR, recursive mutex & LV2 syscall expansion, PRX/ELF64 relocation expansion, stateful HLE core NID modules (`cellSysmodule`, `cellSysutil`, `sysPrxForUser`), RSX NV4097 rasterizer state, WebGPU `PipelineKey::FromDrawCall`, Cg→WGSL `SEQ`/`SGT`/`SLE`/`LRP`/`POW`, `InputBridge` edges & rumble, `MemoryBudget` preflight checks, multi-ELF homebrew integration, and RSX NOP fast path.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` (universal ST fallback) and verified PT (10-core) build cleanly at `0.50.0-wasm`.
+- **Verification**: **728 ST / 735 PT C++**, **51 JS**, **18 Chrome 159 CDP E2E** passing, **0 warnings**, **SPU `op11` 136/140 audited (0 mismatches)**.
+- **Limitations (explicit)**: Encrypted `SELF`/`SPRX` (`SCE\0`) are rejected with `-2` (no DRM bypass); commercial PS3 game compatibility is not claimed.
+
 ## [0.49.0-wasm] — 2026-12-29
 ### Changed
 - **RSX Command Processor Fast Path (`wasm/graphics/rsx_webgpu/rsx_command_processor.cpp`)**: Skipped redundant `regs_` hash-map writes on `NV4097_NO_OPERATION` (`0x0100`).
