@@ -26,6 +26,12 @@ PipelineKey PipelineKey::FromDrawCall(const RsxDrawCall& dc, uint32_t color_form
     k.blend_dfactor = dc.blend_dfactor;
     k.blend_equation = dc.blend_equation;
     k.texture0_format = dc.texture0_format;
+    k.poly_offset_fill_enable = dc.poly_offset_fill_enable;
+    k.logic_op_enable = dc.logic_op_enable;
+    k.stencil_func = dc.stencil_func;
+    k.shade_mode = dc.shade_mode;
+    k.fog_mode = dc.fog_mode;
+    k.vertex0_format = dc.vertex0_format;
     return k;
 }
 
@@ -53,6 +59,12 @@ uint64_t PipelineKey::ComputeHash() const {
     mix(blend_dfactor);
     mix(blend_equation);
     mix(texture0_format);
+    mix(poly_offset_fill_enable ? 1ULL : 0ULL);
+    mix(logic_op_enable ? 1ULL : 0ULL);
+    mix(stencil_func);
+    mix(shade_mode);
+    mix(fog_mode);
+    mix(vertex0_format);
     return h;
 }
 

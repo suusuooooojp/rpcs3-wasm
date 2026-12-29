@@ -27,6 +27,10 @@ inline constexpr uint32_t NV4097_SET_POLY_OFFSET_FACTOR    = 0x0A78;
 inline constexpr uint32_t NV4097_SET_POLY_OFFSET_BIAS      = 0x0A7C;
 inline constexpr uint32_t NV4097_SET_LOGIC_OP_ENABLE       = 0x0368;
 inline constexpr uint32_t NV4097_SET_STENCIL_FUNC          = 0x0330;
+inline constexpr uint32_t NV4097_SET_SHADE_MODE            = 0x0370;
+inline constexpr uint32_t NV4097_SET_FOG_MODE              = 0x029C;
+inline constexpr uint32_t NV4097_SET_VERTEX_DATA_ARRAY_OFFSET0 = 0x1680;
+inline constexpr uint32_t NV4097_SET_VERTEX_DATA_ARRAY_FORMAT0 = 0x1740;
 inline constexpr uint32_t NV4097_SET_STENCIL_TEST_ENABLE   = 0x0360;
 inline constexpr uint32_t NV4097_SET_SCISSOR_HORIZONTAL    = 0x08C0;
 inline constexpr uint32_t NV4097_SET_SCISSOR_VERTICAL      = 0x08C4;
@@ -138,6 +142,10 @@ struct RsxDrawCall {
     bool poly_offset_fill_enable = false;
     bool logic_op_enable = false;
     uint32_t stencil_func = 0x0207u; // GL_ALWAYS
+    uint32_t shade_mode = 0x1D01u;   // GL_SMOOTH
+    uint32_t fog_mode = 0;
+    uint32_t vertex0_offset = 0;
+    uint32_t vertex0_format = 0;
     uint32_t vp_hash = 0;
     uint32_t fp_hash = 0;
 };

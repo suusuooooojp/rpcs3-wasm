@@ -4141,6 +4141,25 @@ static void test_phase78_hle_media_net_savedata() {
     CHECK(reg.RegisteredCount() >= 53u, "P78 core HLE registry has >= 53 functions");
 }
 
+static void test_phase79_rsx_vertex_fog_pipeline_key() {
+    using namespace rpcs3_wasm::rsx;
+    RsxCommandProcessor cp;
+    RsxDrawCall dc{};
+    cp.SetDrawCallback([&](const RsxDrawCall& d) { dc = d; });
+    cp.ProcessMethod(NV4097_SET_SHADE_MODE, 0x1D00u); // GL_FLAT
+    cp.ProcessMethod(NV4097_SET_FOG_MODE, 0x0801u);   // GL_EXP2
+    cp.ProcessMethod(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET0, 0x00100000u);
+    cp.ProcessMethod(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT0, 0x00000032u);
+    cp.ProcessMethod(NV4097_DRAW_ARRAYS, (2u << 24) | 0u);
+    CHECK(dc.shade_mode == 0x1D00u && dc.fog_mode == 0x0801u &&
+              dc.vertex0_offset == 0x00100000u && dc.vertex0_format == 0x32u,
+          "P79 RSX shade_mode, fog_mode, and vertex0 offset/format propagated");
+
+    RsxDrawCall base{};
+    CHECK(PipelineKey::FromDrawCall(dc).ComputeHash() != PipelineKey::FromDrawCall(base).ComputeHash(),
+          "P79 PipelineKey hash differentiates fog/shade/vertex0 state");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4229,6 +4248,7 @@ int main() {
     test_phase76_ppu_indexed_float_ls();
     test_phase77_ppu_carry_and_fpscr();
     test_phase78_hle_media_net_savedata();
+    test_phase79_rsx_vertex_fog_pipeline_key();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

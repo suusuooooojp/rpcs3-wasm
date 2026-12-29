@@ -124,6 +124,10 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.poly_offset_fill_enable = ReadRegister(NV4097_SET_POLY_OFFSET_FILL_ENABLE) != 0;
             dc.logic_op_enable = ReadRegister(NV4097_SET_LOGIC_OP_ENABLE) != 0;
             dc.stencil_func = ReadRegister(NV4097_SET_STENCIL_FUNC) ? ReadRegister(NV4097_SET_STENCIL_FUNC) : 0x0207u;
+            dc.shade_mode = ReadRegister(NV4097_SET_SHADE_MODE) ? ReadRegister(NV4097_SET_SHADE_MODE) : 0x1D01u;
+            dc.fog_mode = ReadRegister(NV4097_SET_FOG_MODE);
+            dc.vertex0_offset = ReadRegister(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET0);
+            dc.vertex0_format = ReadRegister(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT0);
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;
@@ -155,6 +159,10 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.poly_offset_fill_enable = ReadRegister(NV4097_SET_POLY_OFFSET_FILL_ENABLE) != 0;
             dc.logic_op_enable = ReadRegister(NV4097_SET_LOGIC_OP_ENABLE) != 0;
             dc.stencil_func = ReadRegister(NV4097_SET_STENCIL_FUNC) ? ReadRegister(NV4097_SET_STENCIL_FUNC) : 0x0207u;
+            dc.shade_mode = ReadRegister(NV4097_SET_SHADE_MODE) ? ReadRegister(NV4097_SET_SHADE_MODE) : 0x1D01u;
+            dc.fog_mode = ReadRegister(NV4097_SET_FOG_MODE);
+            dc.vertex0_offset = ReadRegister(NV4097_SET_VERTEX_DATA_ARRAY_OFFSET0);
+            dc.vertex0_format = ReadRegister(NV4097_SET_VERTEX_DATA_ARRAY_FORMAT0);
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;
