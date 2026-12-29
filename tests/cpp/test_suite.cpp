@@ -4323,6 +4323,78 @@ static void test_phase83_rsx_shader_ops_and_modifiers() {
           "P83 TXL/TXB use consistent tex0/samp0 bindings and deduplicate");
 }
 
+static void test_phase84_lv2_prx_hle_stateful_e2e() {
+    // 1. PRX multi-module load & explicit encrypted SPRX rejection
+    std::vector<uint8_t> mem(0x400000u, 0); // 4 MiB (bump_alloc_ptr_ starts at 0x200000)
+    PrxLoader loader;
+
+    const uint8_t enc_sprx[8] = {'S', 'C', 'E', '\0', 0, 0, 0, 2};
+    auto rej = loader.LoadModule(mem.data(), uint32_t(mem.size()), 0x10000u, enc_sprx, sizeof(enc_sprx), "enc.sprx");
+    CHECK(!rej.success && rej.is_encrypted_self, "P84 encrypted SPRX explicitly rejected");
+
+    // 2. LV2 syscall sequence with TTY capture
+    Lv2Bridge lv2;
+    std::string tty_out;
+    lv2.SetTtyCallback([&](const std::string& s) { tty_out += s; });
+
+    PpuState st{};
+    // Write "P84-OK" into guest memory at 0x001000
+    const char msg[] = "P84-OK";
+    std::memcpy(mem.data() + 0x001000u, msg, 6u);
+    st.gpr[3] = 1u;          // stdout
+    st.gpr[4] = 0x001000u;   // buf
+    st.gpr[5] = 6u;          // len
+    st.gpr[6] = 0x001100u;   // written_ptr
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 403u) == 0, "P84 SYS_TTY_WRITE handled");
+    CHECK(tty_out == "P84-OK", "P84 TTY output captured accurately");
+
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 1u) != 0, "P84 SYS_PROCESS_GETPID returns non-zero PID");
+
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 147u) == 79800000LL,
+          "P84 Cell timebase frequency == 79.8 MHz");
+
+    // SYS_MEMORY_ALLOCATE (348): 64 KiB
+    st.gpr[3] = 0x10000u;
+    st.gpr[4] = 0x200u;
+    st.gpr[5] = 0x001200u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 348u) == 0, "P84 SYS_MEMORY_ALLOCATE handled");
+    CHECK(read_be32(mem.data() + 0x001200u) >= 0x00200000u,
+          "P84 SYS_MEMORY_ALLOCATE returns valid guest address");
+
+    // 3. Full stateful HLE multi-module lifecycle (init -> active -> double-init error -> shutdown)
+    HleModuleRegistry hle;
+    hle.RegisterCoreModules();
+    bool ok = false;
+    CHECK(hle.RegisteredCount() >= 53u, "P84 HLE registry has >= 53 NIDs");
+
+    CHECK(hle.Invoke("cellAudio", 0x0B168F92u, 0, 0, 0, 0, ok) == 0 && ok, "P84 cellAudioInit");
+    CHECK(hle.Invoke("cellAudio", 0x0B168F92u, 0, 0, 0, 0, ok) != 0 && ok, "P84 double cellAudioInit rejected");
+    const int64_t ap = hle.Invoke("cellAudio", 0xCD7BC431u, 0, 0, 0, 0, ok);
+    CHECK(ap >= 0 && hle.Invoke("cellAudio", 0x89BE28F2u, ap, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellAudio", 0x5B1E2C73u, ap, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellAudio", 0x4129FE2Du, ap, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellAudio", 0xCA5AC370u, 0, 0, 0, 0, ok) == 0,
+          "P84 cellAudio full lifecycle");
+
+    CHECK(hle.Invoke("cellPad", 0x1CF98800u, 2, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellPad", 0xA703A51Du, 0, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellPad", 0x4D9B75D5u, 0, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellPad", 0x8B72CDA1u, 0, 0, 0, 0, ok) != 0,
+          "P84 cellPad init/getinfo/end/error-after-end");
+
+    CHECK(hle.Invoke("cellGcmSys", 0xDC09357Eu, 0, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellGcmSys", 0x72A577CEu, 0, 0, 0, 0, ok) == 1 &&
+              hle.Invoke("cellGcmSys", 0xB2E761D4u, 0, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellGcmSys", 0x72A577CEu, 0, 0, 0, 0, ok) == 0,
+          "P84 cellGcmSys flip status cycle");
+
+    CHECK(hle.Invoke("cellNetCtl", 0xBD5A59FCu, 0, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellNetCtl", 0x8B3EBA69u, 0, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellNetCtl", 0x105EE2CBu, 0, 0, 0, 0, ok) == 0 &&
+              hle.Invoke("cellNetCtl", 0x8B3EBA69u, 0, 0, 0, 0, ok) != 0,
+          "P84 cellNetCtl init/getstate/term/error-after-term");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4415,6 +4487,7 @@ int main() {
     test_phase81_stateful_hle_lifecycles();
     test_phase82_ppu_sradi_srad_mfocrf_rldcl();
     test_phase83_rsx_shader_ops_and_modifiers();
+    test_phase84_lv2_prx_hle_stateful_e2e();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
