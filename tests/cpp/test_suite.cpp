@@ -3757,7 +3757,7 @@ static void test_phase63_lv2_ppu_context_table() {
 
 static void test_phase64_lv2_mmapper_and_container_alloc() {
     Lv2Bridge lv2;
-    std::vector<uint8_t> mem(2u * 1024u * 1024u, 0);
+    std::vector<uint8_t> mem(4u * 1024u * 1024u, 0);
     PpuState st{};
     auto rd32 = [&](uint32_t a) {
         return (uint32_t(mem[a]) << 24) | (uint32_t(mem[a+1]) << 16) | (uint32_t(mem[a+2]) << 8) | uint32_t(mem[a+3]);
