@@ -34,6 +34,13 @@ PipelineKey PipelineKey::FromDrawCall(const RsxDrawCall& dc, uint32_t color_form
     k.stencil_op_fail = dc.stencil_op_fail;
     k.stencil_op_zfail = dc.stencil_op_zfail;
     k.stencil_op_zpass = dc.stencil_op_zpass;
+    k.depth_bounds_test = dc.depth_bounds_test;
+    k.two_sided_stencil = dc.two_sided_stencil;
+    k.back_stencil_func = dc.back_stencil_func;
+    k.back_stencil_mask = dc.back_stencil_mask;
+    k.line_width = dc.line_width;
+    k.point_size = dc.point_size;
+    k.blend_color = dc.blend_color;
     k.shade_mode = dc.shade_mode;
     k.fog_mode = dc.fog_mode;
     k.vertex0_format = dc.vertex0_format;
@@ -72,6 +79,13 @@ uint64_t PipelineKey::ComputeHash() const {
     mix(stencil_op_fail);
     mix(stencil_op_zfail);
     mix(stencil_op_zpass);
+    mix(depth_bounds_test ? 1ULL : 0ULL);
+    mix(two_sided_stencil ? 1ULL : 0ULL);
+    mix(back_stencil_func);
+    mix(back_stencil_mask);
+    mix(line_width);
+    mix(point_size);
+    mix(blend_color);
     mix(shade_mode);
     mix(fog_mode);
     mix(vertex0_format);

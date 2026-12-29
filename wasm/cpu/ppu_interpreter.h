@@ -60,6 +60,7 @@ struct PpuState {
     uint32_t xer   = 0;
     uint32_t fpscr = 0;
     uint32_t vscr  = 0;
+    uint32_t vrsave = 0;
 
     uint32_t cia = 0;
     uint32_t nia = 0;

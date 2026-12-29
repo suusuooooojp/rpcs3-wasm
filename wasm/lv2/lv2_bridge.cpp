@@ -94,6 +94,16 @@ constexpr uint64_t SYS_LWMUTEX_LOCK              = 97;
 constexpr uint64_t SYS_LWMUTEX_TRYLOCK           = 98;
 constexpr uint64_t SYS_LWMUTEX_UNLOCK            = 99;
 constexpr uint64_t SYS_TIMER_SLEEP               = 142;
+constexpr uint64_t SYS_TIME_GET_SYSTEM_TIME      = 144;
+constexpr uint64_t SYS_PRX_GET_MODULE_ID_BY_ADDRESS = 461;
+constexpr uint64_t SYS_PRX_GET_MODULE_LIST       = 462;
+constexpr uint64_t SYS_PRX_GET_MODULE_INFO       = 463;
+constexpr uint64_t SYS_PRX_GET_MODULE_ID_BY_NAME = 464;
+constexpr uint64_t SYS_PRX_LOAD_MODULE           = 480;
+constexpr uint64_t SYS_PRX_START_MODULE          = 481;
+constexpr uint64_t SYS_PRX_STOP_MODULE           = 482;
+constexpr uint64_t SYS_PRX_UNLOAD_MODULE         = 483;
+constexpr uint64_t SYS_PRX_REGISTER_MODULE       = 484;
 constexpr uint64_t SYS_TIME_GET_CURRENT_TIME     = 145;
 constexpr uint64_t SYS_TIME_GET_TIMEZONE         = 146;
 constexpr uint64_t SYS_TIME_GET_TIMEBASE_FREQ    = 147;
@@ -1952,6 +1962,31 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             it->second.writer = 0ULL;
             return CELL_OK;
         }
+
+        case SYS_TIME_GET_SYSTEM_TIME: {
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now).count());
+        }
+        case SYS_PRX_GET_MODULE_ID_BY_ADDRESS:
+        case SYS_PRX_GET_MODULE_ID_BY_NAME:
+            return static_cast<int64_t>(0x8001112EULL); // CELL_PRX_ERROR_UNKNOWN_MODULE (safe when unmapped)
+        case SYS_PRX_GET_MODULE_LIST: {
+            const uint32_t info_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            if (mem && info_addr + 8 <= mem_size) {
+                write_be32(mem + info_addr, 0u); // count = 0
+                write_be32(mem + info_addr + 4, 0u);
+            }
+            return CELL_OK;
+        }
+        case SYS_PRX_GET_MODULE_INFO:
+            return static_cast<int64_t>(0x8001112EULL);
+        case SYS_PRX_LOAD_MODULE:
+        case SYS_PRX_REGISTER_MODULE:
+            return static_cast<int64_t>(next_id_.fetch_add(1));
+        case SYS_PRX_START_MODULE:
+        case SYS_PRX_STOP_MODULE:
+        case SYS_PRX_UNLOAD_MODULE:
+            return CELL_OK;
 
         default: {
             std::lock_guard<std::mutex> lock(diag_mu_);

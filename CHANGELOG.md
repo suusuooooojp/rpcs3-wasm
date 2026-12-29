@@ -1,3 +1,11 @@
+## [1.10.0-wasm] — 2026-12-29
+- **Compatibility Roadmap v2 Phase B Progress (`1.06–1.10.0-wasm`)**:
+  - **PPU (`1.06`)**: Added `MFTB` (`op=31, xo=371`, `tbr=268/269`), `MFSPR`/`MTSPR` `VRSAVE` (`256`), `TBL`/`TBU` (`268`/`269`), `SYNC`/`LWSYNC`/`PTESYNC` (`598`), and `EIEIO` (`854`) (**251** opcode cases).
+  - **LV2 (`1.07`)**: Added `SYS_TIME_GET_SYSTEM_TIME` (`144`) and `SYS_PRX_*` (`461–464, 480–484`) (**126** `case SYS_*` handlers).
+  - **HLE (`1.08`)**: Expanded registry to **138 NIDs across 30 modules** (added `cellCamera`, `cellGem`, stateful `sceNpTrophy`, `cellL10n`, `cellMusic`, plus extended `cellGcmSys`/`cellSpurs`/`cellFs`/`cellAudio`/`cellPad`).
+  - **RSX (`1.09`)**: Propagated `depth_bounds_test`, `two_sided_stencil`, `back_stencil_func`/`mask`, `line_width`, `point_size`, and `blend_color` into `PipelineKey`; added `RsxTextureManager::DeswizzleRgba8()` (Morton Z-order) and `ConvertArgbToRgba8()`.
+- **Verified**: ST C++ **1029 passed, 0 failed**; PT C++ **1036 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.05.0-wasm] — 2026-12-29
 - **Compatibility Roadmap v2 Phase A (`≥ 25%` Weighted Architectural Milestone)**: Created `docs/COMPATIBILITY_ROADMAP_V2.md` with measured `1.00.0-wasm` baseline (`10,849 LOC`) and executed Phases `1.01–1.04`:
   - **PPU (`1.01`)**: Added `LFIWAX` (`xo=855`), `STFIWX` (`xo=983`), `FCPSGN` (`xo=8`), `FRIN` (`xo=392`), `FRIZ` (`xo=424`), `FRIP` (`xo=456`), `FRIM` (`xo=488`).

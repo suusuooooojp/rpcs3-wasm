@@ -4779,6 +4779,110 @@ static void test_phase104_rsx_depth_bounds_and_two_sided_stencil() {
           "P104 depth bounds, two-sided stencil, line width, point size propagated");
 }
 
+static void test_phase106_ppu_mftb_vrsave_sync() {
+    auto enc_spr = [](uint32_t rd, uint32_t spr, uint32_t xo) {
+        const uint32_t lo = spr & 0x1Fu;
+        const uint32_t hi = (spr >> 5) & 0x1Fu;
+        return (31u << 26) | (rd << 21) | (lo << 16) | (hi << 11) | (xo << 1);
+    };
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    auto exec1 = [&](uint32_t insn) {
+        ppu.WriteBe32(0x100u, insn);
+        st.cia = 0x100u;
+        return ppu.Step();
+    };
+
+    // MTSPR / MFSPR VRSAVE (SPR 256)
+    st.gpr[3] = 0xF0000000ULL;
+    CHECK(exec1(enc_spr(3, 256u, 467u)) && st.vrsave == 0xF0000000u, "P106 MTSPR VRSAVE ok");
+    CHECK(exec1(enc_spr(4, 256u, 339u)) && st.gpr[4] == 0xF0000000ULL, "P106 MFSPR VRSAVE ok");
+
+    // MFTB (xo=371, tbr=268/269) & MFSPR TBL/TBU (executed_instructions increments after each Step)
+    st.executed_instructions = 0x0000000200001234ULL;
+    CHECK(exec1(enc_spr(5, 268u, 371u)) && st.gpr[5] == 0x0000000200001234ULL, "P106 MFTB TBL ok");
+    CHECK(exec1(enc_spr(6, 269u, 371u)) && st.gpr[6] == 0x2ULL, "P106 MFTB TBU ok");
+    CHECK(exec1(enc_spr(7, 268u, 339u)) && st.gpr[7] == 0x0000000200001236ULL, "P106 MFSPR TBL ok");
+
+    // SYNC (xo=598) and EIEIO (xo=854)
+    CHECK(exec1((31u << 26) | (598u << 1)), "P106 SYNC ok");
+    CHECK(exec1((31u << 26) | (854u << 1)), "P106 EIEIO ok");
+}
+
+static void test_phase107_lv2_time_and_prx() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(0x10000u, 0);
+    PpuState st{};
+
+    const int64_t t1 = lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 144u);
+    CHECK(t1 >= 0, "P107 SYS_TIME_GET_SYSTEM_TIME returns non-negative microseconds");
+
+    // PRX module lifecycle stubs
+    const int64_t mod_id = lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 480u); // load
+    CHECK(mod_id > 0, "P107 SYS_PRX_LOAD_MODULE returns valid handle");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 481u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 482u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 483u) == 0,
+          "P107 SYS_PRX start/stop/unload ok");
+    st.gpr[4] = 0x100u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 462u) == 0,
+          "P107 SYS_PRX_GET_MODULE_LIST ok");
+}
+
+static void test_phase108_hle_130_nids_and_trophy() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    bool ok = false;
+    CHECK(reg.RegisteredCount() >= 130u, "P108 HLE registry reached >= 130 NIDs");
+    CHECK(reg.FindSymbolName("cellCamera", 0xBF47C5DDu) == "cellCameraInit" &&
+              reg.FindSymbolName("cellGem", 0x7B594B0Au) == "cellGemInit" &&
+              reg.FindSymbolName("cellL10n", 0x0F6E7B01u) == "UTF8toUCS2" &&
+              reg.FindSymbolName("cellMusic", 0x7A9C3F10u) == "cellMusicInitialize" &&
+              reg.FindSymbolName("cellGcmSys", 0xBD100DBCu) == "cellGcmBindTile",
+          "P108 cellCamera/cellGem/cellL10n/cellMusic/cellGcmBindTile registered");
+
+    // Stateful sceNpTrophy lifecycle
+    CHECK(reg.Invoke("sceNpTrophy", 0x8CEEDD21u, 0, 0, 0, 0, ok) != 0 && ok,
+          "P108 sceNpTrophyUnlockTrophy fails before Init");
+    CHECK(reg.Invoke("sceNpTrophy", 0x370136FEu, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("sceNpTrophy", 0x8CEEDD21u, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("sceNpTrophy", 0xA7911A9Au, 0, 0, 0, 0, ok) == 0,
+          "P108 sceNpTrophy init/unlock/term ok");
+}
+
+static void test_phase109_rsx_pipeline_key_and_deswizzle() {
+    using namespace rpcs3_wasm::rsx;
+    RsxDrawCall dc1{};
+    const uint64_t h0 = PipelineKey::FromDrawCall(dc1).ComputeHash();
+    RsxDrawCall dc2 = dc1; dc2.depth_bounds_test = true;
+    CHECK(PipelineKey::FromDrawCall(dc2).ComputeHash() != h0, "P109 PipelineKey hashes depth_bounds_test");
+    RsxDrawCall dc3 = dc1; dc3.two_sided_stencil = true;
+    CHECK(PipelineKey::FromDrawCall(dc3).ComputeHash() != h0, "P109 PipelineKey hashes two_sided_stencil");
+    RsxDrawCall dc4 = dc1; dc4.blend_color = 0xAABBCCDDu;
+    CHECK(PipelineKey::FromDrawCall(dc4).ComputeHash() != h0, "P109 PipelineKey hashes blend_color");
+
+    // Morton Z-order 2x2 deswizzle: swizzled order is (0,0), (1,0), (0,1), (1,1)
+    const uint8_t swiz[16] = {
+        1, 0, 0, 255,   // (0,0)
+        2, 0, 0, 255,   // (1,0)
+        3, 0, 0, 255,   // (0,1)
+        4, 0, 0, 255    // (1,1)
+    };
+    uint8_t out[16] = {};
+    CHECK(RsxTextureManager::DeswizzleRgba8(swiz, out, 2u, 2u) &&
+              out[0] == 1 && out[4] == 2 && out[8] == 3 && out[12] == 4,
+          "P109 DeswizzleRgba8 decodes 2x2 Morton order");
+    CHECK(!RsxTextureManager::DeswizzleRgba8(swiz, out, 3u, 2u),
+          "P109 DeswizzleRgba8 rejects non-power-of-2 dimensions");
+
+    const uint8_t argb[4] = {0xAA, 0x11, 0x22, 0x33};
+    uint8_t rgba[4] = {};
+    RsxTextureManager::ConvertArgbToRgba8(argb, rgba, 1u);
+    CHECK(rgba[0] == 0x11 && rgba[1] == 0x22 && rgba[2] == 0x33 && rgba[3] == 0xAA,
+          "P109 ConvertArgbToRgba8 swaps ARGB -> RGBA");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4884,6 +4988,10 @@ int main() {
     test_phase102_lv2_rwlock_and_event_flag();
     test_phase103_hle_100_nids();
     test_phase104_rsx_depth_bounds_and_two_sided_stencil();
+    test_phase106_ppu_mftb_vrsave_sync();
+    test_phase107_lv2_time_and_prx();
+    test_phase108_hle_130_nids_and_trophy();
+    test_phase109_rsx_pipeline_key_and_deswizzle();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

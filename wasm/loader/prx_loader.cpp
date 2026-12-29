@@ -461,6 +461,95 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellJpgDec", 0x2F3B1201u, "cellJpgDecClose",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellCamera
+    RegisterFunction("cellCamera", 0xBF47C5DDu, "cellCameraInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellCamera", 0x379C5DD6u, "cellCameraEnd",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellCamera", 0x7A4B038Bu, "cellCameraOpenEx",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellCamera", 0x217F51A5u, "cellCameraClose",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellGem (PS Move)
+    RegisterFunction("cellGem", 0x7B594B0Au, "cellGemInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGem", 0xA8C8941Du, "cellGemEnd",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGem", 0x8F8C3A4Bu, "cellGemGetState",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellTrophy / sceNpTrophy
+    auto trophy_init = std::make_shared<bool>(false);
+    RegisterFunction("sceNpTrophy", 0x370136FEu, "sceNpTrophyInit",
+                     [trophy_init](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         *trophy_init = true;
+                         return 0;
+                     });
+    RegisterFunction("sceNpTrophy", 0xA7911A9Au, "sceNpTrophyTerm",
+                     [trophy_init](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         *trophy_init = false;
+                         return 0;
+                     });
+    RegisterFunction("sceNpTrophy", 0x8CEEDD21u, "sceNpTrophyUnlockTrophy",
+                     [trophy_init](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return *trophy_init ? 0 : static_cast<int64_t>(0x80022901LL);
+                     });
+    RegisterFunction("sceNpTrophy", 0x079F0E8Bu, "sceNpTrophyGetTrophyUnlockState",
+                     [trophy_init](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return *trophy_init ? 0 : static_cast<int64_t>(0x80022901LL);
+                     });
+
+    // cellL10n
+    RegisterFunction("cellL10n", 0x0F6E7B01u, "UTF8toUCS2",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellL10n", 0x71E64042u, "UCS2toUTF8",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellL10n", 0xB8F0B490u, "UTF8toSJIS",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellMusic
+    RegisterFunction("cellMusic", 0x7A9C3F10u, "cellMusicInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellMusic", 0x3B5E1A22u, "cellMusicFinalize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellMusic", 0x9C4F8E33u, "cellMusicGetPlaybackStatus",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Extended cellGcmSys (tile/zcull/label/flip counter)
+    RegisterFunction("cellGcmSys", 0x4524CCCDu, "cellGcmSetTileInfo",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0xBD100DBCu, "cellGcmBindTile",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0xD34A420Du, "cellGcmBindZcull",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0xF80196C1u, "cellGcmGetLabelAddress",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0x21AC3697u, "cellGcmAddressToOffset",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Extended cellSpurs & cellFs & cellAudio & cellPad
+    RegisterFunction("cellSpurs", 0xC56defb5u, "cellSpursGetWorkloadFlag",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x373523D4u, "cellSpursEventFlagInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0x9B882495u, "cellFsOpendir",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0x5C74903Du, "cellFsReaddir",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0xFF42DCC3u, "cellFsClosedir",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0xF12EECC8u, "cellFsRename",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0x2796FDF3u, "cellFsRmdir",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0x4109D08Cu, "cellAudioGetPortTimestamp",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0xE40E99C7u, "cellAudioSetPersonalDevice",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPad", 0x6BC09C61u, "cellPadGetRawData",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 }
 
 void HleModuleRegistry::Clear() {

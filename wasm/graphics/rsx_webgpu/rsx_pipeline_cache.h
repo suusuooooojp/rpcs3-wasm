@@ -35,6 +35,13 @@ struct PipelineKey {
     uint32_t stencil_op_fail = 0x1E00u;
     uint32_t stencil_op_zfail = 0x1E00u;
     uint32_t stencil_op_zpass = 0x1E00u;
+    bool depth_bounds_test = false;
+    bool two_sided_stencil = false;
+    uint32_t back_stencil_func = 0x0207u;
+    uint32_t back_stencil_mask = 0xFFu;
+    uint32_t line_width = 0x08u;
+    uint32_t point_size = 0x3F800000u;
+    uint32_t blend_color = 0u;
     uint32_t shade_mode = 0x1D01u;
     uint32_t fog_mode = 0;
     uint32_t vertex0_format = 0;

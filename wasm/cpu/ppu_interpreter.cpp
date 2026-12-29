@@ -2,6 +2,7 @@
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
 
+#include <atomic>
 #include <cfenv>
 #include <cmath>
 #include <cstring>
@@ -1044,21 +1045,43 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 339u: { // MFSPR
             const uint32_t spr = ((insn.rb & 0x1Fu) << 5) | (insn.ra & 0x1Fu);
             switch (spr) {
-                case 1u: state_.gpr[insn.rd] = state_.xer; return true;
-                case 8u: state_.gpr[insn.rd] = state_.lr;  return true;
-                case 9u: state_.gpr[insn.rd] = state_.ctr; return true;
+                case 1u:   state_.gpr[insn.rd] = state_.xer; return true;
+                case 8u:   state_.gpr[insn.rd] = state_.lr;  return true;
+                case 9u:   state_.gpr[insn.rd] = state_.ctr; return true;
+                case 256u: state_.gpr[insn.rd] = state_.vrsave; return true;
+                case 268u: state_.gpr[insn.rd] = state_.executed_instructions; return true;
+                case 269u: state_.gpr[insn.rd] = state_.executed_instructions >> 32; return true;
                 default:
                     state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
                     state_.trap_info = insn.raw;
                     return false;
             }
         }
+        case 371u: { // MFTB (PowerPC 64-bit timebase read)
+            const uint32_t tbr = ((insn.rb & 0x1Fu) << 5) | (insn.ra & 0x1Fu);
+            if (tbr == 268u) {
+                state_.gpr[insn.rd] = state_.executed_instructions;
+                return true;
+            }
+            if (tbr == 269u) {
+                state_.gpr[insn.rd] = state_.executed_instructions >> 32;
+                return true;
+            }
+            state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
+            state_.trap_info = insn.raw;
+            return false;
+        }
+        case 598u: // SYNC / LWSYNC / PTESYNC
+        case 854u: // EIEIO
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            return true;
         case 467u: { // MTSPR
             const uint32_t spr = ((insn.rb & 0x1Fu) << 5) | (insn.ra & 0x1Fu);
             switch (spr) {
-                case 1u: state_.xer = static_cast<uint32_t>(state_.gpr[insn.rd]); return true;
-                case 8u: state_.lr  = state_.gpr[insn.rd]; return true;
-                case 9u: state_.ctr = state_.gpr[insn.rd]; return true;
+                case 1u:   state_.xer = static_cast<uint32_t>(state_.gpr[insn.rd]); return true;
+                case 8u:   state_.lr  = state_.gpr[insn.rd]; return true;
+                case 9u:   state_.ctr = state_.gpr[insn.rd]; return true;
+                case 256u: state_.vrsave = static_cast<uint32_t>(state_.gpr[insn.rd]); return true;
                 default:
                     state_.trap_reason = PpuTrapReason::UnimplementedOpcode;
                     state_.trap_info = insn.raw;

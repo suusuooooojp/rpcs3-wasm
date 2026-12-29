@@ -141,4 +141,60 @@ void RsxTextureManager::Clear() {
     entries_.clear();
 }
 
+bool RsxTextureManager::DeswizzleRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height) {
+    if (!src || !dst || width == 0u || height == 0u) return false;
+    if ((width & (width - 1u)) != 0u || (height & (height - 1u)) != 0u) return false;
+
+    uint32_t log_w = 0, log_h = 0;
+    for (uint32_t w = width; w > 1u; w >>= 1u) log_w++;
+    for (uint32_t h = height; h > 1u; h >>= 1u) log_h++;
+
+    uint32_t x_mask = 0, y_mask = 0;
+    uint32_t bit = 0;
+    const uint32_t max_log = log_w > log_h ? log_w : log_h;
+    for (uint32_t i = 0; i < max_log; ++i) {
+        if (i < log_w) x_mask |= (1u << bit++);
+        if (i < log_h) y_mask |= (1u << bit++);
+    }
+    (void)x_mask;
+    (void)y_mask;
+
+    auto morton = [&](uint32_t x, uint32_t y) -> uint32_t {
+        uint32_t idx = 0;
+        uint32_t out_bit = 0;
+        for (uint32_t i = 0; i < max_log; ++i) {
+            if (i < log_w) idx |= ((x >> i) & 1u) << out_bit++;
+            if (i < log_h) idx |= ((y >> i) & 1u) << out_bit++;
+        }
+        return idx;
+    };
+
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint32_t si = morton(x, y) * 4u;
+            const uint32_t di = (y * width + x) * 4u;
+            dst[di + 0u] = src[si + 0u];
+            dst[di + 1u] = src[si + 1u];
+            dst[di + 2u] = src[si + 2u];
+            dst[di + 3u] = src[si + 3u];
+        }
+    }
+    return true;
+}
+
+void RsxTextureManager::ConvertArgbToRgba8(const uint8_t* src, uint8_t* dst, uint32_t pixel_count) {
+    if (!src || !dst) return;
+    for (uint32_t i = 0; i < pixel_count; ++i) {
+        const uint32_t o = i * 4u;
+        const uint8_t a = src[o + 0u];
+        const uint8_t r = src[o + 1u];
+        const uint8_t g = src[o + 2u];
+        const uint8_t b = src[o + 3u];
+        dst[o + 0u] = r;
+        dst[o + 1u] = g;
+        dst[o + 2u] = b;
+        dst[o + 3u] = a;
+    }
+}
+
 } // namespace rpcs3_wasm::rsx

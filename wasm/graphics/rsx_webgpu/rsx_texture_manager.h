@@ -49,6 +49,10 @@ public:
     uint64_t UploadedBytes() const { return uploaded_bytes_; }
     size_t EntryCount() const { return entries_.size(); }
 
+    // PS3 RSX Morton Z-order swizzle decode & A8R8G8B8 -> R8G8B8A8 conversion helpers.
+    static bool DeswizzleRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
+    static void ConvertArgbToRgba8(const uint8_t* src, uint8_t* dst, uint32_t pixel_count);
+
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
 
