@@ -120,6 +120,9 @@ public:
     const PrxModule* FindModuleByName(const std::string& name) const;
     std::vector<uint32_t> ListLoadedHandles() const;
     std::vector<std::string> GetUnresolvedSymbols(uint32_t handle) const;
+    size_t GetExportCount(uint32_t handle) const;
+    uint64_t GetTotalRelocationsApplied() const;
+    bool HasUnresolvedSymbols() const;
     size_t LoadedModuleCount() const { return modules_.size(); }
     void Clear();
 

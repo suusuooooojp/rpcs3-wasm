@@ -3829,6 +3829,13 @@ static void test_phase65_vfs_savedata_roundtrip() {
           "P65 savedata readback matches written bytes");
 }
 
+static void test_phase66_prx_diagnostics() {
+    PrxLoader loader;
+    CHECK(loader.GetExportCount(0u) == 0u, "P66 GetExportCount returns 0 for missing handle");
+    CHECK(loader.GetTotalRelocationsApplied() == 0u, "P66 GetTotalRelocationsApplied is 0 when empty");
+    CHECK(!loader.HasUnresolvedSymbols(), "P66 HasUnresolvedSymbols is false when empty");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3904,6 +3911,7 @@ int main() {
     test_phase63_lv2_ppu_context_table();
     test_phase64_lv2_mmapper_and_container_alloc();
     test_phase65_vfs_savedata_roundtrip();
+    test_phase66_prx_diagnostics();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

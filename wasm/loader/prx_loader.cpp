@@ -743,6 +743,27 @@ std::vector<std::string> PrxLoader::GetUnresolvedSymbols(uint32_t handle) const 
     return it->second.unresolved_symbols;
 }
 
+size_t PrxLoader::GetExportCount(uint32_t handle) const {
+    auto it = modules_.find(handle);
+    if (it == modules_.end()) return 0;
+    return it->second.exported_symbols.size();
+}
+
+uint64_t PrxLoader::GetTotalRelocationsApplied() const {
+    uint64_t total = 0;
+    for (const auto& kv : modules_) {
+        total += kv.second.relocs.applied;
+    }
+    return total;
+}
+
+bool PrxLoader::HasUnresolvedSymbols() const {
+    for (const auto& kv : modules_) {
+        if (!kv.second.unresolved_symbols.empty()) return true;
+    }
+    return false;
+}
+
 void PrxLoader::Clear() {
     modules_.clear();
 }
