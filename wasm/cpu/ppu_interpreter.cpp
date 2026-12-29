@@ -1449,6 +1449,25 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 278u: // DCBT  (data cache block touch)
         case 982u: // ICBI  (instruction cache block invalidate)
             return true;
+        case 855u: { // LFIWAX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint32_t v = 0;
+            if (!ReadBe32(addr, v)) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            const uint64_t ext = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(v)));
+            std::memcpy(&state_.fpr[insn.rd], &ext, sizeof(ext));
+            return true;
+        }
+        case 983u: { // STFIWX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            uint64_t bits = 0;
+            std::memcpy(&bits, &state_.fpr[insn.rd], sizeof(bits));
+            if (!WriteBe32(addr, static_cast<uint32_t>(bits & 0xFFFFFFFFu))) {
+                state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false;
+            }
+            return true;
+        }
         case 535u: { // LFSX
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
@@ -1851,8 +1870,28 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
             UpdateCrFieldFloat(field, state_.fpr[insn.ra], state_.fpr[insn.rb]);
             return true;
         }
+        case 8u: { // FCPSGN
+            state_.fpr[insn.rd] = std::copysign(state_.fpr[insn.rb], state_.fpr[insn.ra]);
+            return true;
+        }
         case 12u: { // FRSP
             state_.fpr[insn.rd] = static_cast<double>(static_cast<float>(state_.fpr[insn.rb]));
+            return true;
+        }
+        case 392u: { // FRIN (round to nearest, ties away from zero)
+            state_.fpr[insn.rd] = std::round(state_.fpr[insn.rb]);
+            return true;
+        }
+        case 424u: { // FRIZ (round toward zero)
+            state_.fpr[insn.rd] = std::trunc(state_.fpr[insn.rb]);
+            return true;
+        }
+        case 456u: { // FRIP (round toward +inf)
+            state_.fpr[insn.rd] = std::ceil(state_.fpr[insn.rb]);
+            return true;
+        }
+        case 488u: { // FRIM (round toward -inf)
+            state_.fpr[insn.rd] = std::floor(state_.fpr[insn.rb]);
             return true;
         }
         case 14u: { // FCTIW (round to nearest even / current mode -> default nearbyint)

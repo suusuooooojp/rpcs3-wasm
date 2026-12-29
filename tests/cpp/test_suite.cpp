@@ -4662,6 +4662,123 @@ static void test_phase94_elf_prx_hardening() {
     CHECK(!r4.success && !r4.is_encrypted_self, "P94 non-ELF magic rejected");
 }
 
+static void test_phase101_ppu_fp_and_int_ls() {
+    auto enc_x = [](uint32_t op, uint32_t rd, uint32_t ra, uint32_t rb, uint32_t xo) {
+        return (op << 26) | (rd << 21) | (ra << 16) | (rb << 11) | (xo << 1);
+    };
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    auto exec1 = [&](uint32_t insn) {
+        ppu.WriteBe32(0x100u, insn);
+        st.cia = 0x100u;
+        return ppu.Step();
+    };
+
+    // LFIWAX / STFIWX
+    ppu.WriteBe32(0x2000u, 0xFFFFFF9Cu); // -100
+    st.gpr[4] = 0x2000u;
+    st.gpr[5] = 0u;
+    CHECK(exec1(enc_x(31u, 3, 4, 5, 855u)), "P101 LFIWAX exec");
+    uint64_t raw = 0;
+    std::memcpy(&raw, &st.fpr[3], sizeof(raw));
+    CHECK(static_cast<int64_t>(raw) == -100LL, "P101 LFIWAX sign-extends int32 into FPR");
+    st.gpr[4] = 0x2010u;
+    uint32_t stored = 0;
+    CHECK(exec1(enc_x(31u, 3, 4, 5, 983u)) && ppu.ReadBe32(0x2010u, stored) && stored == 0xFFFFFF9Cu,
+          "P101 STFIWX stores low 32 bits BE");
+
+    // FCPSGN
+    st.fpr[1] = -2.0;
+    st.fpr[2] = 7.5;
+    CHECK(exec1(enc_x(63u, 3, 1, 2, 8u)) && st.fpr[3] == -7.5, "P101 FCPSGN copies sign");
+
+    // FRIN / FRIZ / FRIP / FRIM
+    st.fpr[2] = 2.5;
+    CHECK(exec1(enc_x(63u, 3, 0, 2, 392u)) && st.fpr[3] == 3.0, "P101 FRIN rounds ties away from zero");
+    st.fpr[2] = -2.7;
+    CHECK(exec1(enc_x(63u, 3, 0, 2, 424u)) && st.fpr[3] == -2.0, "P101 FRIZ truncates toward zero");
+    CHECK(exec1(enc_x(63u, 3, 0, 2, 456u)) && st.fpr[3] == -2.0, "P101 FRIP ceils toward +inf");
+    CHECK(exec1(enc_x(63u, 3, 0, 2, 488u)) && st.fpr[3] == -3.0, "P101 FRIM floors toward -inf");
+}
+
+static void test_phase102_lv2_rwlock_and_event_flag() {
+    Lv2Bridge lv2;
+    std::vector<uint8_t> mem(0x10000u, 0);
+    PpuState st{};
+
+    // Event flag create / set / wait(AND+CLEAR_PAT) / get / clear / cancel / destroy
+    st.gpr[3] = 0x100u;
+    st.gpr[5] = 0x01ULL;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 81u) == 0, "P102 SYS_EVENT_FLAG_CREATE ok");
+    const uint32_t efid = read_be32(mem.data() + 0x100u);
+    st.gpr[3] = efid; st.gpr[4] = 0x04ULL;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 85u) == 0, "P102 SYS_EVENT_FLAG_SET ok");
+    st.gpr[3] = efid; st.gpr[4] = 0x05ULL; st.gpr[5] = 0x21u; st.gpr[6] = 0x120u; // AND + CLEAR_PAT
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 84u) == 0 &&
+              read_be64(mem.data() + 0x120u) == 0x05ULL,
+          "P102 SYS_EVENT_FLAG_TRYWAIT AND+CLEAR_PAT ok");
+    st.gpr[3] = efid; st.gpr[4] = 0x130u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 88u) == 0 &&
+              read_be64(mem.data() + 0x130u) == 0ULL,
+          "P102 SYS_EVENT_FLAG_GET sees cleared pattern");
+    st.gpr[3] = efid;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 87u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 84u) != 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 82u) == 0,
+          "P102 event flag cancel + wait error + destroy ok");
+
+    // RWLock create / multiple readers / reject writer / runlock / wlock / reject reader / wunlock / destroy
+    st.gpr[3] = 0x200u;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 120u) == 0, "P102 SYS_RWLOCK_CREATE ok");
+    const uint32_t rwid = read_be32(mem.data() + 0x200u);
+    st.gpr[3] = rwid;
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 122u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 123u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 126u) != 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 124u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 124u) == 0,
+          "P102 rwlock shared readers block writer");
+    CHECK(lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 125u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 123u) != 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 127u) == 0 &&
+              lv2.HandleSyscall(st, mem.data(), uint32_t(mem.size()), 121u) == 0,
+          "P102 rwlock exclusive writer blocks reader and cleans up");
+}
+
+static void test_phase103_hle_100_nids() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    CHECK(reg.RegisteredCount() >= 100u, "P103 HLE registry reached >= 100 NIDs");
+    CHECK(reg.FindSymbolName("cellVdec", 0xB6BBCD5Du) == "cellVdecOpen" &&
+              reg.FindSymbolName("cellAdec", 0xD00A6988u) == "cellAdecOpen" &&
+              reg.FindSymbolName("cellRudp", 0x7C2F751Bu) == "cellRudpInit" &&
+              reg.FindSymbolName("cellHttp", 0xE7102E38u) == "cellHttpInit" &&
+              reg.FindSymbolName("cellSsl", 0xFB02C9D2u) == "cellSslInit",
+          "P103 cellVdec/cellAdec/cellRudp/cellHttp/cellSsl NIDs registered");
+}
+
+static void test_phase104_rsx_depth_bounds_and_two_sided_stencil() {
+    using namespace rpcs3_wasm::rsx;
+    RsxCommandProcessor cp;
+    RsxDrawCall dc{};
+    cp.SetDrawCallback([&](const RsxDrawCall& d) { dc = d; });
+    cp.ProcessMethod(NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_DEPTH_BOUNDS_MIN, 0x3E4CCCCDu);
+    cp.ProcessMethod(NV4097_SET_DEPTH_BOUNDS_MAX, 0x3F666666u);
+    cp.ProcessMethod(NV4097_SET_TWO_SIDED_STENCIL_TEST_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_BACK_STENCIL_FUNC, 0x0203u);
+    cp.ProcessMethod(NV4097_SET_BACK_STENCIL_MASK, 0x3Fu);
+    cp.ProcessMethod(NV4097_SET_LINE_WIDTH, 0x10u);
+    cp.ProcessMethod(NV4097_SET_POINT_SIZE, 0x40400000u);
+    cp.ProcessMethod(NV4097_DRAW_ARRAYS, (2u << 24) | 0u);
+    CHECK(cp.UnhandledMethods().empty(), "P104 new NV4097 methods handled");
+    CHECK(dc.depth_bounds_test && dc.two_sided_stencil &&
+              dc.back_stencil_func == 0x0203u && dc.back_stencil_mask == 0x3Fu &&
+              dc.line_width == 0x10u && dc.point_size == 0x40400000u,
+          "P104 depth bounds, two-sided stencil, line width, point size propagated");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4763,6 +4880,10 @@ int main() {
     test_phase92_pipeline_key_stencil();
     test_phase93_hle_dialogs_cache_gcm();
     test_phase94_elf_prx_hardening();
+    test_phase101_ppu_fp_and_int_ls();
+    test_phase102_lv2_rwlock_and_event_flag();
+    test_phase103_hle_100_nids();
+    test_phase104_rsx_depth_bounds_and_two_sided_stencil();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

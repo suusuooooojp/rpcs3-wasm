@@ -68,6 +68,22 @@ constexpr uint64_t SYS_EVENT_PORT_CREATE         = 138;
 constexpr uint64_t SYS_EVENT_PORT_DESTROY        = 139;
 constexpr uint64_t SYS_EVENT_PORT_SEND           = 140;
 constexpr uint64_t SYS_TIMER_USLEEP              = 141;
+constexpr uint64_t SYS_EVENT_FLAG_CREATE         = 81;
+constexpr uint64_t SYS_EVENT_FLAG_DESTROY        = 82;
+constexpr uint64_t SYS_EVENT_FLAG_WAIT           = 83;
+constexpr uint64_t SYS_EVENT_FLAG_TRYWAIT        = 84;
+constexpr uint64_t SYS_EVENT_FLAG_SET            = 85;
+constexpr uint64_t SYS_EVENT_FLAG_CLEAR          = 86;
+constexpr uint64_t SYS_EVENT_FLAG_CANCEL         = 87;
+constexpr uint64_t SYS_EVENT_FLAG_GET            = 88;
+constexpr uint64_t SYS_RWLOCK_CREATE             = 120;
+constexpr uint64_t SYS_RWLOCK_DESTROY            = 121;
+constexpr uint64_t SYS_RWLOCK_RLOCK              = 122;
+constexpr uint64_t SYS_RWLOCK_TRYRLOCK           = 123;
+constexpr uint64_t SYS_RWLOCK_RUNLOCK            = 124;
+constexpr uint64_t SYS_RWLOCK_WLOCK              = 125;
+constexpr uint64_t SYS_RWLOCK_TRYWLOCK           = 126;
+constexpr uint64_t SYS_RWLOCK_WUNLOCK            = 127;
 constexpr uint64_t SYS_TIMER_CREATE              = 70;
 constexpr uint64_t SYS_TIMER_DESTROY             = 71;
 constexpr uint64_t SYS_TIMER_GET_INFORMATION     = 72;
@@ -241,6 +257,8 @@ void Lv2Bridge::Reset() {
         mutexes_.clear();
         lwmutexes_.clear();
         timers_.clear();
+        rwlocks_.clear();
+        event_flags_.clear();
         semaphores_.clear();
         conds_.clear();
         sync_cv_.notify_all();
@@ -1806,6 +1824,132 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
                 it->second.owner = 0;
                 it->second.recursion_count = 0;
             }
+            return CELL_OK;
+        }
+
+        case SYS_EVENT_FLAG_CREATE: {
+            const uint32_t id_out = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t init_pattern = ppu.gpr[5];
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                event_flags_[id] = Lv2EventFlag{init_pattern, false};
+            }
+            if (mem && id_out + 4 <= mem_size) write_be32(mem + id_out, id);
+            return CELL_OK;
+        }
+        case SYS_EVENT_FLAG_DESTROY: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            return event_flags_.erase(id) ? CELL_OK : CELL_ESRCH;
+        }
+        case SYS_EVENT_FLAG_WAIT:
+        case SYS_EVENT_FLAG_TRYWAIT: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t bitptn = ppu.gpr[4];
+            const uint32_t mode = static_cast<uint32_t>(ppu.gpr[5]);
+            const uint32_t res_addr = static_cast<uint32_t>(ppu.gpr[6]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = event_flags_.find(id);
+            if (it == event_flags_.end()) return CELL_ESRCH;
+            if (it->second.canceled) return CELL_EPERM;
+            const bool is_and = (mode & 0x0Fu) == 0x01u;
+            const bool match = is_and ? ((it->second.pattern & bitptn) == bitptn)
+                                      : ((it->second.pattern & bitptn) != 0ULL);
+            if (!match) return CELL_EBUSY;
+            if (mem && res_addr + 8 <= mem_size) write_be64(mem + res_addr, it->second.pattern);
+            if (mode & 0x10u) it->second.pattern = 0ULL;          // SYS_EVENT_FLAG_WAIT_CLEAR
+            else if (mode & 0x20u) it->second.pattern &= ~bitptn; // SYS_EVENT_FLAG_WAIT_CLEAR_PAT
+            return CELL_OK;
+        }
+        case SYS_EVENT_FLAG_SET: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t bitptn = ppu.gpr[4];
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = event_flags_.find(id);
+            if (it == event_flags_.end()) return CELL_ESRCH;
+            it->second.pattern |= bitptn;
+            return CELL_OK;
+        }
+        case SYS_EVENT_FLAG_CLEAR: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t bitptn = ppu.gpr[4];
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = event_flags_.find(id);
+            if (it == event_flags_.end()) return CELL_ESRCH;
+            it->second.pattern &= bitptn;
+            return CELL_OK;
+        }
+        case SYS_EVENT_FLAG_CANCEL: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = event_flags_.find(id);
+            if (it == event_flags_.end()) return CELL_ESRCH;
+            it->second.canceled = true;
+            return CELL_OK;
+        }
+        case SYS_EVENT_FLAG_GET: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t val_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = event_flags_.find(id);
+            if (it == event_flags_.end()) return CELL_ESRCH;
+            if (mem && val_addr + 8 <= mem_size) write_be64(mem + val_addr, it->second.pattern);
+            return CELL_OK;
+        }
+        case SYS_RWLOCK_CREATE: {
+            const uint32_t id_out = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t id = next_id_.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                rwlocks_[id] = Lv2RwLock{};
+            }
+            if (mem && id_out + 4 <= mem_size) write_be32(mem + id_out, id);
+            return CELL_OK;
+        }
+        case SYS_RWLOCK_DESTROY: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            return rwlocks_.erase(id) ? CELL_OK : CELL_ESRCH;
+        }
+        case SYS_RWLOCK_RLOCK:
+        case SYS_RWLOCK_TRYRLOCK: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = rwlocks_.find(id);
+            if (it == rwlocks_.end()) return CELL_ESRCH;
+            if (it->second.writer != 0ULL) return CELL_EBUSY;
+            it->second.readers++;
+            return CELL_OK;
+        }
+        case SYS_RWLOCK_RUNLOCK: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = rwlocks_.find(id);
+            if (it == rwlocks_.end()) return CELL_ESRCH;
+            if (it->second.readers <= 0) return CELL_EPERM;
+            it->second.readers--;
+            return CELL_OK;
+        }
+        case SYS_RWLOCK_WLOCK:
+        case SYS_RWLOCK_TRYWLOCK: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t tid = CurrentThreadId();
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = rwlocks_.find(id);
+            if (it == rwlocks_.end()) return CELL_ESRCH;
+            if (it->second.writer != 0ULL || it->second.readers > 0) return CELL_EBUSY;
+            it->second.writer = tid;
+            return CELL_OK;
+        }
+        case SYS_RWLOCK_WUNLOCK: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint64_t tid = CurrentThreadId();
+            std::lock_guard<std::mutex> lock(sync_mu_);
+            auto it = rwlocks_.find(id);
+            if (it == rwlocks_.end()) return CELL_ESRCH;
+            if (it->second.writer != tid) return CELL_EPERM;
+            it->second.writer = 0ULL;
             return CELL_OK;
         }
 

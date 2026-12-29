@@ -165,6 +165,10 @@ private:
     std::unordered_map<uint32_t, Lv2Mutex> lwmutexes_;
     struct Lv2Timer { bool running = false; uint64_t period_us = 0; uint64_t next_expire_us = 0; };
     std::unordered_map<uint32_t, Lv2Timer> timers_;
+    struct Lv2RwLock { int32_t readers = 0; uint64_t writer = 0; };
+    std::unordered_map<uint32_t, Lv2RwLock> rwlocks_;
+    struct Lv2EventFlag { uint64_t pattern = 0; bool canceled = false; };
+    std::unordered_map<uint32_t, Lv2EventFlag> event_flags_;
     std::unordered_map<uint32_t, Lv2Semaphore> semaphores_;
     std::unordered_map<uint32_t, Lv2Cond> conds_;
 

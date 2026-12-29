@@ -63,6 +63,14 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
         case NV4097_SET_STENCIL_OP_FAIL:
         case NV4097_SET_STENCIL_OP_ZFAIL:
         case NV4097_SET_STENCIL_OP_ZPASS:
+        case NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE:
+        case NV4097_SET_DEPTH_BOUNDS_MIN:
+        case NV4097_SET_DEPTH_BOUNDS_MAX:
+        case NV4097_SET_TWO_SIDED_STENCIL_TEST_ENABLE:
+        case NV4097_SET_BACK_STENCIL_FUNC:
+        case NV4097_SET_BACK_STENCIL_MASK:
+        case NV4097_SET_LINE_WIDTH:
+        case NV4097_SET_POINT_SIZE:
             break;
         case NV4097_SET_VIEWPORT_HORIZONTAL:
             viewport_.x = static_cast<uint16_t>(arg & 0xFFFFu);
@@ -137,6 +145,12 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.stencil_op_fail = ReadRegister(NV4097_SET_STENCIL_OP_FAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_FAIL) : 0x1E00u;
             dc.stencil_op_zfail = ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) : 0x1E00u;
             dc.stencil_op_zpass = ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) ? ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) : 0x1E00u;
+            dc.depth_bounds_test = ReadRegister(NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE) != 0;
+            dc.two_sided_stencil = ReadRegister(NV4097_SET_TWO_SIDED_STENCIL_TEST_ENABLE) != 0;
+            dc.back_stencil_func = ReadRegister(NV4097_SET_BACK_STENCIL_FUNC) ? ReadRegister(NV4097_SET_BACK_STENCIL_FUNC) : 0x0207u;
+            dc.back_stencil_mask = regs_.count(NV4097_SET_BACK_STENCIL_MASK) ? ReadRegister(NV4097_SET_BACK_STENCIL_MASK) : 0xFFu;
+            dc.line_width = ReadRegister(NV4097_SET_LINE_WIDTH) ? ReadRegister(NV4097_SET_LINE_WIDTH) : 0x08u;
+            dc.point_size = ReadRegister(NV4097_SET_POINT_SIZE) ? ReadRegister(NV4097_SET_POINT_SIZE) : 0x3F800000u;
             dc.blend_color = ReadRegister(NV4097_SET_BLEND_COLOR);
             dc.shade_mode = ReadRegister(NV4097_SET_SHADE_MODE) ? ReadRegister(NV4097_SET_SHADE_MODE) : 0x1D01u;
             dc.fog_mode = ReadRegister(NV4097_SET_FOG_MODE);
@@ -179,6 +193,12 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.stencil_op_fail = ReadRegister(NV4097_SET_STENCIL_OP_FAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_FAIL) : 0x1E00u;
             dc.stencil_op_zfail = ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) ? ReadRegister(NV4097_SET_STENCIL_OP_ZFAIL) : 0x1E00u;
             dc.stencil_op_zpass = ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) ? ReadRegister(NV4097_SET_STENCIL_OP_ZPASS) : 0x1E00u;
+            dc.depth_bounds_test = ReadRegister(NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE) != 0;
+            dc.two_sided_stencil = ReadRegister(NV4097_SET_TWO_SIDED_STENCIL_TEST_ENABLE) != 0;
+            dc.back_stencil_func = ReadRegister(NV4097_SET_BACK_STENCIL_FUNC) ? ReadRegister(NV4097_SET_BACK_STENCIL_FUNC) : 0x0207u;
+            dc.back_stencil_mask = regs_.count(NV4097_SET_BACK_STENCIL_MASK) ? ReadRegister(NV4097_SET_BACK_STENCIL_MASK) : 0xFFu;
+            dc.line_width = ReadRegister(NV4097_SET_LINE_WIDTH) ? ReadRegister(NV4097_SET_LINE_WIDTH) : 0x08u;
+            dc.point_size = ReadRegister(NV4097_SET_POINT_SIZE) ? ReadRegister(NV4097_SET_POINT_SIZE) : 0x3F800000u;
             dc.blend_color = ReadRegister(NV4097_SET_BLEND_COLOR);
             dc.shade_mode = ReadRegister(NV4097_SET_SHADE_MODE) ? ReadRegister(NV4097_SET_SHADE_MODE) : 0x1D01u;
             dc.fog_mode = ReadRegister(NV4097_SET_FOG_MODE);

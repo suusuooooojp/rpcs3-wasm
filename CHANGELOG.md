@@ -1,3 +1,11 @@
+## [1.05.0-wasm] — 2026-12-29
+- **Compatibility Roadmap v2 Phase A (`≥ 25%` Weighted Architectural Milestone)**: Created `docs/COMPATIBILITY_ROADMAP_V2.md` with measured `1.00.0-wasm` baseline (`10,849 LOC`) and executed Phases `1.01–1.04`:
+  - **PPU (`1.01`)**: Added `LFIWAX` (`xo=855`), `STFIWX` (`xo=983`), `FCPSGN` (`xo=8`), `FRIN` (`xo=392`), `FRIZ` (`xo=424`), `FRIP` (`xo=456`), `FRIM` (`xo=488`).
+  - **LV2 (`1.02`)**: Added stateful `SYS_EVENT_FLAG_*` (`81–88`, `AND`/`OR` + clear-pattern modes) and `SYS_RWLOCK_*` (`120–127`, shared readers / exclusive writer).
+  - **HLE (`1.03`)**: Expanded registry to **>= 100 NIDs across 25 modules** (added `cellVdec`, `cellAdec`, `cellRudp`, `cellHttp`, `cellSsl`, and extended `cellAudio`/`cellPad`/`cellSaveData`/`cellPngDec`/`cellJpgDec`).
+  - **RSX (`1.04`)**: Added `NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE`/`MIN`/`MAX`, `NV4097_SET_TWO_SIDED_STENCIL_TEST_ENABLE`, `NV4097_SET_BACK_STENCIL_FUNC`/`MASK`, `NV4097_SET_LINE_WIDTH`, and `NV4097_SET_POINT_SIZE`.
+- **Verified**: ST C++ **1008 passed, 0 failed**; PT C++ **1015 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.00.0-wasm] — 2026-12-29
 - **Milestone Release**: Added PPU `MULHD`/`SUBFE`/`ADDE`, RSX `PipelineKey` stencil mask/func_mask/ops hashing, HLE expansion to **>= 75 NIDs across 20 modules** (stateful `cellMsgDialog`, `cellOskDialog`, `cellSysCache`, extended `cellGcmSys`), and `Elf64Loader` `<64B` encrypted `SCE\0` rejection fix. Verified ST C++ (**988 passed, 0 failed**), PT C++ (**995 passed, 0 failed**), JS (**51 passed, 0 failed**), and real Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**).
 - **Explicit Compatibility Scope**: Unencrypted PPC64 ELF64 / Homebrew runtime, SPU `SPUOpcodes.h` `199/199`, core LV2/PRX/HLE, RSX→WebGPU, and AudioBridge→AudioWorklet are implemented and verified. Encrypted `SELF`/`SPRX` (`SCE\0`) are explicitly rejected (`-2`, no DRM bypass), and this build does **not** claim full commercial PS3 game compatibility or parity with upstream RPCS3's full codebase.

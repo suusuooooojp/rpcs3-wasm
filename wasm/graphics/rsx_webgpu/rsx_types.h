@@ -67,6 +67,14 @@ inline constexpr uint32_t NV4097_SET_STENCIL_FUNC_MASK     = 0x0384;
 inline constexpr uint32_t NV4097_SET_STENCIL_OP_FAIL       = 0x0388;
 inline constexpr uint32_t NV4097_SET_STENCIL_OP_ZFAIL      = 0x038C;
 inline constexpr uint32_t NV4097_SET_STENCIL_OP_ZPASS      = 0x0390;
+inline constexpr uint32_t NV4097_SET_DEPTH_BOUNDS_TEST_ENABLE = 0x0A68;
+inline constexpr uint32_t NV4097_SET_DEPTH_BOUNDS_MIN      = 0x0A80;
+inline constexpr uint32_t NV4097_SET_DEPTH_BOUNDS_MAX      = 0x0A84;
+inline constexpr uint32_t NV4097_SET_TWO_SIDED_STENCIL_TEST_ENABLE = 0x0394;
+inline constexpr uint32_t NV4097_SET_BACK_STENCIL_FUNC     = 0x0398;
+inline constexpr uint32_t NV4097_SET_BACK_STENCIL_MASK     = 0x039C;
+inline constexpr uint32_t NV4097_SET_LINE_WIDTH            = 0x03A0;
+inline constexpr uint32_t NV4097_SET_POINT_SIZE            = 0x03A4;
 
 // FIFO jump/call/return tags
 inline constexpr uint32_t RSX_METHOD_NON_INC = 0x40000000u;
@@ -155,6 +163,12 @@ struct RsxDrawCall {
     uint32_t stencil_op_fail = 0x1E00u;  // GL_KEEP
     uint32_t stencil_op_zfail = 0x1E00u; // GL_KEEP
     uint32_t stencil_op_zpass = 0x1E00u; // GL_KEEP
+    bool depth_bounds_test = false;
+    bool two_sided_stencil = false;
+    uint32_t back_stencil_func = 0x0207u;
+    uint32_t back_stencil_mask = 0xFFu;
+    uint32_t line_width = 0x08u; // 1.0 in 3-bit fixed
+    uint32_t point_size = 0x3F800000u; // 1.0f
     uint32_t blend_color = 0u;
     uint32_t shade_mode = 0x1D01u;   // GL_SMOOTH
     uint32_t fog_mode = 0;

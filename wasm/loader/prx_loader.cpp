@@ -399,6 +399,68 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellGcmSys", 0x99D397EAu, "cellGcmFlush",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellVdec
+    RegisterFunction("cellVdec", 0xB6BBCD5Du, "cellVdecOpen",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellVdec", 0x16698E83u, "cellVdecClose",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellVdec", 0xC757C2AAu, "cellVdecStartSeq",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellVdec", 0x824433F0u, "cellVdecEndSeq",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellAdec
+    RegisterFunction("cellAdec", 0xD00A6988u, "cellAdecOpen",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAdec", 0x847D2380u, "cellAdecClose",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAdec", 0x7E4A4A49u, "cellAdecStartSeq",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAdec", 0xE2EA549Bu, "cellAdecEndSeq",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellRudp
+    RegisterFunction("cellRudp", 0x7C2F751Bu, "cellRudpInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellRudp", 0x3A2067C6u, "cellRudpEnd",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellRudp", 0x7410F703u, "cellRudpCreateContext",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellHttp
+    RegisterFunction("cellHttp", 0xE7102E38u, "cellHttpInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellHttp", 0xC8F79415u, "cellHttpEnd",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellHttp", 0x3B020069u, "cellHttpCreateClient",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellSsl
+    RegisterFunction("cellSsl", 0xFB02C9D2u, "cellSslInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSsl", 0x1650AEA4u, "cellSslEnd",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSsl", 0x7B665A79u, "cellSslCertificateLoader",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Extended cellAudio / cellPad / cellSaveData / cellPngDec / cellJpgDec
+    RegisterFunction("cellAudio", 0x377E0CD9u, "cellAudioAddData",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellAudio", 0x04AF134Eu, "cellAudioCreateNotifyEventQueue",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPad", 0x578E3C98u, "cellPadSetPortSetting",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPad", 0xF65544EEu, "cellPadSetActDirect",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSaveData", 0x8B7ED64Bu, "cellSaveDataAutoLoad2",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSaveData", 0x4DD03A4Eu, "cellSaveDataAutoSave2",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPngDec", 0x48436B2Du, "cellPngDecClose",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellJpgDec", 0x2F3B1201u, "cellJpgDecClose",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 }
 
 void HleModuleRegistry::Clear() {
