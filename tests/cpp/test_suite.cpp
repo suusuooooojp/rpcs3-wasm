@@ -3209,6 +3209,85 @@ static void test_phase47_browser_stability_budget() {
     CHECK(mb.GetRemainingBytes() == kMemoryLimitBytes, "P47 release restores budget");
 }
 
+static void test_phase48_multi_elf_integration() {
+    // Build a minimal big-endian EM_PPC64 ET_EXEC ELF64 (entry = 0x10000)
+    const uint32_t entry = 0x10000u;
+    const uint32_t code_off = 0x100u;
+    const uint32_t str_off = 0x140u;
+    const char msg[] = "P48 MULTI-ELF OK\n";
+    std::vector<uint8_t> elf(0x180, 0);
+    elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+    elf[4] = 2; elf[5] = 2; elf[6] = 1;
+    write_be16(elf.data() + 16, 2u);     // ET_EXEC
+    write_be16(elf.data() + 18, 21u);    // EM_PPC64
+    write_be32(elf.data() + 20, 1u);
+    write_be64(elf.data() + 24, entry);  // e_entry
+    write_be64(elf.data() + 32, 64u);    // e_phoff
+    write_be16(elf.data() + 54, 56u);    // e_phentsize
+    write_be16(elf.data() + 56, 1u);     // e_phnum
+
+    // PT_LOAD segment mapping file [0x100..0x180) -> VA [0x10000..0x10080)
+    write_be32(elf.data() + 64 + 0, 1u);       // PT_LOAD
+    write_be32(elf.data() + 64 + 4, 5u);       // PF_R | PF_X
+    write_be64(elf.data() + 64 + 8, code_off);
+    write_be64(elf.data() + 64 + 16, entry);
+    write_be64(elf.data() + 64 + 24, entry);
+    write_be64(elf.data() + 64 + 32, 0x80u);
+    write_be64(elf.data() + 64 + 40, 0x80u);
+
+    auto enc_li = [](uint32_t rd, int16_t imm) -> uint32_t {
+        return (14u << 26) | (rd << 21) | (0u << 16) | static_cast<uint16_t>(imm);
+    };
+    auto enc_oris = [](uint32_t rs, uint32_t ra, uint16_t imm) -> uint32_t {
+        return (25u << 26) | (rs << 21) | (ra << 16) | imm;
+    };
+    auto enc_ori = [](uint32_t rs, uint32_t ra, uint16_t imm) -> uint32_t {
+        return (24u << 26) | (rs << 21) | (ra << 16) | imm;
+    };
+    constexpr uint32_t SC = 0x44000002u;
+
+    uint32_t pc = code_off;
+    auto emit = [&](uint32_t insn) { write_be32(elf.data() + pc, insn); pc += 4; };
+    // GETPID (1)
+    emit(enc_li(11, 1));
+    emit(SC);
+    // GETPPID (18)
+    emit(enc_li(11, 18));
+    emit(SC);
+    // TTY_WRITE(0, 0x10040, len, 0x10070)
+    emit(enc_li(3, 0));
+    emit(enc_oris(0, 4, 0x0001u));
+    emit(enc_ori(4, 4, 0x0040u));
+    emit(enc_li(5, static_cast<int16_t>(sizeof(msg) - 1)));
+    emit(enc_oris(0, 6, 0x0001u));
+    emit(enc_ori(6, 6, 0x0070u));
+    emit(enc_li(11, 403));
+    emit(SC);
+    // SYS_PROCESS_EXIT(0)
+    emit(enc_li(3, 0));
+    emit(enc_li(11, 3));
+    emit(SC);
+
+    std::memcpy(elf.data() + str_off, msg, sizeof(msg) - 1);
+
+    PpuInterpreter ppu;
+    Lv2Bridge lv2;
+    std::string tty;
+    lv2.SetTtyCallback([&](const std::string& s) { tty += s; });
+    CHECK(ppu.AllocateMemory(0x40000u), "P48 allocate PPU memory");
+    ppu.SetSyscallHandler([&](PpuState& st, uint64_t num) {
+        return lv2.HandleSyscall(st, ppu.MemoryData(), static_cast<uint32_t>(ppu.MemorySize()), num);
+    });
+
+    auto load = Elf64Loader::LoadIntoPpu(ppu, elf.data(), elf.size());
+    CHECK(load.success, "P48 ELF64 loads cleanly");
+    const uint64_t steps = ppu.Run(64);
+    CHECK(steps >= 10 && lv2.ProcessExited() && lv2.ExitCode() == 0,
+          "P48 ELF64 executes GETPID+GETPPID+TTY_WRITE+EXIT cleanly");
+    CHECK(tty == msg, "P48 ELF64 TTY output matches exactly");
+    CHECK(lv2.SyscallCount() == 4u, "P48 ELF64 issued all 4 syscalls");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3267,6 +3346,7 @@ int main() {
     test_phase45_shader_translator_ops();
     test_phase46_input_bridge_expansion();
     test_phase47_browser_stability_budget();
+    test_phase48_multi_elf_integration();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

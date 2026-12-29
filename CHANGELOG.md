@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.48.0-wasm] — 2026-12-29
+### Added
+- **Multi-ELF Homebrew Integration Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase48_multi_elf_integration()` synthesizing and booting a complete big-endian `EM_PPC64` `ET_EXEC` ELF64 through `Elf64Loader::LoadIntoPpu` + `PpuInterpreter` + `Lv2Bridge`, executing `SYS_PROCESS_GETPID` + `SYS_PROCESS_GETPPID` + `SYS_TTY_WRITE` (`"P48 MULTI-ELF OK\n"`) + `SYS_PROCESS_EXIT(0)`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.48.0-wasm`.
+- **Verification**: **726 ST / 733 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.47.0-wasm] — 2026-12-29
 ### Added
 - **Browser Stability & Memory Budget Monitoring (`wasm/platform/memory_budget.{h,cpp}`)**: Added `GetRemainingBytes()` and `IsWithinBudget(additional_bytes)` for safe preflight allocation checks against the 2.3 GB application ceiling.
