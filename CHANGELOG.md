@@ -1,3 +1,13 @@
+## [0.75.0-wasm] — 2026-12-29
+- **RSX Render State**: Added `NV4097_SET_POLY_OFFSET_FILL_ENABLE`/`FACTOR`/`BIAS`, `NV4097_SET_LOGIC_OP_ENABLE`, and `NV4097_SET_STENCIL_FUNC` propagation in `RsxCommandProcessor` / `RsxDrawCall`.
+- **Verified**: ST C++ **859 passed, 0 failed**; PT C++ **866 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
+## [0.71.0-wasm] — [0.74.0-wasm] Summary
+- `0.71.0-wasm`: Completed ALL `SPUOpcodes.h` tables (**199/199 = 100.0%**: `MPYUI`, `STQA`/`LQA`/`STQR`/`LQR`, `BRASL`/`BRHZ`/`BRHNZ`, `FSMBI`, `ILH`).
+- `0.72.0-wasm`: Added PPU float load/store with update (`LFSU`/`LFDU`/`STFSU`/`STFDU`).
+- `0.73.0-wasm`: Added LV2 `SYS_PROCESS_GET_STATUS` (`2`), `SYS_PROCESS_GET_NUMBER_OF_OBJECT` (`12`), `SYS_PROCESS_GET_PARAMSFO` (`30`).
+- `0.74.0-wasm`: Extended HLE core NIDs (`cellGcmSys`, `cellAudio`, `cellPad`, `cellSysutil` → >= 39 functions).
+
 ## [0.70.0-wasm] — 2026-12-29
 - **Comprehensive Homebrew E2E**: Added `test_phase70_comprehensive_homebrew_e2e()` verifying PPC64 ELF64 execution, cooperative PPU context switching, SPU `op10` `CFLTS`, explicit `SCE\0` rejection, `AudioBridge`, and `InputBridge`.
 - **Verified**: ST C++ **837 passed, 0 failed**; PT C++ **844 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.

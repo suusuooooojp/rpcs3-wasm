@@ -121,6 +121,9 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.blend_equation = ReadRegister(NV4097_SET_BLEND_EQUATION) ? ReadRegister(NV4097_SET_BLEND_EQUATION) : 0x8006u;
             dc.texture0_offset = ReadRegister(NV4097_SET_TEXTURE_OFFSET0);
             dc.texture0_format = ReadRegister(NV4097_SET_TEXTURE_FORMAT0);
+            dc.poly_offset_fill_enable = ReadRegister(NV4097_SET_POLY_OFFSET_FILL_ENABLE) != 0;
+            dc.logic_op_enable = ReadRegister(NV4097_SET_LOGIC_OP_ENABLE) != 0;
+            dc.stencil_func = ReadRegister(NV4097_SET_STENCIL_FUNC) ? ReadRegister(NV4097_SET_STENCIL_FUNC) : 0x0207u;
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;
@@ -149,6 +152,9 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.blend_equation = ReadRegister(NV4097_SET_BLEND_EQUATION) ? ReadRegister(NV4097_SET_BLEND_EQUATION) : 0x8006u;
             dc.texture0_offset = ReadRegister(NV4097_SET_TEXTURE_OFFSET0);
             dc.texture0_format = ReadRegister(NV4097_SET_TEXTURE_FORMAT0);
+            dc.poly_offset_fill_enable = ReadRegister(NV4097_SET_POLY_OFFSET_FILL_ENABLE) != 0;
+            dc.logic_op_enable = ReadRegister(NV4097_SET_LOGIC_OP_ENABLE) != 0;
+            dc.stencil_func = ReadRegister(NV4097_SET_STENCIL_FUNC) ? ReadRegister(NV4097_SET_STENCIL_FUNC) : 0x0207u;
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;

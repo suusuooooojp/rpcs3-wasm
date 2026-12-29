@@ -4060,6 +4060,20 @@ static void test_phase74_hle_psl1ght_nids() {
     CHECK(reg.RegisteredCount() >= 39u, "P74 core HLE registry has >= 39 functions");
 }
 
+static void test_phase75_rsx_render_state_compat() {
+    using namespace rpcs3_wasm::rsx;
+    RsxCommandProcessor cp;
+    RsxDrawCall captured{};
+    cp.SetDrawCallback([&](const RsxDrawCall& dc) { captured = dc; });
+    cp.ProcessMethod(NV4097_SET_POLY_OFFSET_FILL_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_LOGIC_OP_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_STENCIL_FUNC, 0x0202u); // GL_EQUAL
+    cp.ProcessMethod(NV4097_DRAW_INDEX_ARRAY, (2u << 24) | 0u);
+    CHECK(captured.poly_offset_fill_enable && captured.logic_op_enable &&
+              captured.stencil_func == 0x0202u,
+          "P75 RSX poly_offset_fill_enable, logic_op_enable, and stencil_func propagated");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4144,6 +4158,7 @@ int main() {
     test_phase72_ppu_float_update_ls();
     test_phase73_lv2_process_and_timebase();
     test_phase74_hle_psl1ght_nids();
+    test_phase75_rsx_render_state_compat();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
