@@ -118,33 +118,69 @@ void HleModuleRegistry::RegisterCoreModules() {
     RegisterFunction("sysPrxForUser", 0x2F85C0EFu, "sys_lwmutex_create",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
-    // cellGcmSys
+    // cellGcmSys (stateful flip & mode tracking)
     RegisterFunction("cellGcmSys", 0x21AC3697u, "cellGcmGetControlRegister",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellGcmSys", 0x4AE8D215u, "cellGcmSetFlipMode",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t mode, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         gcm_flip_mode_ = static_cast<uint32_t>(mode);
+                         return 0;
+                     });
     RegisterFunction("cellGcmSys", 0x72A577CEu, "cellGcmGetFlipStatus",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return gcm_flip_pending_ ? 1 : 0;
+                     });
     RegisterFunction("cellGcmSys", 0xB2E761D4u, "cellGcmResetFlipStatus",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         gcm_flip_pending_ = false;
+                         return 0;
+                     });
 
-    // cellAudio
+    // cellAudio (stateful init & port lifecycle)
     RegisterFunction("cellAudio", 0x0B168F92u, "cellAudioInit",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (audio_initialized_) return static_cast<int64_t>(0x80310701LL); // ALREADY_INIT
+                         audio_initialized_ = true;
+                         return 0;
+                     });
     RegisterFunction("cellAudio", 0xCA5AC370u, "cellAudioQuit",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!audio_initialized_) return static_cast<int64_t>(0x80310703LL); // NOT_INIT
+                         audio_initialized_ = false;
+                         audio_ports_open_.clear();
+                         audio_ports_running_.clear();
+                         return 0;
+                     });
     RegisterFunction("cellAudio", 0x89BE28F2u, "cellAudioPortStart",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t port, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!audio_initialized_) return static_cast<int64_t>(0x80310703LL);
+                         audio_ports_running_[static_cast<uint32_t>(port)] = true;
+                         return 0;
+                     });
     RegisterFunction("cellAudio", 0x5B1E2C73u, "cellAudioPortStop",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t port, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!audio_initialized_) return static_cast<int64_t>(0x80310703LL);
+                         audio_ports_running_[static_cast<uint32_t>(port)] = false;
+                         return 0;
+                     });
 
-    // cellPad
+    // cellPad (stateful init lifecycle)
     RegisterFunction("cellPad", 0x1CF98800u, "cellPadInit",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (pad_initialized_) return static_cast<int64_t>(0x80121103LL); // ALREADY_INITIALIZED
+                         pad_initialized_ = true;
+                         return 0;
+                     });
     RegisterFunction("cellPad", 0x4D9B75D5u, "cellPadEnd",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!pad_initialized_) return static_cast<int64_t>(0x80121102LL); // NOT_INITIALIZED
+                         pad_initialized_ = false;
+                         return 0;
+                     });
     RegisterFunction("cellPad", 0xA703A51Du, "cellPadGetInfo2",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return pad_initialized_ ? 0 : static_cast<int64_t>(0x80121102LL);
+                     });
 
     // cellFs
     RegisterFunction("cellFs", 0x718BF5F8u, "cellFsOpen",
@@ -178,22 +214,49 @@ void HleModuleRegistry::RegisterCoreModules() {
     RegisterFunction("cellGcmSys", 0x15BAE46Bu, "cellGcmGetTiledPitchSize",
                      [](uint64_t size, uint64_t, uint64_t, uint64_t) -> int64_t { return static_cast<int64_t>((size + 0xFFu) & ~0xFFu); });
     RegisterFunction("cellGcmSys", 0xDC09357Eu, "cellGcmSetFlip",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         gcm_flip_pending_ = true;
+                         return 0;
+                     });
 
     RegisterFunction("cellAudio", 0xCD7BC431u, "cellAudioPortOpen",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!audio_initialized_) return static_cast<int64_t>(0x80310703LL);
+                         const uint32_t port = next_audio_port_++;
+                         audio_ports_open_[port] = true;
+                         audio_ports_running_[port] = false;
+                         return static_cast<int64_t>(port);
+                     });
     RegisterFunction("cellAudio", 0x4129FE2Du, "cellAudioPortClose",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t port, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!audio_initialized_) return static_cast<int64_t>(0x80310703LL);
+                         audio_ports_open_.erase(static_cast<uint32_t>(port));
+                         audio_ports_running_.erase(static_cast<uint32_t>(port));
+                         return 0;
+                     });
     RegisterFunction("cellAudio", 0x74A66AF0u, "cellAudioGetPortConfig",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t port, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!audio_initialized_) return static_cast<int64_t>(0x80310703LL);
+                         return audio_ports_open_.count(static_cast<uint32_t>(port)) ? 0 : static_cast<int64_t>(0x80310705LL);
+                     });
 
     RegisterFunction("cellPad", 0x8B72CDA1u, "cellPadGetData",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return pad_initialized_ ? 0 : static_cast<int64_t>(0x80121102LL);
+                     });
 
     RegisterFunction("cellSysutil", 0x9D98AFA0u, "cellSysutilRegisterCallback",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t slot, uint64_t fn, uint64_t, uint64_t) -> int64_t {
+                         if (slot >= 4u) return static_cast<int64_t>(0x8002B101LL);
+                         sysutil_callbacks_[static_cast<uint32_t>(slot)] = fn;
+                         return 0;
+                     });
     RegisterFunction("cellSysutil", 0x02FF3C1Bu, "cellSysutilUnregisterCallback",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t slot, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (slot >= 4u) return static_cast<int64_t>(0x8002B101LL);
+                         sysutil_callbacks_.erase(static_cast<uint32_t>(slot));
+                         return 0;
+                     });
 
     // cellPngDec
     RegisterFunction("cellPngDec", 0x157D30C5u, "cellPngDecCreate",
@@ -217,13 +280,23 @@ void HleModuleRegistry::RegisterCoreModules() {
     RegisterFunction("cellFont", 0xFF0A39A1u, "cellFontEndLibrary",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
-    // cellNetCtl
+    // cellNetCtl (stateful init lifecycle)
     RegisterFunction("cellNetCtl", 0xBD5A59FCu, "cellNetCtlInit",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (netctl_initialized_) return static_cast<int64_t>(0x80130102LL);
+                         netctl_initialized_ = true;
+                         return 0;
+                     });
     RegisterFunction("cellNetCtl", 0x105EE2CBu, "cellNetCtlTerm",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (!netctl_initialized_) return static_cast<int64_t>(0x80130101LL);
+                         netctl_initialized_ = false;
+                         return 0;
+                     });
     RegisterFunction("cellNetCtl", 0x8B3EBA69u, "cellNetCtlGetState",
-                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return netctl_initialized_ ? 0 : static_cast<int64_t>(0x80130101LL);
+                     });
 
     // cellUserInfo
     RegisterFunction("cellUserInfo", 0x2F05B453u, "cellUserInfoGetStat",
@@ -239,6 +312,15 @@ void HleModuleRegistry::RegisterCoreModules() {
 void HleModuleRegistry::Clear() {
     entries_.clear();
     loaded_sysmodules_.clear();
+    audio_ports_open_.clear();
+    audio_ports_running_.clear();
+    sysutil_callbacks_.clear();
+    gcm_flip_pending_ = false;
+    gcm_flip_mode_ = 0;
+    audio_initialized_ = false;
+    next_audio_port_ = 0;
+    pad_initialized_ = false;
+    netctl_initialized_ = false;
     unresolved_log_.clear();
 }
 

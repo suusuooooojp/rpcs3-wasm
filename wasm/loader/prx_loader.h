@@ -92,6 +92,15 @@ private:
     static std::string MakeKey(const std::string& mod, uint32_t nid);
     std::unordered_map<std::string, Entry> entries_;
     std::unordered_map<uint32_t, bool> loaded_sysmodules_;
+    std::unordered_map<uint32_t, bool> audio_ports_open_;
+    std::unordered_map<uint32_t, bool> audio_ports_running_;
+    std::unordered_map<uint32_t, uint64_t> sysutil_callbacks_;
+    bool gcm_flip_pending_ = false;
+    uint32_t gcm_flip_mode_ = 0;
+    bool audio_initialized_ = false;
+    uint32_t next_audio_port_ = 0;
+    bool pad_initialized_ = false;
+    bool netctl_initialized_ = false;
     std::vector<std::string> unresolved_log_;
 };
 

@@ -4160,6 +4160,48 @@ static void test_phase79_rsx_vertex_fog_pipeline_key() {
           "P79 PipelineKey hash differentiates fog/shade/vertex0 state");
 }
 
+static void test_phase81_stateful_hle_lifecycles() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    bool ok = false;
+
+    // cellGcmSys flip status transitions
+    CHECK(reg.Invoke("cellGcmSys", 0x72A577CEu, 0, 0, 0, 0, ok) == 0, "P81 cellGcmGetFlipStatus initially 0");
+    CHECK(reg.Invoke("cellGcmSys", 0xDC09357Eu, 0, 0, 0, 0, ok) == 0, "P81 cellGcmSetFlip ok");
+    CHECK(reg.Invoke("cellGcmSys", 0x72A577CEu, 0, 0, 0, 0, ok) == 1, "P81 cellGcmGetFlipStatus pending after SetFlip");
+    CHECK(reg.Invoke("cellGcmSys", 0xB2E761D4u, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellGcmSys", 0x72A577CEu, 0, 0, 0, 0, ok) == 0,
+          "P81 cellGcmResetFlipStatus clears pending flag");
+
+    // cellAudio init/open/start/stop/close/quit lifecycle
+    CHECK(reg.Invoke("cellAudio", 0xCA5AC370u, 0, 0, 0, 0, ok) != 0, "P81 cellAudioQuit fails before Init");
+    CHECK(reg.Invoke("cellAudio", 0x0B168F92u, 0, 0, 0, 0, ok) == 0, "P81 cellAudioInit ok");
+    CHECK(reg.Invoke("cellAudio", 0x0B168F92u, 0, 0, 0, 0, ok) != 0, "P81 double cellAudioInit returns ALREADY_INIT");
+    const int64_t port = reg.Invoke("cellAudio", 0xCD7BC431u, 0, 0, 0, 0, ok);
+    CHECK(port >= 0 && reg.Invoke("cellAudio", 0x74A66AF0u, port, 0, 0, 0, ok) == 0, "P81 cellAudioPortOpen + GetPortConfig ok");
+    CHECK(reg.Invoke("cellAudio", 0x89BE28F2u, port, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellAudio", 0x5B1E2C73u, port, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellAudio", 0x4129FE2Du, port, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellAudio", 0xCA5AC370u, 0, 0, 0, 0, ok) == 0,
+          "P81 cellAudio start/stop/close/quit lifecycle ok");
+
+    // cellPad + cellNetCtl + cellSysutil callbacks
+    CHECK(reg.Invoke("cellPad", 0x8B72CDA1u, 0, 0, 0, 0, ok) != 0, "P81 cellPadGetData fails before Init");
+    CHECK(reg.Invoke("cellPad", 0x1CF98800u, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellPad", 0x8B72CDA1u, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellPad", 0x4D9B75D5u, 0, 0, 0, 0, ok) == 0,
+          "P81 cellPad lifecycle ok");
+    CHECK(reg.Invoke("cellNetCtl", 0x8B3EBA69u, 0, 0, 0, 0, ok) != 0 &&
+              reg.Invoke("cellNetCtl", 0xBD5A59FCu, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellNetCtl", 0x8B3EBA69u, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellNetCtl", 0x105EE2CBu, 0, 0, 0, 0, ok) == 0,
+          "P81 cellNetCtl lifecycle ok");
+    CHECK(reg.Invoke("cellSysutil", 0x9D98AFA0u, 0, 0x1234, 0, 0, ok) == 0 &&
+              reg.Invoke("cellSysutil", 0x9D98AFA0u, 4, 0x1234, 0, 0, ok) != 0 &&
+              reg.Invoke("cellSysutil", 0x02FF3C1Bu, 0, 0, 0, 0, ok) == 0,
+          "P81 cellSysutil callback slot bounds enforced");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4249,6 +4291,7 @@ int main() {
     test_phase77_ppu_carry_and_fpscr();
     test_phase78_hle_media_net_savedata();
     test_phase79_rsx_vertex_fog_pipeline_key();
+    test_phase81_stateful_hle_lifecycles();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
