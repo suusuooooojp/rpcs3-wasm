@@ -3836,6 +3836,15 @@ static void test_phase66_prx_diagnostics() {
     CHECK(!loader.HasUnresolvedSymbols(), "P66 HasUnresolvedSymbols is false when empty");
 }
 
+static void test_phase67_hle_fs_game_resc() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    CHECK(reg.FindSymbolName("cellFs", 0x718BF5F8u) == "cellFsOpen", "P67 cellFsOpen NID registered");
+    CHECK(reg.FindSymbolName("cellResc", 0x28562605u) == "cellRescInit", "P67 cellRescInit NID registered");
+    CHECK(reg.FindSymbolName("cellGame", 0xF52639EAu) == "cellGameBootCheck", "P67 cellGameBootCheck NID registered");
+    CHECK(reg.RegisteredCount() >= 29u, "P67 core HLE registry has >= 29 functions");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3912,6 +3921,7 @@ int main() {
     test_phase64_lv2_mmapper_and_container_alloc();
     test_phase65_vfs_savedata_roundtrip();
     test_phase66_prx_diagnostics();
+    test_phase67_hle_fs_game_resc();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
