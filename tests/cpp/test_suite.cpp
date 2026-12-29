@@ -2376,6 +2376,51 @@ static void test_phase28_vmx_wrap_merge_and_spu_half_cmp() {
     }
 }
 
+static void test_phase29_vmx_cmp_splat_shift_and_fixes() {
+    PpuInterpreter ppu(0x10000);
+    auto& s = ppu.State();
+    auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+        return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+    };
+    s.vr[1].u8[15] = 0x12u; s.vr[2].u8[15] = 0x12u; // BE byte 0 equal
+    s.vr[1].u8[14] = 0x34u; s.vr[2].u8[14] = 0x56u; // BE byte 1 unequal
+    s.vr[3].u16[7] = 0xABCDu; s.vr[4].u16[7] = 0xABCDu; // BE halfword 0 equal
+    s.vr[5].u32[3] = 0x00000080u; s.vr[6].u32[3] = 4u; // shift by 4
+    s.vr[7].f32[0] = 3.5f; s.vr[8].f32[0] = 3.5f;
+    s.vr[7].f32[1] = 1.0f; s.vr[8].f32[1] = 2.0f;
+
+    const uint32_t prog[] = {
+        vmx(10, 1, 2, 0x006u),  // VCMPEQUB
+        vmx(11, 3, 4, 0x046u),  // VCMPEQUH
+        vmx(12, 3, 3, 0x086u),  // VCMPEQUW
+        vmx(13, 7, 8, 0x0C6u),  // VCMPEQFP (fixed from 0x006)
+        vmx(14, 5, 6, 0x104u),  // VSLB
+        vmx(15, 5, 6, 0x144u),  // VSLH
+        vmx(16, 5, 6, 0x204u),  // VSRB
+        vmx(17, 0, 1, 0x20Cu),  // VSPLTB lane 0 (BE u8[15] = 0x12)
+        vmx(18, 5, 6, 0x244u),  // VSRH
+        vmx(19, 0, 3, 0x24Cu),  // VSPLTH lane 0 (BE u16[7] = 0xABCD)
+        vmx(20, 5, 6, 0x284u),  // VSRW (fixed from 0x2C4)
+        vmx(21, 0x1F, 0, 0x30Cu), // VSPLTISB -1 -> 0xFF
+        vmx(22, 0x1F, 0, 0x34Cu), // VSPLTISH -1 -> 0xFFFF
+        vmx(23, 0x1E, 0, 0x38Cu), // VSPLTISW -2 -> 0xFFFFFFFE
+    };
+    uint32_t pc = 0x1000u;
+    for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+    s.cia = 0x1000u;
+    for (int i = 0; i < 14; ++i) CHECK(ppu.Step(), "P29 VMX step succeeds");
+    CHECK(s.vr[10].u8[15] == 0xFFu && s.vr[10].u8[14] == 0x00u, "P29 VCMPEQUB (0x006)");
+    CHECK(s.vr[11].u16[7] == 0xFFFFu, "P29 VCMPEQUH (0x046)");
+    CHECK(s.vr[12].u32[0] == 0xFFFFFFFFu, "P29 VCMPEQUW (0x086)");
+    CHECK(s.vr[13].u32[0] == 0xFFFFFFFFu && s.vr[13].u32[1] == 0u, "P29 VCMPEQFP (0x0C6)");
+    CHECK(s.vr[14].u8[12] == 0x00u && s.vr[15].u16[6] == 0x0800u, "P29 VSLB/VSLH");
+    CHECK(s.vr[16].u8[12] == 0x08u && s.vr[18].u16[6] == 0x0008u, "P29 VSRB/VSRH");
+    CHECK(s.vr[17].u8[0] == 0x12u && s.vr[17].u8[15] == 0x12u, "P29 VSPLTB");
+    CHECK(s.vr[19].u16[0] == 0xABCDu && s.vr[19].u16[7] == 0xABCDu, "P29 VSPLTH");
+    CHECK(s.vr[20].u32[3] == 0x00000008u, "P29 VSRW (0x284)");
+    CHECK(s.vr[21].u8[0] == 0xFFu && s.vr[22].u16[0] == 0xFFFFu && s.vr[23].u32[0] == 0xFFFFFFFEu, "P29 VSPLTISB/H/W signed imm");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2415,6 +2460,7 @@ int main() {
     test_phase26_vmx_vscr_and_spu_ri10();
     test_phase27_vmx_minmax_sub_and_spu_imm_logic();
     test_phase28_vmx_wrap_merge_and_spu_half_cmp();
+    test_phase29_vmx_cmp_splat_shift_and_fixes();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

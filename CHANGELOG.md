@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.29.0-wasm] — 2026-12-29
+### Audited, Fixed & Added
+- **Automated Upstream Opcode Audits (`RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`)**:
+  - **SPU `op11` full audit**: 99 handlers checked against `rpcs3/Emu/Cell/SPUOpcodes.h` → **0 mismatches**.
+  - **PPU VMX audit**: 50 handlers checked against `rpcs3/Emu/Cell/PPUOpcodes.h` → caught & fixed 2 mismatches:
+    - `VCMPEQFP`: `0x006` → `0x0C6`
+    - `VSRW`: `0x2C4` → `0x284`
+- **PPU VMX Compare/Splat/Shift Ops (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Added `VCMPEQUB` (`0x006`), `VCMPEQUH` (`0x046`), `VCMPEQUW` (`0x086`), `VSLB` (`0x104`), `VSLH` (`0x144`), `VSRB` (`0x204`), `VSPLTB` (`0x20C`), `VSRH` (`0x244`), `VSPLTH` (`0x24C`), `VSPLTISB` (`0x30C`), `VSPLTISH` (`0x34C`), and `VSPLTISW` (`0x38C`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase29_vmx_cmp_splat_shift_and_fixes()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.29.0-wasm`.
+- **Verification**: **539 ST / 546 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.28.0-wasm] — 2026-12-29
 ### Fixed & Added
 - **Upstream-Verified SPU Opcode Fixes (`wasm/cpu/spu_interpreter.cpp`)**:

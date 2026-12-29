@@ -283,8 +283,61 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
     }
 
     switch (vop) {
-        case 6u: { // VCMPEQFP
+        case 0x006u: { // VCMPEQUB
+            for (int i = 0; i < 16; ++i) vd.u8[i] = (va.u8[i] == vb.u8[i]) ? 0xFFu : 0u;
+            return true;
+        }
+        case 0x046u: { // VCMPEQUH
+            for (int i = 0; i < 8; ++i) vd.u16[i] = (va.u16[i] == vb.u16[i]) ? 0xFFFFu : 0u;
+            return true;
+        }
+        case 0x086u: { // VCMPEQUW
+            for (int i = 0; i < 4; ++i) vd.u32[i] = (va.u32[i] == vb.u32[i]) ? 0xFFFFFFFFu : 0u;
+            return true;
+        }
+        case 0x0C6u: { // VCMPEQFP (verified upstream PPUOpcodes.h: 0x0C6, was 0x006)
             for (int i = 0; i < 4; ++i) vd.u32[i] = (va.f32[i] == vb.f32[i]) ? 0xFFFFFFFFu : 0u;
+            return true;
+        }
+        case 0x104u: { // VSLB
+            for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(va.u8[i] << (vb.u8[i] & 7u));
+            return true;
+        }
+        case 0x144u: { // VSLH
+            for (int i = 0; i < 8; ++i) vd.u16[i] = static_cast<uint16_t>(va.u16[i] << (vb.u16[i] & 15u));
+            return true;
+        }
+        case 0x204u: { // VSRB
+            for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(va.u8[i] >> (vb.u8[i] & 7u));
+            return true;
+        }
+        case 0x20Cu: { // VSPLTB (big-endian lane index insn.ra & 15)
+            const uint8_t val = vb.u8[15u - (insn.ra & 15u)];
+            for (int i = 0; i < 16; ++i) vd.u8[i] = val;
+            return true;
+        }
+        case 0x244u: { // VSRH
+            for (int i = 0; i < 8; ++i) vd.u16[i] = static_cast<uint16_t>(va.u16[i] >> (vb.u16[i] & 15u));
+            return true;
+        }
+        case 0x24Cu: { // VSPLTH (big-endian lane index insn.ra & 7)
+            const uint16_t val = vb.u16[7u - (insn.ra & 7u)];
+            for (int i = 0; i < 8; ++i) vd.u16[i] = val;
+            return true;
+        }
+        case 0x30Cu: { // VSPLTISB (5-bit signed imm in insn.ra)
+            const int8_t simm = static_cast<int8_t>(static_cast<int32_t>(insn.ra << 27) >> 27);
+            for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(simm);
+            return true;
+        }
+        case 0x34Cu: { // VSPLTISH (5-bit signed imm in insn.ra)
+            const int16_t simm = static_cast<int16_t>(static_cast<int32_t>(insn.ra << 27) >> 27);
+            for (int i = 0; i < 8; ++i) vd.u16[i] = static_cast<uint16_t>(simm);
+            return true;
+        }
+        case 0x38Cu: { // VSPLTISW (5-bit signed imm in insn.ra)
+            const int32_t simm = static_cast<int32_t>(insn.ra << 27) >> 27;
+            for (int i = 0; i < 4; ++i) vd.u32[i] = static_cast<uint32_t>(simm);
             return true;
         }
         case 10u:   vmx_add_f32(vd, va, vb); return true; // VADDFP
@@ -461,7 +514,7 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
             for (int i = 0; i < 4; ++i) vd.u32[i] = val;
             return true;
         }
-        case 708u: { // VSRW
+        case 0x284u: { // VSRW (verified upstream PPUOpcodes.h: 0x284, was 0x2C4)
             for (int i = 0; i < 4; ++i) vd.u32[i] = va.u32[i] >> (vb.u32[i] & 31u);
             return true;
         }
