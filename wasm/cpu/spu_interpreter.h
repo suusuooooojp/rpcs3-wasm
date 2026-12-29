@@ -170,6 +170,7 @@ public:
 
     bool Step();
     uint64_t Run(uint64_t max_instructions);
+    uint64_t RunBasicBlock(uint64_t max_instructions);
     uint32_t BasicBlockHitCount(uint32_t pc) const;
 
     SpuState& State() { return state_; }

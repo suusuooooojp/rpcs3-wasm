@@ -650,4 +650,30 @@ bool RsxTextureManager::RasterizeAsciiGlyphRgba8(char ch, uint8_t* dst, uint32_t
     return true;
 }
 
+uint32_t RsxTextureManager::RasterizeAsciiStringRgba8(const char* text, uint8_t* fb, uint32_t fb_w, uint32_t fb_h,
+                                                    uint32_t origin_x, uint32_t origin_y,
+                                                    uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (!text || !fb || fb_w < 8u || fb_h < 8u) return 0u;
+    uint32_t cx = origin_x;
+    uint32_t cy = origin_y;
+    uint32_t drawn = 0u;
+    for (const char* p = text; *p != '\0'; ++p) {
+        if (*p == '\n') {
+            cx = origin_x;
+            cy += 9u;
+            if (cy + 8u > fb_h) break;
+            continue;
+        }
+        if (cy + 8u > fb_h) break;
+        if (cx + 8u <= fb_w) {
+            uint8_t* cell = fb + (cy * fb_w + cx) * 4u;
+            if (RasterizeAsciiGlyphRgba8(*p, cell, fb_w, r, g, b, a)) {
+                drawn++;
+            }
+        }
+        cx += 8u;
+    }
+    return drawn;
+}
+
 } // namespace rpcs3_wasm::rsx

@@ -5317,6 +5317,47 @@ static void test_phase145_font_raster_and_ppu_run_bb() {
           "P145 RunBasicBlock respects max_instructions=1");
 }
 
+static void test_phase150_text_blitter_and_spu_run_bb() {
+    // 1. Multi-line string blitting with horizontal and vertical clipping
+    constexpr uint32_t kW = 24u, kH = 20u; // fits 3 chars wide x 2 lines (y=0, y=9)
+    std::vector<uint8_t> fb(kW * kH * 4u, 0u);
+    const uint32_t drawn = rsx::RsxTextureManager::RasterizeAsciiStringRgba8(
+        "ABXY\nCD\nEF", fb.data(), kW, kH, 0u, 0u, 10u, 200u, 250u, 255u);
+    // Line 1: A, B, X drawn (Y clipped horizontally). Line 2: C, D drawn. Line 3: y=18 -> 18+8>20 clipped.
+    CHECK(drawn == 5u, "P150 RasterizeAsciiStringRgba8 draws 5 unclipped glyphs");
+
+    // Verify 'A' top stroke on line 1 (x=3, y=0)
+    const uint32_t a_off = (0u * kW + 3u) * 4u;
+    CHECK(fb[a_off] == 10u && fb[a_off + 1u] == 200u && fb[a_off + 2u] == 250u && fb[a_off + 3u] == 255u,
+          "P150 line 1 glyph pixel RGBA exact");
+    // Verify 'C' row 0 (0x3C -> x=2 lit) on line 2 (y=9)
+    const uint32_t c_off = (9u * kW + 2u) * 4u;
+    CHECK(fb[c_off + 3u] == 255u, "P150 newline advances y by 9px");
+
+    // 2. SpuInterpreter::RunBasicBlock stops at branch target and respects max_instructions
+    SpuInterpreter spu;
+    spu.Reset();
+    // 0x00: AI r3, r3, 4   (op8=0x1C << 24 | 4 << 14 | 3 << 7 | 3)
+    // 0x04: AI r3, r3, 6   (op8=0x1C << 24 | 6 << 14 | 3 << 7 | 3)
+    // 0x08: BR 0x1C        (op9=0x64 << 23 | (+5) << 7)  -> 0x08 + 20 = 0x1C
+    // 0x1C: AI r3, r3, 1   (op8=0x1C << 24 | 1 << 14 | 3 << 7 | 3)
+    spu.WriteLsBe32(0x00u, (0x1Cu << 24) | (4u << 14) | (3u << 7) | 3u);
+    spu.WriteLsBe32(0x04u, (0x1Cu << 24) | (6u << 14) | (3u << 7) | 3u);
+    spu.WriteLsBe32(0x08u, (0x64u << 23) | (5u << 7));
+    spu.WriteLsBe32(0x1Cu, (0x1Cu << 24) | (1u << 14) | (3u << 7) | 3u);
+    spu.State().pc = 0x00u;
+    spu.State().gpr[3].u32[0] = 0u;
+
+    const uint64_t n1 = spu.RunBasicBlock(64u);
+    CHECK(n1 == 3u && spu.State().gpr[3].u32[0] == 10u && spu.State().pc == 0x1Cu,
+          "P150 SPU RunBasicBlock executes 3 insns and stops at branch target 0x1C");
+    CHECK(spu.BasicBlockHitCount(0x00u) == 1u, "P150 SPU RunBasicBlock records BB hit");
+
+    const uint64_t n2 = spu.RunBasicBlock(1u);
+    CHECK(n2 == 1u && spu.State().gpr[3].u32[0] == 11u && spu.State().pc == 0x20u,
+          "P150 SPU RunBasicBlock respects max_instructions=1");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5433,6 +5474,7 @@ int main() {
     test_phase135_png_ihdr_crc_and_ppu_hot_bb();
     test_phase140_jpeg_sof_and_spu_hot_bb();
     test_phase145_font_raster_and_ppu_run_bb();
+    test_phase150_text_blitter_and_spu_run_bb();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

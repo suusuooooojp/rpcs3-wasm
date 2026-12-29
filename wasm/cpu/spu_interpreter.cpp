@@ -1635,4 +1635,23 @@ uint64_t SpuInterpreter::Run(uint64_t max_instructions) {
     return count;
 }
 
+uint64_t SpuInterpreter::RunBasicBlock(uint64_t max_instructions) {
+    uint64_t count = 0;
+    if (max_instructions == 0u) return 0u;
+    if (!bb_hits_.empty()) {
+        uint32_t& hits = bb_hits_[(state_.pc >> 2) & (kBasicBlockTableSize - 1u)];
+        hits++;
+        if (hits == kHotBlockThreshold) {
+            state_.hot_blocks_detected++;
+        }
+    }
+    while (count < max_instructions) {
+        const uint32_t cur_pc = state_.pc;
+        if (!Step()) break;
+        count++;
+        if (state_.pc != cur_pc + 4u) break;
+    }
+    return count;
+}
+
 } // namespace rpcs3_wasm

@@ -1,3 +1,9 @@
+## [1.50.0-wasm] — 2026-12-29
+- **Phase C Midpoint — Multi-Line ASCII Text Blitter & SPU `RunBasicBlock` (`1.46–1.50.0-wasm`)**:
+  - **RSX / Font Groundwork (`1.46`)**: Added `RsxTextureManager::RasterizeAsciiStringRgba8()` wrapping `RasterizeAsciiGlyphRgba8()` with newline advance (9 px line height), horizontal/vertical clip bounds, and drawn-glyph count return.
+  - **SPU Tiered Execution (`1.47`)**: Added `SpuInterpreter::RunBasicBlock(uint64_t max_instructions)` mirroring `PpuInterpreter::RunBasicBlock()`, stopping at control-flow changes, stop/trap, or instruction cap while recording `bb_hits_` entries.
+- **Verified**: ST C++ **1119 passed, 0 failed** (`PPU 34.02 MIPS, SPU 30.54 MIPS`); PT C++ **1126 passed, 0 failed** (`PPU 35.94 MIPS, SPU 27.45 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.45.0-wasm] — 2026-12-29
 - **Phase C — 8×8 ASCII Bitmap Font Rasterizer & PPU `RunBasicBlock` Helper (`1.41–1.45.0-wasm`)**:
   - **RSX / Font Groundwork (`1.41`)**: Added `RsxTextureManager::RasterizeAsciiGlyphRgba8()` (compact 64-glyph 8×8 bitmap table for `0x20..0x5F` with lowercase folding to uppercase, stride validation, transparent background preservation).
