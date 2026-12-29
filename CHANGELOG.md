@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.25.0-wasm] — 2026-12-29
+### Added
+- **Upstream-Verified SPU Halfword/Algebraic Rotate & Shift Ops (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified exact `op11` encodings directly against pinned `RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b` `rpcs3/Emu/Cell/SPUOpcodes.h`.
+  - Added `ROTMA` (`0x05A`), `ROTMAI` (`0x07A`), `ROTH` (`0x05C`), `ROTHI` (`0x07C`), `ROTHM` (`0x05D`), `ROTHMI` (`0x07D`), `ROTMAH` (`0x05E`), `ROTMAHI` (`0x07E`), `SHLH` (`0x05F`), `SHLHI` (`0x07F`), and `STOPD` (`0x140`).
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase25_spu_rot_shift_halfword_and_stopd()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.25.0-wasm`.
+- **Verification**: **433 ST / 440 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.24.0-wasm] — 2026-12-29
 ### Added
 - **Full-Stack Real Chrome WASM Homebrew Boot E2E (`tests/e2e/browser_cdp_e2e.mjs`)**:

@@ -893,6 +893,87 @@ bool SpuInterpreter::Step() {
                 }
                 break;
             }
+            case 0x05Au: { // ROTMA (rotate and mask algebraic word)
+                for (int i = 0; i < 4; ++i) {
+                    const uint32_t sh = (0u - state_.gpr[rb].u32[i]) & 0x3Fu;
+                    const int32_t v = static_cast<int32_t>(state_.gpr[ra].u32[i]);
+                    state_.gpr[rt].u32[i] = static_cast<uint32_t>(v >> (sh >= 32u ? 31u : sh));
+                }
+                break;
+            }
+            case 0x07Au: { // ROTMAI (rotate and mask algebraic word immediate)
+                const uint32_t sh = (0u - static_cast<uint32_t>(sign_extend(rb, 7))) & 0x3Fu;
+                for (int i = 0; i < 4; ++i) {
+                    const int32_t v = static_cast<int32_t>(state_.gpr[ra].u32[i]);
+                    state_.gpr[rt].u32[i] = static_cast<uint32_t>(v >> (sh >= 32u ? 31u : sh));
+                }
+                break;
+            }
+            case 0x05Cu: { // ROTH (rotate halfword)
+                for (int i = 0; i < 8; ++i) {
+                    const uint32_t sh = state_.gpr[rb].u16[i] & 0xFu;
+                    const uint16_t v = state_.gpr[ra].u16[i];
+                    state_.gpr[rt].u16[i] = sh ? static_cast<uint16_t>((v << sh) | (v >> (16u - sh))) : v;
+                }
+                break;
+            }
+            case 0x07Cu: { // ROTHI (rotate halfword immediate)
+                const uint32_t sh = rb & 0xFu;
+                for (int i = 0; i < 8; ++i) {
+                    const uint16_t v = state_.gpr[ra].u16[i];
+                    state_.gpr[rt].u16[i] = sh ? static_cast<uint16_t>((v << sh) | (v >> (16u - sh))) : v;
+                }
+                break;
+            }
+            case 0x05Du: { // ROTHM (rotate and mask halfword)
+                for (int i = 0; i < 8; ++i) {
+                    const uint32_t sh = (0u - static_cast<uint32_t>(state_.gpr[rb].u16[i])) & 0x1Fu;
+                    state_.gpr[rt].u16[i] = (sh >= 16u) ? 0u : static_cast<uint16_t>(state_.gpr[ra].u16[i] >> sh);
+                }
+                break;
+            }
+            case 0x07Du: { // ROTHMI (rotate and mask halfword immediate)
+                const uint32_t sh = (0u - static_cast<uint32_t>(sign_extend(rb, 7))) & 0x1Fu;
+                for (int i = 0; i < 8; ++i) {
+                    state_.gpr[rt].u16[i] = (sh >= 16u) ? 0u : static_cast<uint16_t>(state_.gpr[ra].u16[i] >> sh);
+                }
+                break;
+            }
+            case 0x05Eu: { // ROTMAH (rotate and mask algebraic halfword)
+                for (int i = 0; i < 8; ++i) {
+                    const uint32_t sh = (0u - static_cast<uint32_t>(state_.gpr[rb].u16[i])) & 0x1Fu;
+                    const int16_t v = static_cast<int16_t>(state_.gpr[ra].u16[i]);
+                    state_.gpr[rt].u16[i] = static_cast<uint16_t>(v >> (sh >= 16u ? 15u : sh));
+                }
+                break;
+            }
+            case 0x07Eu: { // ROTMAHI (rotate and mask algebraic halfword immediate)
+                const uint32_t sh = (0u - static_cast<uint32_t>(sign_extend(rb, 7))) & 0x1Fu;
+                for (int i = 0; i < 8; ++i) {
+                    const int16_t v = static_cast<int16_t>(state_.gpr[ra].u16[i]);
+                    state_.gpr[rt].u16[i] = static_cast<uint16_t>(v >> (sh >= 16u ? 15u : sh));
+                }
+                break;
+            }
+            case 0x05Fu: { // SHLH (shift left halfword)
+                for (int i = 0; i < 8; ++i) {
+                    const uint32_t sh = state_.gpr[rb].u16[i] & 0x1Fu;
+                    state_.gpr[rt].u16[i] = (sh >= 16u) ? 0u : static_cast<uint16_t>(state_.gpr[ra].u16[i] << sh);
+                }
+                break;
+            }
+            case 0x07Fu: { // SHLHI (shift left halfword immediate)
+                const uint32_t sh = rb & 0x1Fu;
+                for (int i = 0; i < 8; ++i) {
+                    state_.gpr[rt].u16[i] = (sh >= 16u) ? 0u : static_cast<uint16_t>(state_.gpr[ra].u16[i] << sh);
+                }
+                break;
+            }
+            case 0x140u: { // STOPD (stop and signal with dependencies)
+                state_.stop_reason = SpuStopReason::StopSignal;
+                state_.stop_code = 0x3FFF;
+                return false;
+            }
             case 0x253u: { // SUMB (sum bytes into halfwords)
                 const V128 a = state_.gpr[ra];
                 const V128 b = state_.gpr[rb];

@@ -2127,6 +2127,48 @@ static void test_phase23_cache_msr_and_spu_sync_halt() {
     }
 }
 
+static void test_phase25_spu_rot_shift_halfword_and_stopd() {
+    auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return (op11 << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+
+    SpuInterpreter spu;
+    auto& s = spu.State();
+    s.gpr[1].u32[0] = 0x80000010u; // negative word for ROTMA/ROTMAI
+    s.gpr[2].u32[0] = static_cast<uint32_t>(-4); // shift right by 4
+    s.gpr[3].u16[0] = 0x8004u; // negative halfword
+    s.gpr[4].u16[0] = 2u;      // rotate/shift left by 2
+    s.gpr[5].u16[0] = static_cast<uint16_t>(-2); // shift right by 2
+
+    const uint32_t prog[] = {
+        spu_rr(0x05Au, 2, 1, 10),    // ROTMA   r10, r1, r2  -> 0xF8000001
+        spu_rr(0x07Au, 0x7C, 1, 11), // ROTMAI  r11, r1, -4  -> 0xF8000001
+        spu_rr(0x05Cu, 4, 3, 12),    // ROTH    r12, r3, r4  -> 0x0012
+        spu_rr(0x07Cu, 2, 3, 13),    // ROTHI   r13, r3, 2   -> 0x0012
+        spu_rr(0x05Du, 5, 3, 14),    // ROTHM   r14, r3, r5  -> 0x2001
+        spu_rr(0x07Du, 0x7E, 3, 15), // ROTHMI  r15, r3, -2  -> 0x2001
+        spu_rr(0x05Eu, 5, 3, 16),    // ROTMAH  r16, r3, r5  -> 0xE001
+        spu_rr(0x07Eu, 0x7E, 3, 17), // ROTMAHI r17, r3, -2  -> 0xE001
+        spu_rr(0x05Fu, 4, 3, 18),    // SHLH    r18, r3, r4  -> 0x0010
+        spu_rr(0x07Fu, 2, 3, 19),    // SHLHI   r19, r3, 2   -> 0x0010
+        spu_rr(0x140u, 0, 0, 0),     // STOPD                -> HALTS!
+    };
+    uint32_t pc = 0x00;
+    for (uint32_t insn : prog) { spu.WriteLsBe32(pc, insn); pc += 4; }
+    for (int i = 0; i < 10; ++i) CHECK(spu.Step(), "P25 SPU step succeeds");
+    CHECK(s.gpr[10].u32[0] == 0xF8000001u, "P25 SPU ROTMA sign-extends right shift");
+    CHECK(s.gpr[11].u32[0] == 0xF8000001u, "P25 SPU ROTMAI sign-extends right shift");
+    CHECK(s.gpr[12].u16[0] == 0x0012u, "P25 SPU ROTH rotates halfword left");
+    CHECK(s.gpr[13].u16[0] == 0x0012u, "P25 SPU ROTHI rotates halfword left imm");
+    CHECK(s.gpr[14].u16[0] == 0x2001u, "P25 SPU ROTHM logical shift right halfword");
+    CHECK(s.gpr[15].u16[0] == 0x2001u, "P25 SPU ROTHMI logical shift right halfword imm");
+    CHECK(s.gpr[16].u16[0] == 0xE001u, "P25 SPU ROTMAH arithmetic shift right halfword");
+    CHECK(s.gpr[17].u16[0] == 0xE001u, "P25 SPU ROTMAHI arithmetic shift right halfword imm");
+    CHECK(s.gpr[18].u16[0] == 0x0010u, "P25 SPU SHLH shifts halfword left");
+    CHECK(s.gpr[19].u16[0] == 0x0010u, "P25 SPU SHLHI shifts halfword left imm");
+    CHECK(!spu.Step() && s.stop_reason == SpuStopReason::StopSignal, "P25 SPU STOPD halts cleanly");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2162,6 +2204,7 @@ int main() {
     test_phase21_prx_rel24_stub_patching_and_fpscr_rn();
     test_phase22_spu_control_word_masks();
     test_phase23_cache_msr_and_spu_sync_halt();
+    test_phase25_spu_rot_shift_halfword_and_stopd();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

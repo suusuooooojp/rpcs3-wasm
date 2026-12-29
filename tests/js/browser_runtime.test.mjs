@@ -79,7 +79,7 @@ async function main() {
         const commit = mod.UTF8ToString(mod._rpcs3_wasm_get_upstream_commit());
         check(commit === '127867be7ace3eb40b2bdc0ac0b2e75bfedce18b', 'WASM pinned upstream commit matches');
         const ver = mod.UTF8ToString(mod._rpcs3_wasm_get_version());
-        check(ver === '0.24.0-wasm', 'WASM version is 0.24.0-wasm');
+        check(ver === '0.25.0-wasm', 'WASM version is 0.25.0-wasm');
         // Verify non-silent PCM sine wave generation through WASM AudioBridge
         const pushedFrames = mod._rpcs3_wasm_push_test_tone(440.0, 256);
         check(pushedFrames === 256, 'WASM push_test_tone pushed 256 frames');
