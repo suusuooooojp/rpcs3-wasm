@@ -1,6 +1,14 @@
 # Changelog
 
-## [0.21.0-wasm] — 2026-12-29
+## [0.22.0-wasm] — 2026-12-29
+### Added
+- **Upstream-Verified SPU Control-Word Mask Generators (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified exact `op11` encodings and formulas in `rpcs3/Emu/Cell/SPUOpcodes.h` and `SPUInterpreter.cpp` and implemented `CBX` (`0x1D4`), `CHX` (`0x1D5`), `CWX` (`0x1D6`), `CDX` (`0x1D7`), `CBD` (`0x1F4`), `CHD` (`0x1F5`), `CWD` (`0x1F6`), and `CDD` (`0x1F7`).
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase22_spu_control_word_masks()` covering `ORX`, `XSWD`, `XSHW`, `XSBH`, `CBD`, `CHD`, `CWD`, `CDD`, and `CBX`.
+  - Expanded to **391 ST / 398 PT C++ assertions**, **51 JS assertions**, and **12 Chrome CDP E2E assertions**.
+
+## [0.21.0-wasm] — 2026-12-29 (`0cb878c`)
 ### Added
 - **PRX `R_PPC64_REL24` / Import Stub Patching & Live Cross-Module Execution (`wasm/loader/prx_loader.{h,cpp}`)**:
   - Added `PrxPendingReloc` and `PrxModule::pending_relocs` tracking undefined-symbol `SHT_RELA` entries during load.

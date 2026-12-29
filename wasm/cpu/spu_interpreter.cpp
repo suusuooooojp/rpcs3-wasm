@@ -825,6 +825,30 @@ bool SpuInterpreter::Step() {
                 }
                 break;
             }
+            case 0x1D4u: // CBX
+            case 0x1D5u: // CHX
+            case 0x1D6u: // CWX
+            case 0x1D7u: // CDX
+            case 0x1F4u: // CBD
+            case 0x1F5u: // CHD
+            case 0x1F6u: // CWD
+            case 0x1F7u: { // CDD
+                const bool is_imm = (op11 >= 0x1F4u);
+                const uint32_t offs = is_imm ? static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>((rb << 1))) >> 1)
+                                             : state_.gpr[rb].u32[0];
+                const uint32_t addr = state_.gpr[ra].u32[0] + offs;
+                V128 res{};
+                res.u64[0] = 0x18191A1B1C1D1E1Full;
+                res.u64[1] = 0x1011121314151617ull;
+                switch (op11 & 3u) {
+                    case 0u: res.u8[~addr & 0xFu] = 0x03u; break;
+                    case 1u: res.u16[(~addr & 0xEu) >> 1] = 0x0203u; break;
+                    case 2u: res.u32[(~addr & 0xCu) >> 2] = 0x00010203u; break;
+                    case 3u: res.u64[(~addr & 0x8u) >> 3] = 0x0001020304050607ull; break;
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
             case 0x253u: { // SUMB (sum bytes into halfwords)
                 const V128 a = state_.gpr[ra];
                 const V128 b = state_.gpr[rb];

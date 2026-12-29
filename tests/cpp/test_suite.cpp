@@ -2016,6 +2016,48 @@ static void test_phase21_prx_rel24_stub_patching_and_fpscr_rn() {
     }
 }
 
+static void test_phase22_spu_control_word_masks() {
+    auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return ((op11 & 0x7FFu) << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    SpuInterpreter spu;
+    auto& s = spu.State();
+
+    // Test ORX, XSWD, XSHW, XSBH
+    s.gpr[1].u32[0] = 0x00000080u;
+    s.gpr[1].u32[1] = 0x00008000u;
+    s.gpr[1].u32[2] = 0xFFFFFFFFu;
+    s.gpr[1].u32[3] = 0x00000001u;
+    // Test CB*/CH*/CW*/CD*
+    s.gpr[2].u32[0] = 0x00000003u;
+    s.gpr[3].u32[0] = 0x00000001u;
+
+    const uint32_t prog[] = {
+        spu_rr(0x1F0u, 0, 1, 10), // ORX  r10, r1
+        spu_rr(0x2A6u, 0, 1, 11), // XSWD r11, r1
+        spu_rr(0x2AEu, 0, 1, 12), // XSHW r12, r1
+        spu_rr(0x2B6u, 0, 1, 13), // XSBH r13, r1
+        spu_rr(0x1F4u, 2, 2, 14), // CBD  r14, 2(r2) -> addr=5 -> t = ~5 & 0xF = 10
+        spu_rr(0x1F5u, 0, 2, 15), // CHD  r15, 0(r2) -> addr=3 -> t = (~3 & 0xE)>>1 = 6
+        spu_rr(0x1F6u, 0, 2, 16), // CWD  r16, 0(r2) -> addr=3 -> t = (~3 & 0xC)>>2 = 3
+        spu_rr(0x1F7u, 0, 2, 17), // CDD  r17, 0(r2) -> addr=3 -> t = (~3 & 0x8)>>3 = 1
+        spu_rr(0x1D4u, 3, 2, 18), // CBX  r18, r2, r3 -> addr=4 -> t = ~4 & 0xF = 11
+    };
+    uint32_t pc = 0x00;
+    for (uint32_t insn : prog) { spu.WriteLsBe32(pc, insn); pc += 4; }
+    for (int i = 0; i < 9; ++i) CHECK(spu.Step(), "P22 SPU step succeeds");
+
+    CHECK(s.gpr[10].u32[0] == 0xFFFFFFFFu && s.gpr[10].u32[1] == 0u, "P22 SPU ORX");
+    CHECK(s.gpr[11].u64[0] == 0x0000000000000080ull && s.gpr[11].u64[1] == 0xFFFFFFFFFFFFFFFFull, "P22 SPU XSWD");
+    CHECK(s.gpr[12].u32[1] == 0xFFFF8000u && s.gpr[12].u32[3] == 1u, "P22 SPU XSHW");
+    CHECK(s.gpr[13].u16[0] == 0xFF80u && s.gpr[13].u16[6] == 1u, "P22 SPU XSBH");
+    CHECK(s.gpr[14].u8[10] == 0x03u, "P22 SPU CBD inserts byte mask at index 10");
+    CHECK(s.gpr[15].u16[6] == 0x0203u, "P22 SPU CHD inserts halfword mask at index 6");
+    CHECK(s.gpr[16].u32[3] == 0x00010203u, "P22 SPU CWD inserts word mask at index 3");
+    CHECK(s.gpr[17].u64[1] == 0x0001020304050607ull, "P22 SPU CDD inserts dword mask at index 1");
+    CHECK(s.gpr[18].u8[11] == 0x03u, "P22 SPU CBX inserts byte mask at index 11");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2049,6 +2091,7 @@ int main() {
     test_phase19_traps_and_string_ls();
     test_phase20_prx_cross_module_imports();
     test_phase21_prx_rel24_stub_patching_and_fpscr_rn();
+    test_phase22_spu_control_word_masks();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
