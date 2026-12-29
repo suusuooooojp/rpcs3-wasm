@@ -3845,6 +3845,22 @@ static void test_phase67_hle_fs_game_resc() {
     CHECK(reg.RegisteredCount() >= 29u, "P67 core HLE registry has >= 29 functions");
 }
 
+static void test_phase68_shader_tex_ops() {
+    using namespace rpcs3_wasm::rsx;
+    RsxShaderTranslator tr;
+    RsxShaderInsn sne{}; sne.op = RsxShaderOp::SNE; sne.num_src = 2; sne.dst_is_output = true;
+    RsxShaderInsn txl{}; txl.op = RsxShaderOp::TXL; txl.num_src = 1; txl.tex_unit = 0; txl.dst_is_output = true;
+    RsxShaderInsn txb{}; txb.op = RsxShaderOp::TXB; txb.num_src = 1; txb.tex_unit = 1; txb.dst_is_output = true;
+    txb.is_end = true;
+    auto res = tr.TranslateIR(RsxShaderStage::Fragment, {sne, txl, txb});
+    CHECK(res.success &&
+              res.wgsl.find("!= ") != std::string::npos &&
+              res.wgsl.find("textureSampleLevel") != std::string::npos &&
+              res.wgsl.find("textureSampleBias") != std::string::npos,
+          "P68 RsxShaderTranslator emits WGSL for SNE, TXL, TXB");
+    CHECK(res.used_textures.size() == 2u, "P68 TXL/TXB record used texture units");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3922,6 +3938,7 @@ int main() {
     test_phase65_vfs_savedata_roundtrip();
     test_phase66_prx_diagnostics();
     test_phase67_hle_fs_game_resc();
+    test_phase68_shader_tex_ops();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
