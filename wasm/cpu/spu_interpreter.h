@@ -36,9 +36,19 @@ inline constexpr uint32_t SPU_WrEventMask  = 1u;
 inline constexpr uint32_t SPU_WrEventAck   = 2u;
 inline constexpr uint32_t SPU_RdSigNotify1 = 3u;
 inline constexpr uint32_t SPU_RdSigNotify2 = 4u;
-inline constexpr uint32_t MFC_RdAtomicStat = 27u;
-inline constexpr uint32_t SPU_WrOutMbox    = 28u;
-inline constexpr uint32_t SPU_RdInMbox     = 29u;
+inline constexpr uint32_t SPU_WrDec          = 7u;
+inline constexpr uint32_t SPU_RdDec          = 8u;
+inline constexpr uint32_t SPU_RdEventMask    = 11u;
+inline constexpr uint32_t MFC_RdTagMask      = 12u;
+inline constexpr uint32_t SPU_RdMachStat     = 13u;
+inline constexpr uint32_t MFC_WrTagUpdate    = 23u;
+inline constexpr uint32_t MFC_RdTagStat      = 24u;
+inline constexpr uint32_t MFC_RdListStallStat = 25u;
+inline constexpr uint32_t MFC_WrListStallAck = 26u;
+inline constexpr uint32_t MFC_RdAtomicStat   = 27u;
+inline constexpr uint32_t SPU_WrOutMbox      = 28u;
+inline constexpr uint32_t SPU_RdInMbox       = 29u;
+inline constexpr uint32_t SPU_WrOutIntrMbox  = 30u;
 
 inline constexpr uint32_t kSpuInMboxDepth  = 4u;
 inline constexpr uint32_t kSpuOutMboxDepth = 1u;
@@ -75,17 +85,23 @@ struct SpuState {
     uint32_t mfc_tag = 0;
     uint32_t mfc_tag_mask = 0;
     uint32_t mfc_tag_status = 0;
+    uint32_t mfc_tag_update_mode = 0;
+    uint32_t mfc_list_stall_stat = 0;
     uint32_t mfc_atomic_status = 0;
     bool     mfc_atomic_status_pending = false;
     uint32_t event_status = 0;
     uint32_t event_mask = 0;
+    uint32_t decrementer = 0;
+    uint32_t mach_stat = 0;
 
-    // Mailboxes (Cell BE depths: 4 inbound, 1 outbound)
+    // Mailboxes (Cell BE depths: 4 inbound, 1 outbound, 1 outbound interrupt)
     uint32_t in_mbox[kSpuInMboxDepth] = {};
     uint32_t in_mbox_head = 0;
     uint32_t in_mbox_count = 0;
     uint32_t out_mbox = 0;
     uint32_t out_mbox_count = 0;
+    uint32_t out_intr_mbox = 0;
+    uint32_t out_intr_mbox_count = 0;
 
     // Signal notification channels
     uint32_t sig_notify1 = 0;

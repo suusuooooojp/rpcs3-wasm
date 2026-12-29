@@ -2746,6 +2746,63 @@ static void test_phase36_spu_op11_expansion() {
                 "SPU FI returns estimate operand");
 }
 
+static void test_phase37_spu_channels_mfc() {
+    auto enc_ch = [](uint32_t op11, uint32_t ch, uint32_t rt) -> uint32_t {
+        return (op11 << 21) | ((ch & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    SpuInterpreter spu;
+    auto run_one = [&](uint32_t insn, uint32_t pc = 0x100u) {
+        spu.WriteLsBe32(pc, insn);
+        spu.State().pc = pc;
+        spu.State().npc = pc + 4u;
+        spu.Step();
+    };
+
+    // SPU_WrDec (7) / SPU_RdDec (8)
+    spu.State().gpr[1].u32[0] = 0x12345678u;
+    run_one(enc_ch(0x10Du, SPU_WrDec, 1));
+    run_one(enc_ch(0x00Du, SPU_RdDec, 2));
+    CHECK(spu.State().gpr[2].u32[0] == 0x12345678u, "SPU DEC channel round-trip");
+
+    // SPU_WrEventMask (1) / SPU_RdEventMask (11)
+    spu.State().gpr[1].u32[0] = 0x00000511u;
+    run_one(enc_ch(0x10Du, 1u, 1));
+    run_one(enc_ch(0x00Du, SPU_RdEventMask, 2));
+    CHECK(spu.State().gpr[2].u32[0] == 0x00000511u, "SPU EventMask channel round-trip");
+
+    // MFC_WrTagMask (22) / MFC_RdTagMask (12) / masked MFC_RdTagStat (24)
+    spu.State().mfc_tag_status = 0b1010u;
+    spu.State().gpr[1].u32[0] = 0b0011u;
+    run_one(enc_ch(0x10Du, 22u, 1));
+    run_one(enc_ch(0x00Du, MFC_RdTagMask, 2));
+    CHECK(spu.State().gpr[2].u32[0] == 0b0011u, "MFC TagMask channel round-trip");
+    run_one(enc_ch(0x00Du, MFC_RdTagStat, 3));
+    CHECK(spu.State().gpr[3].u32[0] == 0b0010u, "MFC RdTagStat applies tag mask");
+
+    // MFC_WrTagUpdate (23)
+    spu.State().gpr[1].u32[0] = 2u;
+    run_one(enc_ch(0x10Du, MFC_WrTagUpdate, 1));
+    CHECK(spu.State().mfc_tag_update_mode == 2u, "MFC WrTagUpdate records mode");
+
+    // SPU_WrOutIntrMbox (30) & RCHCNT
+    run_one(enc_ch(0x00Fu, SPU_WrOutIntrMbox, 4));
+    CHECK(spu.State().gpr[4].u32[0] == 1u, "SPU OutIntrMbox RCHCNT initially 1 free slot");
+    spu.State().gpr[1].u32[0] = 0xCAFEBABEu;
+    run_one(enc_ch(0x10Du, SPU_WrOutIntrMbox, 1));
+    CHECK(spu.State().out_intr_mbox == 0xCAFEBABEu && spu.State().out_intr_mbox_count == 1u,
+          "SPU WrOutIntrMbox stores value");
+    run_one(enc_ch(0x00Fu, SPU_WrOutIntrMbox, 4));
+    CHECK(spu.State().gpr[4].u32[0] == 0u, "SPU OutIntrMbox RCHCNT 0 after write");
+
+    // MFC_RdListStallStat (25) / MFC_WrListStallAck (26)
+    spu.State().mfc_list_stall_stat = 0b101u;
+    run_one(enc_ch(0x00Du, MFC_RdListStallStat, 5));
+    CHECK(spu.State().gpr[5].u32[0] == 0b101u, "MFC RdListStallStat reads stall bits");
+    spu.State().gpr[1].u32[0] = 0b001u;
+    run_one(enc_ch(0x10Du, MFC_WrListStallAck, 1));
+    CHECK(spu.State().mfc_list_stall_stat == 0b100u, "MFC WrListStallAck clears acknowledged bit");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2793,6 +2850,7 @@ int main() {
     test_phase34_vmx_logic_sel_and_pack_shift();
     test_phase35_vmx_fp_round_convert();
     test_phase36_spu_op11_expansion();
+    test_phase37_spu_channels_mfc();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

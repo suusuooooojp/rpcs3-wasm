@@ -1258,13 +1258,20 @@ bool SpuInterpreter::Step() {
             case 0x00Fu: { // RCHCNT
                 uint32_t cnt = 0;
                 switch (ra) {
-                    case 0u:  cnt = state_.event_status ? 1u : 0u; break;
+                    case 0u:  cnt = (state_.event_status & state_.event_mask) ? 1u : (state_.event_status ? 1u : 0u); break;
                     case 3u:  cnt = state_.sig_notify1_pending ? 1u : 0u; break;
                     case 4u:  cnt = state_.sig_notify2_pending ? 1u : 0u; break;
+                    case 8u:  cnt = 1u; break; // SPU_RdDec
+                    case 11u: cnt = 1u; break; // SPU_RdEventMask
+                    case 12u: cnt = 1u; break; // MFC_RdTagMask
+                    case 13u: cnt = 1u; break; // SPU_RdMachStat
+                    case 23u: cnt = 1u; break; // MFC_WrTagUpdate
                     case 24u: cnt = state_.mfc_tag_status ? 1u : 0u; break;
+                    case 25u: cnt = state_.mfc_list_stall_stat ? 1u : 0u; break;
                     case 27u: cnt = state_.mfc_atomic_status_pending ? 1u : 0u; break;
                     case 28u: cnt = (state_.out_mbox_count < kSpuOutMboxDepth) ? 1u : 0u; break; // free slots
                     case 29u: cnt = state_.in_mbox_count; break;
+                    case 30u: cnt = (state_.out_intr_mbox_count < 1u) ? 1u : 0u; break;
                     default:  cnt = 0; break;
                 }
                 state_.gpr[rt] = V128{};
@@ -1285,7 +1292,14 @@ bool SpuInterpreter::Step() {
                         state_.sig_notify2 = 0;
                         state_.sig_notify2_pending = false;
                         break;
-                    case 24u: val = state_.mfc_tag_status; break;
+                    case 8u:  val = state_.decrementer; break; // SPU_RdDec
+                    case 11u: val = state_.event_mask; break;  // SPU_RdEventMask
+                    case 12u: val = state_.mfc_tag_mask; break; // MFC_RdTagMask
+                    case 13u: val = state_.mach_stat; break;   // SPU_RdMachStat
+                    case 24u:
+                        val = state_.mfc_tag_mask ? (state_.mfc_tag_status & state_.mfc_tag_mask) : state_.mfc_tag_status;
+                        break;
+                    case 25u: val = state_.mfc_list_stall_stat; break;
                     case 27u:
                         val = state_.mfc_atomic_status;
                         state_.mfc_atomic_status_pending = false;
@@ -1308,6 +1322,7 @@ bool SpuInterpreter::Step() {
                 switch (ra) {
                     case 1u:  state_.event_mask = val; break;
                     case 2u:  state_.event_status &= ~val; break; // SPU_WrEventAck
+                    case 7u:  state_.decrementer = val; break;    // SPU_WrDec
                     case 16u: state_.mfc_lsa = val; break;
                     case 17u: state_.mfc_ea_high = val; break;
                     case 18u: state_.mfc_ea_low = val; break;
@@ -1319,9 +1334,15 @@ bool SpuInterpreter::Step() {
                         break;
                     }
                     case 22u: state_.mfc_tag_mask = val; break;
+                    case 23u: state_.mfc_tag_update_mode = val & 3u; break; // MFC_WrTagUpdate
+                    case 26u: state_.mfc_list_stall_stat &= ~val; break;    // MFC_WrListStallAck
                     case 28u: // SPU_WrOutMbox
                         state_.out_mbox = val;
                         state_.out_mbox_count = 1u;
+                        break;
+                    case 30u: // SPU_WrOutIntrMbox
+                        state_.out_intr_mbox = val;
+                        state_.out_intr_mbox_count = 1u;
                         break;
                     default: break;
                 }
