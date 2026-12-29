@@ -26,6 +26,7 @@ constexpr uint32_t R_PPC64_ADDR32    = 1u;
 constexpr uint32_t R_PPC64_ADDR16_LO = 4u;
 constexpr uint32_t R_PPC64_ADDR16_HI = 5u;
 constexpr uint32_t R_PPC64_ADDR16_HA = 6u;
+constexpr uint32_t R_PPC64_REL24     = 10u;
 constexpr uint32_t R_PPC64_REL32     = 26u;
 constexpr uint32_t R_PPC64_ADDR64    = 38u;
 constexpr uint32_t R_PPC64_RELATIVE  = 22u;
@@ -173,6 +174,9 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
             }
         }
 
+        std::vector<std::string> sym_names;
+        std::vector<bool> sym_is_undef;
+
         for (uint16_t i = 0; i < e_shnum; ++i) {
             const uint8_t* sh = data + e_shoff + static_cast<size_t>(i) * e_shentsize;
             PrxSectionInfo sec;
@@ -185,6 +189,15 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
             sec.size = read_be64(sh + 32);
             sec.align = read_be64(sh + 48);
             mod.sections.push_back(sec);
+
+            if (e_phnum == 0 && sec.type == 1u /* SHT_PROGBITS */ && (sec.flags & 0x2u /* SHF_ALLOC */) && sec.size > 0) {
+                const uint64_t dst = static_cast<uint64_t>(load_base) + sec.addr;
+                if (sec.offset + sec.size <= size && dst + sec.size <= mem_size) {
+                    std::memcpy(mem + dst, data + sec.offset, static_cast<size_t>(sec.size));
+                    const uint64_t end_off = sec.addr + sec.size;
+                    if (end_off > mod.mapped_size) mod.mapped_size = static_cast<uint32_t>(end_off);
+                }
+            }
 
             if (sec.type == SHT_SYMTAB && sec.offset + sec.size <= size) {
                 const uint32_t str_idx = read_be32(sh + 40); // sh_link
@@ -204,11 +217,12 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
                     const uint32_t st_name = read_be32(sym + 0);
                     const uint8_t st_info = sym[4];
                     const uint16_t st_shndx = read_be16(sym + 6);
-                    if (st_name == 0) continue;
-                    const std::string sname = read_strtab(sym_str, sym_str_sz, st_name);
-                    if (sname.empty()) continue;
                     const uint8_t bind = st_info >> 4;
                     const uint64_t st_value = read_be64(sym + 8);
+                    const std::string sname = (st_name == 0) ? std::string() : read_strtab(sym_str, sym_str_sz, st_name);
+                    sym_names.push_back(sname);
+                    sym_is_undef.push_back(st_shndx == 0 && bind != 0 && !sname.empty());
+                    if (sname.empty()) continue;
                     if (st_shndx == 0 && bind != 0) {
                         mod.unresolved_symbols.push_back(sname);
                     } else if (bind == 1 || bind == 2) {
@@ -236,8 +250,19 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
                 const uint64_t r_info = read_be64(rela + 8);
                 const int64_t r_addend = static_cast<int64_t>(read_be64(rela + 16));
                 const uint32_t r_type = static_cast<uint32_t>(r_info & 0xFFFFFFFFULL);
+                const uint32_t r_sym = static_cast<uint32_t>(r_info >> 32);
                 const uint64_t patch_addr = static_cast<uint64_t>(load_base) + r_offset;
                 if (patch_addr >= mem_size) continue;
+
+                if (r_sym < sym_is_undef.size() && sym_is_undef[r_sym]) {
+                    PrxPendingReloc pr;
+                    pr.symbol = sym_names[r_sym];
+                    pr.patch_addr = static_cast<uint32_t>(patch_addr);
+                    pr.r_type = r_type;
+                    pr.r_addend = r_addend;
+                    mod.pending_relocs.push_back(std::move(pr));
+                    continue;
+                }
 
                 switch (r_type) {
                     case R_PPC64_RELATIVE:
@@ -289,6 +314,21 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
                         }
                         break;
                     }
+                    case R_PPC64_REL24: {
+                        if (patch_addr + 4 <= mem_size) {
+                            const int64_t target = static_cast<int64_t>(load_base) + r_addend;
+                            const int64_t disp = target - static_cast<int64_t>(patch_addr);
+                            if ((disp & 3LL) == 0 && disp >= -0x02000000LL && disp <= 0x01FFFFFCLL) {
+                                const uint32_t orig = read_be32(mem + patch_addr);
+                                const uint32_t patched = (orig & 0xFC000003u) | (static_cast<uint32_t>(disp) & 0x03FFFFFCu);
+                                write_be32(mem + patch_addr, patched);
+                                mod.relocs.applied++;
+                            } else {
+                                mod.relocs.unsupported++;
+                            }
+                        }
+                        break;
+                    }
                     default: {
                         mod.relocs.unsupported++;
                         if (std::find(mod.relocs.unsupported_types.begin(),
@@ -302,7 +342,7 @@ PrxLoadResult PrxLoader::LoadModule(uint8_t* mem, uint32_t mem_size, uint32_t lo
         }
     }
 
-    mod.mapped_size = max_end;
+    if (max_end > mod.mapped_size) mod.mapped_size = max_end;
     mod.handle = next_handle_++;
     mod.loaded = true;
     mod.state = PrxModuleState::Loaded;
@@ -473,7 +513,7 @@ bool PrxLoader::ResolveExportGlobal(const std::string& symbol_name, uint32_t& ou
     return false;
 }
 
-size_t PrxLoader::ResolveImportsAcrossModules(uint32_t handle) {
+size_t PrxLoader::ResolveImportsAcrossModules(uint32_t handle, uint8_t* mem, uint32_t mem_size) {
     auto it = modules_.find(handle);
     if (it == modules_.end()) return 0;
     PrxModule& mod = it->second;
@@ -489,6 +529,63 @@ size_t PrxLoader::ResolveImportsAcrossModules(uint32_t handle) {
         }
     }
     mod.unresolved_symbols.swap(remaining);
+
+    if (mem && mem_size > 0 && !mod.pending_relocs.empty()) {
+        std::vector<PrxPendingReloc> still_pending;
+        for (const auto& pr : mod.pending_relocs) {
+            auto rit = mod.resolved_imports.find(pr.symbol);
+            if (rit == mod.resolved_imports.end()) {
+                still_pending.push_back(pr);
+                continue;
+            }
+            const int64_t target = static_cast<int64_t>(rit->second) + pr.r_addend;
+            bool patched = false;
+            switch (pr.r_type) {
+                case R_PPC64_REL24: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 4 <= mem_size) {
+                        const int64_t delta = target - static_cast<int64_t>(pr.patch_addr);
+                        if ((delta & 3) == 0 && delta >= -0x02000000LL && delta <= 0x01FFFFFCLL) {
+                            const uint32_t orig = read_be32(mem + pr.patch_addr);
+                            const uint32_t next = (orig & 0xFC000003u) | (static_cast<uint32_t>(delta) & 0x03FFFFFCu);
+                            write_be32(mem + pr.patch_addr, next);
+                            patched = true;
+                        }
+                    }
+                    break;
+                }
+                case R_PPC64_ADDR64: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 8 <= mem_size) {
+                        write_be64(mem + pr.patch_addr, static_cast<uint64_t>(target));
+                        patched = true;
+                    }
+                    break;
+                }
+                case R_PPC64_ADDR32: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 4 <= mem_size) {
+                        write_be32(mem + pr.patch_addr, static_cast<uint32_t>(target));
+                        patched = true;
+                    }
+                    break;
+                }
+                case R_PPC64_REL32: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 4 <= mem_size) {
+                        write_be32(mem + pr.patch_addr, static_cast<uint32_t>(target - static_cast<int64_t>(pr.patch_addr)));
+                        patched = true;
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+            if (patched) {
+                mod.relocs.applied++;
+            } else {
+                still_pending.push_back(pr);
+            }
+        }
+        mod.pending_relocs.swap(still_pending);
+    }
+
     return resolved_count;
 }
 

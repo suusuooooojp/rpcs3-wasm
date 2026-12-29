@@ -2,6 +2,7 @@
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
 
+#include <cfenv>
 #include <cmath>
 #include <cstring>
 
@@ -1114,6 +1115,14 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
                 if (fm & (1u << i)) mask |= (0xFu << (i * 4));
             }
             state_.fpscr = (state_.fpscr & ~mask) | (static_cast<uint32_t>(bits) & mask);
+            if (fm & 0x1u) {
+                switch (state_.fpscr & 0x3u) {
+                    case 0u: std::fesetround(FE_TONEAREST);  break;
+                    case 1u: std::fesetround(FE_TOWARDZERO); break;
+                    case 2u: std::fesetround(FE_UPWARD);     break;
+                    case 3u: std::fesetround(FE_DOWNWARD);   break;
+                }
+            }
             return true;
         }
         case 814u: { // FCTID

@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cfenv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1849,6 +1850,172 @@ static void test_phase20_prx_cross_module_imports() {
           "P20 app.prx missing_sym remains honestly unresolved");
 }
 
+static void test_phase21_prx_rel24_stub_patching_and_fpscr_rn() {
+    auto be16 = [](std::vector<uint8_t>& v, size_t off, uint16_t x) {
+        v[off] = static_cast<uint8_t>(x >> 8);
+        v[off + 1] = static_cast<uint8_t>(x & 0xFF);
+    };
+    auto be32 = [](std::vector<uint8_t>& v, size_t off, uint32_t x) {
+        v[off] = static_cast<uint8_t>(x >> 24);
+        v[off + 1] = static_cast<uint8_t>((x >> 16) & 0xFF);
+        v[off + 2] = static_cast<uint8_t>((x >> 8) & 0xFF);
+        v[off + 3] = static_cast<uint8_t>(x & 0xFF);
+    };
+    auto be64 = [](std::vector<uint8_t>& v, size_t off, uint64_t x) {
+        for (int i = 0; i < 8; ++i) v[off + i] = static_cast<uint8_t>((x >> (56 - i * 8)) & 0xFF);
+    };
+
+    auto build_prx_code = [&](const std::vector<uint32_t>& code,
+                              const std::vector<std::tuple<std::string, uint16_t, uint64_t>>& syms,
+                              const std::vector<std::tuple<uint64_t, uint32_t, uint32_t, int64_t>>& relas) -> std::vector<uint8_t> {
+        std::vector<uint8_t> strtab(1, 0);
+        std::vector<uint32_t> name_offs;
+        for (const auto& [name, shndx, val] : syms) {
+            (void)shndx; (void)val;
+            name_offs.push_back(static_cast<uint32_t>(strtab.size()));
+            strtab.insert(strtab.end(), name.begin(), name.end());
+            strtab.push_back(0);
+        }
+        const size_t ph_off = 64;
+        const size_t text_off = 128; // after ELF64 header (64) + 1 PT_LOAD phdr (56, padded to 64)
+        const size_t text_sz = code.size() * 4;
+        const size_t str_off = text_off + text_sz;
+        const size_t sym_off = str_off + strtab.size();
+        const size_t sym_sz = (1 + syms.size()) * 24;
+        const size_t rela_off = sym_off + sym_sz;
+        const size_t rela_sz = relas.size() * 24;
+        const size_t num_sh = relas.empty() ? 4u : 5u;
+        const size_t sh_off = rela_off + rela_sz;
+        std::vector<uint8_t> elf(sh_off + num_sh * 64, 0);
+
+        elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+        elf[4] = 2; elf[5] = 2; elf[6] = 1;
+        be16(elf, 16, 0xFFA4u); // ET_SCE_PPURELOCATABLEEXEC
+        be16(elf, 18, 21u);     // EM_PPC64
+        be32(elf, 20, 1u);
+        be64(elf, 32, ph_off);  // e_phoff
+        be64(elf, 40, sh_off);  // e_shoff
+        be16(elf, 52, 64u);     // e_ehsize
+        be16(elf, 54, 56u);     // e_phentsize
+        be16(elf, 56, 1u);      // e_phnum
+        be16(elf, 58, 64u);     // e_shentsize
+        be16(elf, 60, static_cast<uint16_t>(num_sh));
+        be16(elf, 62, 0u);
+
+        // PT_LOAD (type=1, flags=PF_R|PF_X=5) mapping .text at offset 0 of load_base
+        be32(elf, ph_off + 0, 1u);
+        be32(elf, ph_off + 4, 5u);
+        be64(elf, ph_off + 8, text_off);
+        be64(elf, ph_off + 16, 0u);
+        be64(elf, ph_off + 24, 0u);
+        be64(elf, ph_off + 32, text_sz);
+        be64(elf, ph_off + 40, text_sz);
+        be64(elf, ph_off + 48, 0x10u);
+
+        for (size_t i = 0; i < code.size(); ++i) be32(elf, text_off + i * 4, code[i]);
+        std::copy(strtab.begin(), strtab.end(), elf.begin() + static_cast<ptrdiff_t>(str_off));
+
+        for (size_t i = 0; i < syms.size(); ++i) {
+            const auto& [name, shndx, val] = syms[i];
+            (void)name;
+            const size_t e = sym_off + (1 + i) * 24;
+            be32(elf, e + 0, name_offs[i]);
+            elf[e + 4] = static_cast<uint8_t>((1u << 4) | 2u); // STB_GLOBAL | STT_FUNC
+            be16(elf, e + 6, shndx);
+            be64(elf, e + 8, val);
+        }
+        for (size_t i = 0; i < relas.size(); ++i) {
+            const auto& [r_off, r_sym, r_type, r_addend] = relas[i];
+            const size_t e = rela_off + i * 24;
+            be64(elf, e + 0, r_off);
+            be64(elf, e + 8, (static_cast<uint64_t>(r_sym) << 32) | r_type);
+            be64(elf, e + 16, static_cast<uint64_t>(r_addend));
+        }
+
+        // sh1: .text
+        be32(elf, sh_off + 64 + 4, 1u);
+        be64(elf, sh_off + 64 + 8, 6u);
+        be64(elf, sh_off + 64 + 24, text_off);
+        be64(elf, sh_off + 64 + 32, text_sz);
+        // sh2: .strtab
+        be32(elf, sh_off + 128 + 4, 3u);
+        be64(elf, sh_off + 128 + 24, str_off);
+        be64(elf, sh_off + 128 + 32, strtab.size());
+        // sh3: .symtab
+        be32(elf, sh_off + 192 + 4, 2u);
+        be64(elf, sh_off + 192 + 24, sym_off);
+        be64(elf, sh_off + 192 + 32, sym_sz);
+        be32(elf, sh_off + 192 + 40, 2u);
+        // sh4: .rela.text
+        if (!relas.empty()) {
+            be32(elf, sh_off + 256 + 4, 4u);
+            be64(elf, sh_off + 256 + 24, rela_off);
+            be64(elf, sh_off + 256 + 32, rela_sz);
+            be32(elf, sh_off + 256 + 40, 3u);
+        }
+        return elf;
+    };
+
+    // 1. Live cross-PRX R_PPC64_REL24 branch patching + real guest PPU execution
+    {
+        PpuInterpreter ppu(64u * 1024u);
+        uint8_t* mem = ppu.MemoryData();
+        const uint32_t mem_sz = static_cast<uint32_t>(ppu.MemorySize());
+        PrxLoader loader;
+
+        // libmath.prx: add_42(r3) { return r3 + 42; }
+        auto libmath = build_prx_code(
+            {0x3863002Au, 0x4E800020u}, // addi r3, r3, 42; blr
+            {{"add_42", 1u, 0u}},
+            {});
+        // app.prx: module_start(r3) { return add_42(r3); } (via R_PPC64_REL24 tail-call b)
+        auto app = build_prx_code(
+            {0x48000000u, 0x4E800020u}, // b <patched>; blr
+            {{"module_start", 1u, 0u}, {"add_42", 0u, 0u}}, // sym 1=module_start, sym 2=add_42
+            {{0u, 2u, 10u /* R_PPC64_REL24 */, 0}});
+
+        auto ra = loader.LoadModule(mem, mem_sz, 0x1000u, libmath.data(), libmath.size(), "libmath.prx");
+        auto rb = loader.LoadModule(mem, mem_sz, 0x2000u, app.data(), app.size(), "app.prx");
+        CHECK(ra.success && rb.success, "P21 loaded libmath.prx and app.prx");
+        CHECK(loader.GetModule(rb.handle)->pending_relocs.size() == 1, "P21 queued 1 pending R_PPC64_REL24 reloc");
+
+        const size_t n = loader.ResolveImportsAcrossModules(rb.handle, mem, mem_sz);
+        CHECK(n == 1 && loader.GetModule(rb.handle)->pending_relocs.empty(),
+              "P21 ResolveImportsAcrossModules patched pending R_PPC64_REL24 reloc");
+
+        uint64_t ret = 0;
+        std::string err;
+        const bool ok = loader.ExecuteModuleEntry(ppu, rb.handle, loader.GetModule(rb.handle)->init_entry, 100ULL, 0ULL, ret, err);
+        if (!(ok && ret == 142ULL)) {
+            uint32_t w0 = 0, t0 = 0;
+            ppu.ReadBe32(0x2000u, w0);
+            ppu.ReadBe32(0x1000u, t0);
+            std::printf("P21 diag: ok=%d ret=%llu err='%s' init=0x%x word0=0x%08x target0=0x%08x\n",
+                        ok, (unsigned long long)ret, err.c_str(),
+                        loader.GetModule(rb.handle)->init_entry, w0, t0);
+        }
+        CHECK(ok && ret == 142ULL, "P21 live app.prx:module_start(100) -> b libmath.prx:add_42 -> 142");
+    }
+
+    // 2. PPU MTFSF FPSCR[RN] rounding mode field tracking (note: WASM hardware only exposes FE_TONEAREST)
+    {
+        PpuInterpreter ppu(64u * 1024u);
+        auto& s = ppu.State();
+        // MTFSF fm=0xFF, frB=f1 => (63<<26) | (0xFF<<17) | (1<<11) | (711<<1)
+        const uint32_t mtfsf = (63u << 26) | (0xFFu << 17) | (1u << 11) | (711u << 1);
+        auto set_rn = [&](uint32_t rn) {
+            uint64_t bits = rn;
+            std::memcpy(&s.fpr[1], &bits, sizeof(bits));
+            ppu.WriteBe32(static_cast<uint32_t>(s.cia), mtfsf);
+            return ppu.Step();
+        };
+        CHECK(set_rn(1u) && (s.fpscr & 3u) == 1u, "P21 MTFSF RN=1 updates FPSCR[RN]");
+        CHECK(set_rn(2u) && (s.fpscr & 3u) == 2u, "P21 MTFSF RN=2 updates FPSCR[RN]");
+        CHECK(set_rn(3u) && (s.fpscr & 3u) == 3u, "P21 MTFSF RN=3 updates FPSCR[RN]");
+        CHECK(set_rn(0u) && (s.fpscr & 3u) == 0u, "P21 MTFSF RN=0 restores FPSCR[RN]");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -1881,6 +2048,7 @@ int main() {
     test_phase18_ppu_oe_overflow();
     test_phase19_traps_and_string_ls();
     test_phase20_prx_cross_module_imports();
+    test_phase21_prx_rel24_stub_patching_and_fpscr_rn();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

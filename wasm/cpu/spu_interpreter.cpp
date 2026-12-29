@@ -799,6 +799,32 @@ bool SpuInterpreter::Step() {
                 state_.gpr[rt] = res;
                 break;
             }
+            case 0x1F0u: { // ORX (or across words)
+                const uint32_t ored = state_.gpr[ra].u32[0] | state_.gpr[ra].u32[1] |
+                                      state_.gpr[ra].u32[2] | state_.gpr[ra].u32[3];
+                state_.gpr[rt] = V128{};
+                state_.gpr[rt].u32[0] = ored;
+                break;
+            }
+            case 0x2A6u: { // XSWD (extend sign word to doubleword)
+                const int64_t lo = static_cast<int64_t>(static_cast<int32_t>(state_.gpr[ra].u32[0]));
+                const int64_t hi = static_cast<int64_t>(static_cast<int32_t>(state_.gpr[ra].u32[2]));
+                state_.gpr[rt].u64[0] = static_cast<uint64_t>(lo);
+                state_.gpr[rt].u64[1] = static_cast<uint64_t>(hi);
+                break;
+            }
+            case 0x2AEu: { // XSHW (extend sign halfword to word)
+                for (int i = 0; i < 4; ++i) {
+                    state_.gpr[rt].u32[i] = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(state_.gpr[ra].u32[i] & 0xFFFFu)));
+                }
+                break;
+            }
+            case 0x2B6u: { // XSBH (extend sign byte to halfword)
+                for (int i = 0; i < 8; ++i) {
+                    state_.gpr[rt].u16[i] = static_cast<uint16_t>(static_cast<int16_t>(static_cast<int8_t>(state_.gpr[ra].u16[i] & 0xFFu)));
+                }
+                break;
+            }
             case 0x253u: { // SUMB (sum bytes into halfwords)
                 const V128 a = state_.gpr[ra];
                 const V128 b = state_.gpr[rb];

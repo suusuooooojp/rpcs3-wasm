@@ -1,6 +1,19 @@
 # Changelog
 
-## [0.20.0-wasm] — 2026-12-29
+## [0.21.0-wasm] — 2026-12-29
+### Added
+- **PRX `R_PPC64_REL24` / Import Stub Patching & Live Cross-Module Execution (`wasm/loader/prx_loader.{h,cpp}`)**:
+  - Added `PrxPendingReloc` and `PrxModule::pending_relocs` tracking undefined-symbol `SHT_RELA` entries during load.
+  - Added `R_PPC64_REL24` (`10`) and extended `ResolveImportsAcrossModules(handle, mem, mem_size)` to patch `R_PPC64_REL24` (preserving opcode & `AA`/`LK` bits with 24-bit signed range & 4-byte alignment checks), `R_PPC64_ADDR64`, `R_PPC64_ADDR32`, and `R_PPC64_REL32` directly into guest memory.
+- **PPU `MTFSF` `FPSCR[RN]` Tracking (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Included `<cfenv>` and wired `std::fesetround()` from `state_.fpscr & 3u` inside `MTFSF` (`711`). *Note: WebAssembly hardware exposes only `FE_TONEAREST`, so rounding mode bits are faithfully tracked in `state_.fpscr`.*
+- **SPU Sign-Extend & Or-Across (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Added `ORX` (`0x1F0`), `XSWD` (`0x2A6`), `XSHW` (`0x2AE`), and `XSBH` (`0x2B6`).
+- **Tests (`tests/cpp/test_suite.cpp`)**:
+  - Added `test_phase21_prx_rel24_stub_patching_and_fpscr_rn()` proving live cross-PRX PPC64 execution: `app.prx:module_start(100)` → patched `R_PPC64_REL24` `b` → `libmath.prx:add_42(100)` → returns **`142`**.
+  - Expanded to **373 ST / 380 PT C++ assertions**, **51 JS assertions**, and **12 Chrome CDP E2E assertions**.
+
+## [0.20.0-wasm] — 2026-12-29 (`7afa5ef`)
 ### Added
 - **PRX Multi-Module Cross-Import Resolution (`wasm/loader/prx_loader.{h,cpp}`)**:
   - Added `resolved_imports` map to `PrxModule`.

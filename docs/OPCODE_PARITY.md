@@ -1,10 +1,10 @@
 # PPU / SPU Opcode Parity Matrix
 
 Pinned upstream RPCS3 commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`  
-Generated at: `0.19.0-wasm` (base `e94952d`)
+Generated at: `0.21.0-wasm` (base `7afa5ef`)
 
-- **PPU**: `wasm/cpu/ppu_interpreter.cpp` (**1,517 LOC**) vs upstream `rpcs3/Emu/Cell/PPUInterpreter.cpp` (**7,915 LOC**)
-- **SPU**: `wasm/cpu/spu_interpreter.cpp` (**971 LOC**) vs upstream `rpcs3/Emu/Cell/SPUInterpreter.cpp` (**3,363 LOC**)
+- **PPU**: `wasm/cpu/ppu_interpreter.cpp` (**1,526 LOC**) vs upstream `rpcs3/Emu/Cell/PPUInterpreter.cpp` (**7,915 LOC**)
+- **SPU**: `wasm/cpu/spu_interpreter.cpp` (**997 LOC**) vs upstream `rpcs3/Emu/Cell/SPUInterpreter.cpp` (**3,363 LOC**)
 
 Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` / `SpuStopReason::UnimplementedOpcode` and are **never** silently replaced with NOPs.
 
@@ -13,7 +13,7 @@ Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` 
 | Category | Implemented (WASM) | Upstream Reference (`PPUInterpreter.cpp`) | Unit Tested | Native Parity Verified | Boundary Values Tested | Notes / Remaining Gaps |
 | --- | --- | --- | --- | --- | --- | --- |
 | Integer ALU | `ADDI`/`ADDIS`/`ADD`/`ADDO`/`ADDC`/`ADDCO`/`ADDE`/`SUBF`/`SUBFO`/`SUBFC`/`SUBFCO`/`SUBFIC`/`NEG`/`NEGO`/`MULLI`/`MULLW`/`MULLWO`/`MULHW`/`MULHWU`/`MULHD`/`MULHDU`/`MULLD`/`MULLDO`/`DIVW`/`DIVWO`/`DIVWU`/`DIVWUO`/`DIVD`/`DIVDO`/`DIVDU`/`DIVDUO`, `AND`/`OR`/`XOR`/`NAND`/`NOR`/`EQV`/`ANDC`/`ORC`, `SLW`/`SRW`/`SRAW`/`SLD`/`SRD`/`SRAD`, `RLWINM`/`RLWIMI`/`RLWNM`/`RLDICL`/`RLDICR`/`RLDIC`/`RLDIMI`, `EXTSB`/`EXTSH`/`EXTSW`, `CNTLZW`/`CNTLZD`/`POPCNTB`/`CMPB`, `CMP`/`CMPL`/`CMPI`/`CMPLI` | Integer arithmetic, logical, rotate, compare handlers | Yes | No | Yes | `OE=1` `XER[OV|SO]` verified across `ADD`/`ADDC`/`SUBF`/`SUBFC`/`NEG`/`MULLW`/`MULLD`/`DIV*` in P17/P18. |
-| Floating Point | `FADD`/`FSUB`/`FMUL`/`FDIV`/`FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`/`FABS`/`FNABS`/`FNEG`/`FMR`/`FRSP`/`FCTIW`/`FCTIWZ`/`FCTID`/`FCTIDZ`/`FCFID`/`FCMPU`/`FCMPO`/`FRES`/`FRE`/`FRSQRTE`/`MFFS`/`MTFSF` | IEEE-754 scalar FPU handlers | Yes | No | Partial | NaN/`+Inf`/`-Inf`/`-0.0` verified in P15; denormal & `FPSCR[RN]` rounding-mode edge cases pending. |
+| Floating Point | `FADD`/`FSUB`/`FMUL`/`FDIV`/`FMADD`/`FMSUB`/`FNMADD`/`FNMSUB`/`FABS`/`FNABS`/`FNEG`/`FMR`/`FRSP`/`FCTIW`/`FCTIWZ`/`FCTID`/`FCTIDZ`/`FCFID`/`FCMPU`/`FCMPO`/`FRES`/`FRE`/`FRSQRTE`/`MFFS`/`MTFSF` | IEEE-754 scalar FPU handlers | Yes | No | Partial | `FPSCR[RN]` tracked + `std::fesetround()` called (P21); WASM hardware exposes only `FE_TONEAREST`. |
 | Branch & CR | `B`/`BL`/`BA`/`BLA`/`BC`/`BCL`/`BCLR`/`BCCTR`, `CRAND`/`CRANDC`/`CROR`/`CRORC`/`CRXOR`/`CRNAND`/`CRNOR`/`CREQV`, `MCRF`/`MFCR`/`MTCRF` | Branch / CR handlers | Yes | No | Yes | Core PC-relative & link-register control flow verified. |
 | Load / Store | `LBZ`/`LHZ`/`LHA`/`LWZ`/`LD`, `STB`/`STH`/`STW`/`STD`, `LMW`/`STMW`, `LSWI`/`STSWI`, indexed & update forms, byte-reverse (`LHBRX`/`LWBRX`/`STHBRX`/`STWBRX`), `LFS`/`LFD`/`STFS`/`STFD`, `LWARX`/`LDARX`/`STWCX.`/`STDCX.` | Memory access & atomic reservation handlers | Yes | No | Yes | `LMW`/`STMW` (P16) and `LSWI`/`STSWI` (P19) verified. |
 | Vector (VMX / Altivec) | Core SIMD128 vector add/sub/mul/logical/permute/splat subset | VMX handlers | Yes | No | Partial | Full Altivec opcode matrix & VSCR saturation flag parity pending. |
@@ -24,7 +24,7 @@ Unimplemented opcodes explicitly halt with `PpuTrapReason::UnimplementedOpcode` 
 
 | Category | Implemented (WASM) | Upstream Reference (`SPUInterpreter.cpp`) | Unit Tested | Native Parity Verified | Boundary Values Tested | Notes / Remaining Gaps |
 | --- | --- | --- | --- | --- | --- | --- |
-| Integer | `AI`/`SFI`/`A`/`SF`/`AH`/`SFH`/`CG`/`ADDX`/`BG`/`SFX`/`MPY`/`MPYI`/`MPYU`/`MPYH`/`MPYHH`/`SUMB`/`ABSDB`/`AVGB`/`CNTB`/`CLZ`, `CEQ`/`CEQB`/`CEQI`/`CGT`/`CGTB`/`CGTI`/`CLGT`/`CLGTB`/`CLGTI`, `AND`/`ANDC`/`OR`/`ORC`/`XOR`/`EQV`/`NAND`/`NOR`, `IL`/`ILA`/`ILHU`/`IOHL` | SPU integer ALU handlers | Yes | No | Yes | `CG`/`ADDX`/`BG`/`SFX` carry/borrow verified in P16. |
+| Integer | `AI`/`SFI`/`A`/`SF`/`AH`/`SFH`/`CG`/`ADDX`/`BG`/`SFX`/`MPY`/`MPYI`/`MPYU`/`MPYH`/`MPYHH`/`SUMB`/`ABSDB`/`AVGB`/`CNTB`/`CLZ`/`ORX`/`XSWD`/`XSHW`/`XSBH`, `CEQ`/`CEQB`/`CEQI`/`CGT`/`CGTB`/`CGTI`/`CLGT`/`CLGTB`/`CLGTI`, `AND`/`ANDC`/`OR`/`ORC`/`XOR`/`EQV`/`NAND`/`NOR`, `IL`/`ILA`/`ILHU`/`IOHL` | SPU integer ALU handlers | Yes | No | Yes | `ORX`/`XSWD`/`XSHW`/`XSBH` added in P21; `CG`/`ADDX`/`BG`/`SFX` verified in P16. |
 | Floating Point | `FA`/`FS`/`FM`/`FMA`/`FNMS`/`FMS`/`FREST`/`FRSQEST`/`FCGT`/`FESD`/`FRDS` | SPU SIMD float handlers | Yes | No | Partial | NaN/`+Inf`/`-Inf` verified in P15; extended-range SPU rounding parity pending. |
 | Vector / Shuffle | `SELB`/`SHUFB`, `GBB`/`GBH`/`FSM`/`FSMH`/`FSMB`, `SHLQBY`/`SHLQBYI`/`SHLQBYBI`/`SHLQBI`/`SHLQBII`/`ROTQBY`/`ROTQBYI`/`ROTQBYBI`/`ROTQBI`/`ROTQBII`/`ROTQMBY`/`ROTQMBYBI`/`ROTQMBII` | SPU quadword permute & shift handlers | Yes | No | Yes | Verified in P14/P15/P17 with mask, wrap & carry boundary shifts. |
 | Branch | `BR`/`BRA`/`BRSL`/`BRASL`/`BI`/`BRZ`/`BRNZ`/`BRHZ`/`BRHNZ`/`BISL`/`IRET` (core) | SPU branch handlers | Yes | No | Partial | Hint-for-branch (`HBR*`) and interrupt-safe variants pending. |

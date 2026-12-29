@@ -33,6 +33,13 @@ enum class PrxModuleState : uint32_t {
     Finalized = 3
 };
 
+struct PrxPendingReloc {
+    std::string symbol;
+    uint32_t patch_addr = 0;
+    uint32_t r_type = 0;
+    int64_t r_addend = 0;
+};
+
 struct PrxModule {
     uint32_t handle = 0;
     uint32_t load_base = 0;
@@ -47,6 +54,7 @@ struct PrxModule {
     std::vector<std::string> exported_symbols;
     std::unordered_map<std::string, uint32_t> export_addresses;
     std::unordered_map<std::string, uint32_t> resolved_imports;
+    std::vector<PrxPendingReloc> pending_relocs;
     std::vector<std::string> unresolved_symbols;
     PrxRelocationStats relocs;
 };
@@ -93,7 +101,7 @@ public:
     bool ResolveExport(uint32_t handle, const std::string& symbol_name, uint32_t& out_addr) const;
     bool ResolveExportGlobal(const std::string& symbol_name, uint32_t& out_addr,
                              uint32_t* out_handle = nullptr, uint32_t exclude_handle = 0) const;
-    size_t ResolveImportsAcrossModules(uint32_t handle);
+    size_t ResolveImportsAcrossModules(uint32_t handle, uint8_t* mem = nullptr, uint32_t mem_size = 0);
     bool InitializeModule(uint32_t handle);
     bool FinalizeModule(uint32_t handle);
     bool ExecuteModuleEntry(PpuInterpreter& ppu, uint32_t handle, uint32_t entry_addr,
