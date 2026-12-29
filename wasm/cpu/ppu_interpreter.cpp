@@ -410,6 +410,47 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
             }
             return true;
         }
+        case 0x000u: for (int i = 0; i < 16; ++i) vd.u8[i]  = static_cast<uint8_t>(va.u8[i] + vb.u8[i]);  return true; // VADDUBM
+        case 0x040u: for (int i = 0; i < 8;  ++i) vd.u16[i] = static_cast<uint16_t>(va.u16[i] + vb.u16[i]); return true; // VADDUHM
+        case 0x400u: for (int i = 0; i < 16; ++i) vd.u8[i]  = static_cast<uint8_t>(va.u8[i] - vb.u8[i]);  return true; // VSUBUBM
+        case 0x440u: for (int i = 0; i < 8;  ++i) vd.u16[i] = static_cast<uint16_t>(va.u16[i] - vb.u16[i]); return true; // VSUBUHM
+        case 0x480u: for (int i = 0; i < 4;  ++i) vd.u32[i] = va.u32[i] - vb.u32[i]; return true; // VSUBUWM
+        case 0x00Cu: { // VMRGHB
+            V128 res{};
+            for (int i = 0; i < 8; ++i) { res.u8[i * 2 + 1] = va.u8[i + 8]; res.u8[i * 2] = vb.u8[i + 8]; }
+            vd = res;
+            return true;
+        }
+        case 0x04Cu: { // VMRGHH
+            V128 res{};
+            for (int i = 0; i < 4; ++i) { res.u16[i * 2 + 1] = va.u16[i + 4]; res.u16[i * 2] = vb.u16[i + 4]; }
+            vd = res;
+            return true;
+        }
+        case 0x08Cu: { // VMRGHW
+            V128 res{};
+            for (int i = 0; i < 2; ++i) { res.u32[i * 2 + 1] = va.u32[i + 2]; res.u32[i * 2] = vb.u32[i + 2]; }
+            vd = res;
+            return true;
+        }
+        case 0x10Cu: { // VMRGLB
+            V128 res{};
+            for (int i = 0; i < 8; ++i) { res.u8[i * 2 + 1] = va.u8[i]; res.u8[i * 2] = vb.u8[i]; }
+            vd = res;
+            return true;
+        }
+        case 0x14Cu: { // VMRGLH
+            V128 res{};
+            for (int i = 0; i < 4; ++i) { res.u16[i * 2 + 1] = va.u16[i]; res.u16[i * 2] = vb.u16[i]; }
+            vd = res;
+            return true;
+        }
+        case 0x18Cu: { // VMRGLW
+            V128 res{};
+            for (int i = 0; i < 2; ++i) { res.u32[i * 2 + 1] = va.u32[i]; res.u32[i * 2] = vb.u32[i]; }
+            vd = res;
+            return true;
+        }
         case 388u: { // VSLW
             for (int i = 0; i < 4; ++i) vd.u32[i] = va.u32[i] << (vb.u32[i] & 31u);
             return true;

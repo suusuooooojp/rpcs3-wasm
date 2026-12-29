@@ -2317,6 +2317,65 @@ static void test_phase27_vmx_minmax_sub_and_spu_imm_logic() {
     }
 }
 
+static void test_phase28_vmx_wrap_merge_and_spu_half_cmp() {
+    // 1. PPU VMX wrapping add/sub + merge ops
+    {
+        PpuInterpreter ppu(0x10000);
+        auto& s = ppu.State();
+        auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+            return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+        };
+        s.vr[1].u32[0] = 1u; s.vr[1].u32[1] = 2u; s.vr[1].u32[2] = 3u; s.vr[1].u32[3] = 4u;
+        s.vr[2].u32[0] = 10u; s.vr[2].u32[1] = 20u; s.vr[2].u32[2] = 30u; s.vr[2].u32[3] = 40u;
+
+        const uint32_t prog[] = {
+            vmx(10, 1, 2, 0x000u), // VADDUBM
+            vmx(11, 1, 2, 0x040u), // VADDUHM
+            vmx(12, 1, 2, 0x400u), // VSUBUBM (1 - 10 = 0xF7)
+            vmx(13, 1, 2, 0x440u), // VSUBUHM (1 - 10 = 0xFFF7)
+            vmx(14, 1, 2, 0x480u), // VSUBUWM (1 - 10 = 0xFFFFFFF7)
+            vmx(15, 1, 2, 0x08Cu), // VMRGHW -> [4, 40, 3, 30] in [3,2,1,0]
+            vmx(16, 1, 2, 0x18Cu), // VMRGLW -> [2, 20, 1, 10] in [3,2,1,0]
+        };
+        uint32_t pc = 0x1000u;
+        for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+        s.cia = 0x1000u;
+        for (int i = 0; i < 7; ++i) CHECK(ppu.Step(), "P28 VMX step succeeds");
+        CHECK(s.vr[10].u8[0] == 11u && s.vr[11].u16[0] == 11u, "P28 VADDUBM/VADDUHM");
+        CHECK(s.vr[12].u8[0] == 0xF7u && s.vr[13].u16[0] == 0xFFF7u && s.vr[14].u32[0] == 0xFFFFFFF7u, "P28 VSUBUBM/VSUBUHM/VSUBUWM wrap");
+        CHECK(s.vr[15].u32[3] == 4u && s.vr[15].u32[2] == 40u && s.vr[15].u32[1] == 3u && s.vr[15].u32[0] == 30u, "P28 VMRGHW");
+        CHECK(s.vr[16].u32[3] == 2u && s.vr[16].u32[2] == 20u && s.vr[16].u32[1] == 1u && s.vr[16].u32[0] == 10u, "P28 VMRGLW");
+    }
+
+    // 2. SPU EQV (0x249), CGTH (0x248), CLGTH (0x2C8), CEQH (0x3C8), GB (0x1B0)
+    {
+        SpuInterpreter spu;
+        auto& s = spu.State();
+        auto spu_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+            return (op11 << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+        };
+        s.gpr[1].u16[0] = 0xFFFFu; // -1 signed, 65535 unsigned
+        s.gpr[2].u16[0] = 0x0001u;
+        s.gpr[3].u32[0] = 0xF0F0F0F0u;
+        s.gpr[4].u32[0] = 0xF0F00F0Fu;
+        s.gpr[5].u32[0] = 1u; s.gpr[5].u32[1] = 0u; s.gpr[5].u32[2] = 1u; s.gpr[5].u32[3] = 1u; // bits = 0b1101 = 13
+
+        const uint32_t prog[] = {
+            spu_rr(0x249u, 4, 3, 10), // EQV   -> ~(0x0000FFFF) = 0xFFFF0000
+            spu_rr(0x248u, 2, 1, 11), // CGTH  -> (-1 > 1) = 0x0000
+            spu_rr(0x2C8u, 2, 1, 12), // CLGTH -> (65535 > 1) = 0xFFFF
+            spu_rr(0x3C8u, 1, 1, 13), // CEQH  -> 0xFFFF
+            spu_rr(0x1B0u, 0, 5, 14), // GB    -> 13
+        };
+        uint32_t pc = 0x00;
+        for (uint32_t insn : prog) { spu.WriteLsBe32(pc, insn); pc += 4; }
+        for (int i = 0; i < 5; ++i) CHECK(spu.Step(), "P28 SPU step succeeds");
+        CHECK(s.gpr[10].u32[0] == 0xFFFF0000u, "P28 SPU EQV (0x249)");
+        CHECK(s.gpr[11].u16[0] == 0x0000u && s.gpr[12].u16[0] == 0xFFFFu, "P28 SPU CGTH/CLGTH");
+        CHECK(s.gpr[13].u16[0] == 0xFFFFu && s.gpr[14].u32[0] == 13u, "P28 SPU CEQH/GB");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2355,6 +2414,7 @@ int main() {
     test_phase25_spu_rot_shift_halfword_and_stopd();
     test_phase26_vmx_vscr_and_spu_ri10();
     test_phase27_vmx_minmax_sub_and_spu_imm_logic();
+    test_phase28_vmx_wrap_merge_and_spu_half_cmp();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

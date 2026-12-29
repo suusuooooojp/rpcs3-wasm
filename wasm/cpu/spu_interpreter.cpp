@@ -521,7 +521,7 @@ bool SpuInterpreter::Step() {
                 for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] & ~state_.gpr[rb].u32[i];
                 break;
             }
-            case 0x249u: { // ORC
+            case 0x2C9u: { // ORC (verified upstream SPUOpcodes.h: 0x2C9, was 0x249)
                 for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = state_.gpr[ra].u32[i] | ~state_.gpr[rb].u32[i];
                 break;
             }
@@ -533,8 +533,29 @@ bool SpuInterpreter::Step() {
                 for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = ~(state_.gpr[ra].u32[i] | state_.gpr[rb].u32[i]);
                 break;
             }
-            case 0x248u: { // EQV
+            case 0x249u: { // EQV (verified upstream SPUOpcodes.h: 0x249, was 0x248)
                 for (int i = 0; i < 4; ++i) state_.gpr[rt].u32[i] = ~(state_.gpr[ra].u32[i] ^ state_.gpr[rb].u32[i]);
+                break;
+            }
+            case 0x248u: { // CGTH (compare greater than signed halfword)
+                for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = (static_cast<int16_t>(state_.gpr[ra].u16[i]) > static_cast<int16_t>(state_.gpr[rb].u16[i])) ? 0xFFFFu : 0u;
+                break;
+            }
+            case 0x2C8u: { // CLGTH (compare logical greater than unsigned halfword)
+                for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = (state_.gpr[ra].u16[i] > state_.gpr[rb].u16[i]) ? 0xFFFFu : 0u;
+                break;
+            }
+            case 0x3C8u: { // CEQH (compare equal halfword)
+                for (int i = 0; i < 8; ++i) state_.gpr[rt].u16[i] = (state_.gpr[ra].u16[i] == state_.gpr[rb].u16[i]) ? 0xFFFFu : 0u;
+                break;
+            }
+            case 0x1B0u: { // GB (gather bits from words)
+                uint32_t mask = 0u;
+                for (int i = 0; i < 4; ++i) mask |= (state_.gpr[ra].u32[i] & 1u) << i;
+                state_.gpr[rt].u32[0] = mask;
+                state_.gpr[rt].u32[1] = 0u;
+                state_.gpr[rt].u32[2] = 0u;
+                state_.gpr[rt].u32[3] = 0u;
                 break;
             }
             case 0x2A5u: { // CLZ

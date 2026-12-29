@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.28.0-wasm] — 2026-12-29
+### Fixed & Added
+- **Upstream-Verified SPU Opcode Fixes (`wasm/cpu/spu_interpreter.cpp`)**:
+  - Verified against pinned `RPCS3/rpcs3@127867be7ace3eb40b2bdc0ac0b2e75bfedce18b` `SPUOpcodes.h`:
+    - Fixed `ORC` encoding `0x249` → `0x2C9`
+    - Fixed `EQV` encoding `0x248` → `0x249`
+  - Added `CGTH` (`0x248`), `CLGTH` (`0x2C8`), `CEQH` (`0x3C8`), and `GB` (`0x1B0`).
+- **PPU VMX Wrapping Arithmetic & Merge Ops (`wasm/cpu/ppu_interpreter.cpp`)**:
+  - Added `VADDUBM` (`0x000`), `VADDUHM` (`0x040`), `VSUBUBM` (`0x400`), `VSUBUHM` (`0x440`), `VSUBUWM` (`0x480`), `VMRGHB` (`0x00C`), `VMRGHH` (`0x04C`), `VMRGHW` (`0x08C`), `VMRGLB` (`0x10C`), `VMRGLH` (`0x14C`), and `VMRGLW` (`0x18C`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase28_vmx_wrap_merge_and_spu_half_cmp()`.
+- **Prebuilt Artifacts**: Rebuilt and tracked `web/wasm/rpcs3_wasm.{js,wasm}` at `0.28.0-wasm`.
+- **Verification**: **515 ST / 522 PT C++**, **51 JS**, and **17 Chrome CDP E2E** assertions passing, 0 warnings.
+
 ## [0.27.0-wasm] — 2026-12-29
 ### Added
 - **27 Upstream-Verified PPU VMX & SPU RI10 Instructions**:
