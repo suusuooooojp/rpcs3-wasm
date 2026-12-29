@@ -361,6 +361,38 @@ bool PpuInterpreter::ExecOpcode4(const PpuDecodedInsn& insn) {
         case 0x306u: for (int i = 0; i < 16; ++i) vd.u8[i]  = (static_cast<int8_t>(va.u8[i])   > static_cast<int8_t>(vb.u8[i]))   ? 0xFFu : 0u;       return true; // VCMPGTSB
         case 0x346u: for (int i = 0; i < 8;  ++i) vd.u16[i] = (static_cast<int16_t>(va.u16[i]) > static_cast<int16_t>(vb.u16[i])) ? 0xFFFFu : 0u;     return true; // VCMPGTSH
         case 0x386u: for (int i = 0; i < 4;  ++i) vd.u32[i] = (static_cast<int32_t>(va.u32[i]) > static_cast<int32_t>(vb.u32[i])) ? 0xFFFFFFFFu : 0u; return true; // VCMPGTSW
+        case 0x10Au: { // VREFP (reciprocal estimate, Altivec special cases)
+            for (int i = 0; i < 4; ++i) {
+                const float x = vb.f32[i];
+                if (x == 0.0f) vd.f32[i] = std::signbit(x) ? -INFINITY : INFINITY;
+                else if (std::isinf(x)) vd.f32[i] = std::signbit(x) ? -0.0f : 0.0f;
+                else vd.f32[i] = 1.0f / x;
+            }
+            return true;
+        }
+        case 0x14Au: { // VRSQRTEFP (reciprocal square root estimate)
+            for (int i = 0; i < 4; ++i) {
+                const float x = vb.f32[i];
+                if (x == 0.0f) vd.f32[i] = std::signbit(x) ? -INFINITY : INFINITY;
+                else if (x < 0.0f) vd.f32[i] = NAN;
+                else if (std::isinf(x)) vd.f32[i] = 0.0f;
+                else vd.f32[i] = 1.0f / std::sqrt(x);
+            }
+            return true;
+        }
+        case 0x18Au: { // VEXPTEFP (2^x estimate)
+            for (int i = 0; i < 4; ++i) vd.f32[i] = std::exp2(vb.f32[i]);
+            return true;
+        }
+        case 0x1CAu: { // VLOGEFP (log2(x) estimate)
+            for (int i = 0; i < 4; ++i) {
+                const float x = vb.f32[i];
+                if (x == 0.0f) vd.f32[i] = -INFINITY;
+                else if (x < 0.0f) vd.f32[i] = NAN;
+                else vd.f32[i] = std::log2(x);
+            }
+            return true;
+        }
         case 0x104u: { // VSLB
             for (int i = 0; i < 16; ++i) vd.u8[i] = static_cast<uint8_t>(va.u8[i] << (vb.u8[i] & 7u));
             return true;

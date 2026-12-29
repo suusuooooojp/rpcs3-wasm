@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.0-wasm] — 2026-12-29
+### Added
+- **PPU VMX FP Estimates (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VREFP` (`0x10A`), `VRSQRTEFP` (`0x14A`), `VEXPTEFP` (`0x18A`), `VLOGEFP` (`0x1CA`) with Altivec NaN/Inf/signed-zero special-value semantics.
+- **Second Multi-Syscall PPC64 ELF64 E2E (`tests/e2e/browser_cdp_e2e.mjs`)**: Added ELF2 (`SYS_PROCESS_GETPID` + `SYS_TTY_WRITE` `"ELF2 MULTISYS OK\n"` + `SYS_PROCESS_EXIT`) executed in real Chrome `159.0.8154.112` (**18/18 E2E passed**).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase32_vmx_fp_estimates()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.32.0-wasm`.
+- **Verification**: **575 ST / 582 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.31.0-wasm] — 2026-12-29
 ### Added & Audited
 - **PPU VMX Unsigned/Signed Greater-Than Compare Ops (`wasm/cpu/ppu_interpreter.cpp`)**:

@@ -2512,6 +2512,35 @@ static void test_phase31_vmx_vcmpgt() {
     CHECK(s.vr[13].u8[0] == 0x00u && s.vr[14].u16[0] == 0x0000u && s.vr[15].u32[0] == 0x00000000u, "P31 VCMPGTS B/H/W");
 }
 
+static void test_phase32_vmx_fp_estimates() {
+    PpuInterpreter ppu(0x10000);
+    auto& s = ppu.State();
+    auto vmx = [](uint32_t vd, uint32_t va, uint32_t vb, uint32_t xo) -> uint32_t {
+        return (4u << 26) | ((vd & 31u) << 21) | ((va & 31u) << 16) | ((vb & 31u) << 11) | (xo & 0x7FFu);
+    };
+    s.vr[1].f32[0] = 4.0f;
+    s.vr[1].f32[1] = 0.0f;
+    s.vr[1].f32[2] = -0.0f;
+    s.vr[1].f32[3] = -4.0f;
+
+    const uint32_t prog[] = {
+        vmx(10, 0, 1, 0x10Au), // VREFP
+        vmx(11, 0, 1, 0x14Au), // VRSQRTEFP
+        vmx(12, 0, 1, 0x18Au), // VEXPTEFP
+        vmx(13, 0, 1, 0x1CAu), // VLOGEFP
+    };
+    uint32_t pc = 0x1000u;
+    for (uint32_t insn : prog) { ppu.WriteBe32(pc, insn); pc += 4; }
+    s.cia = 0x1000u;
+    for (int i = 0; i < 4; ++i) CHECK(ppu.Step(), "P32 VMX FP est step succeeds");
+    CHECK(std::fabs(s.vr[10].f32[0] - 0.25f) < 1e-4f, "P32 VREFP(4.0) ~= 0.25");
+    CHECK(std::isinf(s.vr[10].f32[1]) && !std::signbit(s.vr[10].f32[1]), "P32 VREFP(+0) = +Inf");
+    CHECK(std::isinf(s.vr[10].f32[2]) && std::signbit(s.vr[10].f32[2]), "P32 VREFP(-0) = -Inf");
+    CHECK(std::fabs(s.vr[11].f32[0] - 0.5f) < 1e-4f && std::isnan(s.vr[11].f32[3]), "P32 VRSQRTEFP(4.0)=0.5, (-4)=NaN");
+    CHECK(std::fabs(s.vr[12].f32[0] - 16.0f) < 1e-3f && std::fabs(s.vr[12].f32[1] - 1.0f) < 1e-4f, "P32 VEXPTEFP(4)=16, (0)=1");
+    CHECK(std::fabs(s.vr[13].f32[0] - 2.0f) < 1e-4f && std::isinf(s.vr[13].f32[1]) && std::isnan(s.vr[13].f32[3]), "P32 VLOGEFP(4)=2, (0)=-Inf, (-4)=NaN");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2554,6 +2583,7 @@ int main() {
     test_phase29_vmx_cmp_splat_shift_and_fixes();
     test_phase30_vmx_perm_rot_sra_and_spu_mpy();
     test_phase31_vmx_vcmpgt();
+    test_phase32_vmx_fp_estimates();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

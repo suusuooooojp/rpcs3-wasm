@@ -441,8 +441,40 @@ async function main() {
                     await ctx.close();
                 }
 
+                // B2. Second synthetic multi-syscall PPC64 ELF64: SYS_PROCESS_GETPID(1) + SYS_TTY_WRITE(403) + SYS_PROCESS_EXIT(3)
+                const msg2 = new TextEncoder().encode('ELF2 MULTISYS OK\\n');
+                const seg2 = new Uint8Array(0x100);
+                const dv2 = new DataView(seg2.buffer);
+                const insns2 = [
+                    0x39600001, // addi r11, r0, 1 (SYS_PROCESS_GETPID)
+                    0x44000002, // sc -> r3 = 1
+                    0x7C741B78, // mr   r20, r3 (save pid in r20)
+                    0x38600001, // addi r3, r0, 1 (stdout)
+                    0x3C800001, // lis  r4, 0x1
+                    0x60840040, // ori  r4, r4, 0x40 (0x10040 -> msg2)
+                    0x38A00000 | msg2.length, // addi r5, r0, msg2.length
+                    0x39600193, // addi r11, r0, 403 (SYS_TTY_WRITE)
+                    0x44000002, // sc
+                    0x7E83A378, // mr   r3, r20 (exit code = pid = 1)
+                    0x39600003, // addi r11, r0, 3 (SYS_PROCESS_EXIT)
+                    0x44000002, // sc
+                ];
+                insns2.forEach((op, i) => dv2.setUint32(i * 4, op, false));
+                seg2.set(msg2, 0x40);
+                const elf2 = new Uint8Array(elf);
+                elf2.set(seg2, 0x100);
+                const elf2Ptr = mod._malloc(elf2.length);
+                mod.HEAPU8.set(elf2, elf2Ptr);
+                const elf2Rc = mod._rpcs3_wasm_load_elf(elf2Ptr, elf2.length);
+                mod._free(elf2Ptr);
+                mod._rpcs3_wasm_clear_tty();
+                const steps2 = Number(mod._rpcs3_wasm_step_ppu(64n));
+                const pid2 = Number(mod._rpcs3_wasm_ppu_get_gpr(20));
+                const tty2 = mod.UTF8ToString(mod._rpcs3_wasm_get_tty());
+
                 return {
                     initRc, ver, selfRc, elfRc, steps, r3, tty,
+                    elf2Rc, steps2, pid2, tty2,
                     rsxClearOk: Math.abs(cc[0] - 0x33/255) < 0.01 && Math.abs(cc[1] - 0x66/255) < 0.01 && Math.abs(cc[2] - 0x99/255) < 0.01,
                     rsxGpuPixel, rsxGpuMatch,
                     audioOk: pushed > 0 && pulled > 0 && maxWasmAudio > 0.05,
@@ -458,6 +490,8 @@ async function main() {
         check(wasmBootResult.selfRc === -2, `Encrypted SCE\\0 rejected with -2 inside Chrome (no DRM bypass)`);
         check(wasmBootResult.elfRc === 0 && wasmBootResult.steps === 9 && wasmBootResult.r3 === 0 && wasmBootResult.tty === 'HELLO PS3-WASM\n',
             `Real PPC64 ELF64 booted inside Chrome (steps=${wasmBootResult.steps}, r3=${wasmBootResult.r3}, tty=${JSON.stringify(wasmBootResult.tty)})`);
+        check(wasmBootResult.elf2Rc === 0 && wasmBootResult.steps2 === 12 && wasmBootResult.pid2 === 1 && wasmBootResult.tty2 === 'ELF2 MULTISYS OK\n',
+            `Second multi-syscall PPC64 ELF64 booted inside Chrome (steps=${wasmBootResult.steps2}, pid=${wasmBootResult.pid2}, tty=${JSON.stringify(wasmBootResult.tty2)})`);
         check(wasmBootResult.rsxClearOk === true && wasmBootResult.rsxGpuMatch === true,
             `WASM RSX -> WebGPU clear color pixel verified (${JSON.stringify(wasmBootResult.rsxGpuPixel)})`);
         check(wasmBootResult.audioOk === true && wasmBootResult.bridgeWorkletPeak > 0.05,
