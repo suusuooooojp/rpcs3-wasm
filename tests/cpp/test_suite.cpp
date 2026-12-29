@@ -4130,6 +4130,17 @@ static void test_phase77_ppu_carry_and_fpscr() {
     CHECK(ppu.Step() && ((ppu.State().cr >> 28) & 0xFu) == 0xAu, "P77 PPU MCRFS copies FPSCR field to CR");
 }
 
+static void test_phase78_hle_media_net_savedata() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    CHECK(reg.FindSymbolName("cellPngDec", 0x157D30C5u) == "cellPngDecCreate", "P78 cellPngDecCreate registered");
+    CHECK(reg.FindSymbolName("cellJpgDec", 0xA7978F59u) == "cellJpgDecCreate", "P78 cellJpgDecCreate registered");
+    CHECK(reg.FindSymbolName("cellFont", 0x7A0A83C4u) == "cellFontInitLibrary", "P78 cellFontInitLibrary registered");
+    CHECK(reg.FindSymbolName("cellNetCtl", 0xBD5A59FCu) == "cellNetCtlInit", "P78 cellNetCtlInit registered");
+    CHECK(reg.FindSymbolName("cellSaveData", 0x2A8EADA2u) == "cellSaveDataListSave2", "P78 cellSaveDataListSave2 registered");
+    CHECK(reg.RegisteredCount() >= 53u, "P78 core HLE registry has >= 53 functions");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4217,6 +4228,7 @@ int main() {
     test_phase75_rsx_render_state_compat();
     test_phase76_ppu_indexed_float_ls();
     test_phase77_ppu_carry_and_fpscr();
+    test_phase78_hle_media_net_savedata();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
