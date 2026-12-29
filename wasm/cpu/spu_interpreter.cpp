@@ -1251,6 +1251,88 @@ bool SpuInterpreter::Step() {
                 state_.gpr[rt] = state_.gpr[rb];
                 break;
             }
+            case 0x2CCu: { // DFA (double floating add)
+                for (int i = 0; i < 2; ++i) state_.gpr[rt].f64[i] = state_.gpr[ra].f64[i] + state_.gpr[rb].f64[i];
+                break;
+            }
+            case 0x2CDu: { // DFS (double floating subtract)
+                for (int i = 0; i < 2; ++i) state_.gpr[rt].f64[i] = state_.gpr[ra].f64[i] - state_.gpr[rb].f64[i];
+                break;
+            }
+            case 0x2CEu: { // DFM (double floating multiply)
+                for (int i = 0; i < 2; ++i) state_.gpr[rt].f64[i] = state_.gpr[ra].f64[i] * state_.gpr[rb].f64[i];
+                break;
+            }
+            case 0x35Cu: { // DFMA (double floating multiply-add: rt = ra*rb + rt)
+                for (int i = 0; i < 2; ++i) state_.gpr[rt].f64[i] = state_.gpr[ra].f64[i] * state_.gpr[rb].f64[i] + state_.gpr[rt].f64[i];
+                break;
+            }
+            case 0x35Du: { // DFMS (double floating multiply-sub: rt = ra*rb - rt)
+                for (int i = 0; i < 2; ++i) state_.gpr[rt].f64[i] = state_.gpr[ra].f64[i] * state_.gpr[rb].f64[i] - state_.gpr[rt].f64[i];
+                break;
+            }
+            case 0x35Eu: { // DFNMS (double floating negate multiply-sub: rt = rt - ra*rb)
+                for (int i = 0; i < 2; ++i) state_.gpr[rt].f64[i] = state_.gpr[rt].f64[i] - state_.gpr[ra].f64[i] * state_.gpr[rb].f64[i];
+                break;
+            }
+            case 0x35Fu: { // DFNMA (double floating negate multiply-add: rt = -(ra*rb + rt))
+                for (int i = 0; i < 2; ++i) state_.gpr[rt].f64[i] = -(state_.gpr[ra].f64[i] * state_.gpr[rb].f64[i] + state_.gpr[rt].f64[i]);
+                break;
+            }
+            case 0x2C3u: { // DFCGT (double floating compare greater than)
+                for (int i = 0; i < 2; ++i) {
+                    const uint64_t m = (state_.gpr[ra].f64[i] > state_.gpr[rb].f64[i]) ? 0xFFFFFFFFFFFFFFFFull : 0ull;
+                    state_.gpr[rt].u64[i] = m;
+                }
+                break;
+            }
+            case 0x2CBu: { // DFCMGT (double floating compare magnitude greater than)
+                for (int i = 0; i < 2; ++i) {
+                    const uint64_t m = (std::fabs(state_.gpr[ra].f64[i]) > std::fabs(state_.gpr[rb].f64[i])) ? 0xFFFFFFFFFFFFFFFFull : 0ull;
+                    state_.gpr[rt].u64[i] = m;
+                }
+                break;
+            }
+            case 0x3C3u: { // DFCEQ (double floating compare equal)
+                for (int i = 0; i < 2; ++i) {
+                    const uint64_t m = (state_.gpr[ra].f64[i] == state_.gpr[rb].f64[i]) ? 0xFFFFFFFFFFFFFFFFull : 0ull;
+                    state_.gpr[rt].u64[i] = m;
+                }
+                break;
+            }
+            case 0x3CBu: { // DFCMEQ (double floating compare magnitude equal)
+                for (int i = 0; i < 2; ++i) {
+                    const uint64_t m = (std::fabs(state_.gpr[ra].f64[i]) == std::fabs(state_.gpr[rb].f64[i])) ? 0xFFFFFFFFFFFFFFFFull : 0ull;
+                    state_.gpr[rt].u64[i] = m;
+                }
+                break;
+            }
+            case 0x3BFu: { // DFTSV (double floating test special value)
+                const uint32_t mask = rb & 0x7Fu;
+                for (int i = 0; i < 2; ++i) {
+                    const double v = state_.gpr[ra].f64[i];
+                    const bool neg = std::signbit(v);
+                    const int cls = std::fpclassify(v);
+                    bool hit = false;
+                    if ((mask & 0x40u) && cls == FP_NAN) hit = true;
+                    if ((mask & 0x20u) && cls == FP_INFINITE && !neg) hit = true;
+                    if ((mask & 0x10u) && cls == FP_INFINITE && neg) hit = true;
+                    if ((mask & 0x08u) && cls == FP_ZERO && !neg) hit = true;
+                    if ((mask & 0x04u) && cls == FP_ZERO && neg) hit = true;
+                    if ((mask & 0x02u) && cls == FP_SUBNORMAL && !neg) hit = true;
+                    if ((mask & 0x01u) && cls == FP_SUBNORMAL && neg) hit = true;
+                    state_.gpr[rt].u64[i] = hit ? 0xFFFFFFFFFFFFFFFFull : 0ull;
+                }
+                break;
+            }
+            case 0x398u: { // FSCRRD (read floating-point status & control register)
+                state_.gpr[rt] = state_.fpscr;
+                break;
+            }
+            case 0x3BAu: { // FSCRWR (write floating-point status & control register)
+                state_.fpscr = state_.gpr[ra];
+                break;
+            }
             case 0x1A8u: { // BI
                 state_.npc = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
                 break;

@@ -76,6 +76,7 @@ struct SpuState {
     uint32_t npc = 0;
     uint32_t stop_code = 0;
     SpuStopReason stop_reason = SpuStopReason::None;
+    V128     fpscr = {};
 
     // MFC channel staging registers
     uint32_t mfc_lsa = 0;

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0-wasm] — 2026-12-29
+### Added
+- **SPU Double-Precision FP & FPSCR (`wasm/cpu/spu_interpreter.{h,cpp}`)**: Added 14 upstream-verified `op11` instructions: `DFA` (`0x2CC`), `DFS` (`0x2CD`), `DFM` (`0x2CE`), `DFMA` (`0x35C`), `DFMS` (`0x35D`), `DFNMS` (`0x35E`), `DFNMA` (`0x35F`), `DFCGT` (`0x2C3`), `DFCMGT` (`0x2CB`), `DFCEQ` (`0x3C3`), `DFCMEQ` (`0x3CB`), `DFTSV` (`0x3BF`), `FSCRRD` (`0x398`), `FSCRWR` (`0x3BA`) with 128-bit `V128 fpscr`. Automated audit against pinned `SPUOpcodes.h`: **136/140 `op11` implemented (97.1%), 0 mismatches**.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase38_spu_double_fp_fpscr()` verifying NaN/Inf/magnitude compares, `DFTSV` special-value masks, FMA sign variants, and `FSCRWR`/`FSCRRD`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.38.0-wasm`.
+- **Verification**: **662 ST / 669 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.37.0-wasm] — 2026-12-29
 ### Added
 - **SPU Channels & MFC Tag/Stall Semantics (`wasm/cpu/spu_interpreter.{h,cpp}`)**: Added `SPU_WrDec`/`SPU_RdDec` (ch 7/8), `SPU_RdEventMask` (ch 11), `MFC_RdTagMask` (ch 12), `SPU_RdMachStat` (ch 13), `MFC_WrTagUpdate` (ch 23), masked `MFC_RdTagStat` (ch 24), `MFC_RdListStallStat`/`MFC_WrListStallAck` (ch 25/26), and `SPU_WrOutIntrMbox` (ch 30) with accurate `RCHCNT` counts.

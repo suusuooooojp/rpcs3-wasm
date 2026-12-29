@@ -2803,6 +2803,82 @@ static void test_phase37_spu_channels_mfc() {
     CHECK(spu.State().mfc_list_stall_stat == 0b100u, "MFC WrListStallAck clears acknowledged bit");
 }
 
+static void test_phase38_spu_double_fp_fpscr() {
+    auto enc_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return (op11 << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+    SpuInterpreter spu;
+    auto run_one = [&](uint32_t insn, uint32_t pc = 0x100u) {
+        spu.WriteLsBe32(pc, insn);
+        spu.State().pc = pc;
+        spu.State().npc = pc + 4u;
+        spu.Step();
+    };
+
+    // DFA, DFS, DFM
+    spu.State().gpr[1].f64[0] = 3.5;
+    spu.State().gpr[1].f64[1] = -2.0;
+    spu.State().gpr[2].f64[0] = 1.25;
+    spu.State().gpr[2].f64[1] = 4.0;
+    run_one(enc_rr(0x2CCu, 2, 1, 3));
+    CHECK(spu.State().gpr[3].f64[0] == 4.75 && spu.State().gpr[3].f64[1] == 2.0, "SPU DFA");
+    run_one(enc_rr(0x2CDu, 2, 1, 3));
+    CHECK(spu.State().gpr[3].f64[0] == 2.25 && spu.State().gpr[3].f64[1] == -6.0, "SPU DFS");
+    run_one(enc_rr(0x2CEu, 2, 1, 3));
+    CHECK(spu.State().gpr[3].f64[0] == 4.375 && spu.State().gpr[3].f64[1] == -8.0, "SPU DFM");
+
+    // DFMA, DFMS, DFNMS, DFNMA
+    spu.State().gpr[4].f64[0] = 1.0;
+    spu.State().gpr[4].f64[1] = 2.0;
+    run_one(enc_rr(0x35Cu, 2, 1, 4));
+    CHECK(spu.State().gpr[4].f64[0] == 5.375 && spu.State().gpr[4].f64[1] == -6.0, "SPU DFMA");
+
+    spu.State().gpr[4].f64[0] = 1.0;
+    spu.State().gpr[4].f64[1] = 2.0;
+    run_one(enc_rr(0x35Du, 2, 1, 4));
+    CHECK(spu.State().gpr[4].f64[0] == 3.375 && spu.State().gpr[4].f64[1] == -10.0, "SPU DFMS");
+
+    spu.State().gpr[4].f64[0] = 1.0;
+    spu.State().gpr[4].f64[1] = 2.0;
+    run_one(enc_rr(0x35Eu, 2, 1, 4));
+    CHECK(spu.State().gpr[4].f64[0] == -3.375 && spu.State().gpr[4].f64[1] == 10.0, "SPU DFNMS");
+
+    spu.State().gpr[4].f64[0] = 1.0;
+    spu.State().gpr[4].f64[1] = 2.0;
+    run_one(enc_rr(0x35Fu, 2, 1, 4));
+    CHECK(spu.State().gpr[4].f64[0] == -5.375 && spu.State().gpr[4].f64[1] == 6.0, "SPU DFNMA");
+
+    // DFCGT, DFCMGT, DFCEQ, DFCMEQ (with negative & NaN)
+    spu.State().gpr[5].f64[0] = -5.0;
+    spu.State().gpr[6].f64[0] = 5.0;
+    spu.State().gpr[5].f64[1] = std::numeric_limits<double>::quiet_NaN();
+    spu.State().gpr[6].f64[1] = 1.0;
+    run_one(enc_rr(0x2C3u, 6, 5, 7));
+    CHECK(spu.State().gpr[7].u64[0] == 0ull && spu.State().gpr[7].u64[1] == 0ull, "SPU DFCGT");
+    run_one(enc_rr(0x3CBu, 6, 5, 7));
+    CHECK(spu.State().gpr[7].u64[0] == 0xFFFFFFFFFFFFFFFFull && spu.State().gpr[7].u64[1] == 0ull, "SPU DFCMEQ");
+    run_one(enc_rr(0x2CBu, 6, 5, 7));
+    CHECK(spu.State().gpr[7].u64[0] == 0ull && spu.State().gpr[7].u64[1] == 0ull, "SPU DFCMGT");
+    run_one(enc_rr(0x3C3u, 6, 5, 7));
+    CHECK(spu.State().gpr[7].u64[0] == 0ull && spu.State().gpr[7].u64[1] == 0ull, "SPU DFCEQ");
+
+    // DFTSV (NaN=0x40, +Inf=0x20, -0.0=0x04)
+    spu.State().gpr[8].f64[0] = std::numeric_limits<double>::quiet_NaN();
+    spu.State().gpr[8].f64[1] = std::numeric_limits<double>::infinity();
+    run_one(enc_rr(0x3BFu, 0x40u, 8, 9));
+    CHECK(spu.State().gpr[9].u64[0] == 0xFFFFFFFFFFFFFFFFull && spu.State().gpr[9].u64[1] == 0ull, "SPU DFTSV NaN");
+    run_one(enc_rr(0x3BFu, 0x20u, 8, 9));
+    CHECK(spu.State().gpr[9].u64[0] == 0ull && spu.State().gpr[9].u64[1] == 0xFFFFFFFFFFFFFFFFull, "SPU DFTSV +Inf");
+
+    // FSCRWR / FSCRRD
+    spu.State().gpr[10].u32[0] = 0x000000A5u;
+    spu.State().gpr[10].u32[1] = 0x0000005Au;
+    run_one(enc_rr(0x3BAu, 0, 10, 0));
+    run_one(enc_rr(0x398u, 0, 0, 11));
+    CHECK(spu.State().gpr[11].u32[0] == 0x000000A5u && spu.State().gpr[11].u32[1] == 0x0000005Au,
+          "SPU FSCRWR/FSCRRD round-trip");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2851,6 +2927,7 @@ int main() {
     test_phase35_vmx_fp_round_convert();
     test_phase36_spu_op11_expansion();
     test_phase37_spu_channels_mfc();
+    test_phase38_spu_double_fp_fpscr();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
