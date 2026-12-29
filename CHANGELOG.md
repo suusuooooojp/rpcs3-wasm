@@ -1,3 +1,12 @@
+## [0.90.0-wasm] — 2026-12-29
+- **Integrated Release**: Completed 11 missing PPC64 indexed integer load/store instructions, stateful LV2 `SYS_TIMER_*` / `SYS_LWMUTEX_*` syscalls, HLE `cellSpurs` / `cellSync` / `cellFs` / `sysPrxForUser` NID expansion (>= 65 functions across 17 modules), and RSX `NV4097` stencil ops/masks & `blend_color` propagation. Verified ST C++ (**970 passed, 0 failed**), PT C++ (**977 passed, 0 failed**), JS (**51 passed, 0 failed**), and real Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**).
+
+## [0.86.0-wasm] — [0.89.0-wasm] Summary
+- `0.86.0-wasm` (`3592ede`): Added 11 PPC64 indexed integer load/store instructions (`LDUX`, `LWZUX`, `LBZUX`, `LHZUX`, `LWAX`, `LWAUX`, `LHAUX`, `STDUX`, `STWUX`, `STBUX`, `STHUX`).
+- `0.87.0-wasm` (`226473f`): Added stateful LV2 `SYS_TIMER_CREATE`/`DESTROY`/`GET_INFORMATION`/`STOP` (`70,71,72,74`) and `SYS_LWMUTEX_CREATE`/`DESTROY`/`LOCK`/`TRYLOCK`/`UNLOCK` (`95–99`) + `CELL_ESRCH`.
+- `0.88.0-wasm` (`62d17df`): Expanded HLE registry to >= 65 NIDs across 17 modules (`cellSpurs` stateful lifecycle, `cellSync`, extended `cellFs`, `sysPrxForUser` lwmutex helpers).
+- `0.89.0-wasm` (`317bef0`): Added `NV4097_SET_BLEND_COLOR` (`0x0314`) and `NV4097_SET_STENCIL_MASK`/`FUNC_REF`/`FUNC_MASK`/`OP_FAIL`/`OP_ZFAIL`/`OP_ZPASS` (`0x037C–0x0390`) propagation in `RsxCommandProcessor` / `RsxDrawCall`.
+
 ## [0.85.0-wasm] — 2026-12-29
 - **Integrated Release**: Completed stateful HLE lifecycles, PPU `SRAD`/`SRADI`/`MFOCRF` & `XER[CA]` fixes, RSX `TXL`/`TXB` WGSL binding unification & `LIT` `pow()` epsilon guard, and LV2/PRX/HLE integration tests. Verified across ST C++ (**935 passed, 0 failed**), PT C++ (**942 passed, 0 failed**), JS (**51 passed, 0 failed**), and real Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**).
 
