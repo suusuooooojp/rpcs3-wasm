@@ -1586,6 +1586,31 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
             return true;
         }
+        case 73u: { // MULHD (signed 64x64 -> high 64)
+            const __int128 prod = static_cast<__int128>(static_cast<int64_t>(state_.gpr[insn.ra])) *
+                                  static_cast<__int128>(static_cast<int64_t>(state_.gpr[insn.rb]));
+            state_.gpr[insn.rd] = static_cast<uint64_t>(static_cast<unsigned __int128>(prod) >> 64);
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 136u: { // SUBFE (rd = ~ra + rb + CA)
+            const uint64_t ca = (state_.xer & 0x20000000u) ? 1ULL : 0ULL;
+            const unsigned __int128 sum = static_cast<unsigned __int128>(~state_.gpr[insn.ra]) +
+                                          static_cast<unsigned __int128>(state_.gpr[insn.rb]) + ca;
+            state_.gpr[insn.rd] = static_cast<uint64_t>(sum);
+            if (sum >> 64) state_.xer |= 0x20000000u; else state_.xer &= ~0x20000000u;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
+        case 138u: { // ADDE (rd = ra + rb + CA)
+            const uint64_t ca = (state_.xer & 0x20000000u) ? 1ULL : 0ULL;
+            const unsigned __int128 sum = static_cast<unsigned __int128>(state_.gpr[insn.ra]) +
+                                          static_cast<unsigned __int128>(state_.gpr[insn.rb]) + ca;
+            state_.gpr[insn.rd] = static_cast<uint64_t>(sum);
+            if (sum >> 64) state_.xer |= 0x20000000u; else state_.xer &= ~0x20000000u;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(state_.gpr[insn.rd]));
+            return true;
+        }
         case 122u: { // POPCNTB (per-byte popcount: RS=insn.rd, RA=insn.ra)
             const uint64_t s = state_.gpr[insn.rd];
             uint64_t res = 0;

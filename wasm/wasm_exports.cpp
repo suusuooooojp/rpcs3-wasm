@@ -404,5 +404,5 @@ WASM_EXPORT const char* rpcs3_wasm_get_upstream_commit() {
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_version() {
-    return "0.90.0-wasm";
+    return "1.00.0-wasm";
 }

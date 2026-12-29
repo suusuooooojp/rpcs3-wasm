@@ -4563,6 +4563,105 @@ static void test_phase89_rsx_stencil_and_blend_color() {
           "P89 stencil/blend_color propagated on DRAW_INDEX_ARRAY");
 }
 
+static void test_phase91_ppu_mulhd_adde_subfe() {
+    auto enc_xo = [](uint32_t rd, uint32_t ra, uint32_t rb, uint32_t xo, uint32_t rc) {
+        return (31u << 26) | (rd << 21) | (ra << 16) | (rb << 11) | (xo << 1) | rc;
+    };
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    auto exec1 = [&](uint32_t insn) {
+        ppu.WriteBe32(0x100u, insn);
+        st.cia = 0x100u;
+        return ppu.Step();
+    };
+
+    // MULHD: (-2) * (1 << 63) = +(1 << 64) -> high 64 bits == +1
+    st.gpr[3] = static_cast<uint64_t>(-2LL);
+    st.gpr[4] = 0x8000000000000000ULL;
+    CHECK(exec1(enc_xo(5, 3, 4, 73u, 1u)) && st.gpr[5] == 1ULL, "P91 MULHD signed high 64 bits == 1");
+    CHECK(((st.cr >> 28) & 0xFu) == 0x4u, "P91 MULHD. sets CR0 GT");
+
+    // ADDE: 0xFFFFFFFFFFFFFFFF + 1 + CA(0) = 0 with CA=1
+    st.gpr[3] = 0xFFFFFFFFFFFFFFFFULL;
+    st.gpr[4] = 1ULL;
+    st.xer = 0u;
+    CHECK(exec1(enc_xo(5, 3, 4, 138u, 1u)) && st.gpr[5] == 0ULL && (st.xer & 0x20000000u) != 0,
+          "P91 ADDE wraps and sets XER[CA]");
+
+    // ADDE with CA(1): 10 + 20 + 1 = 31, CA=0
+    st.gpr[3] = 10ULL;
+    st.gpr[4] = 20ULL;
+    st.xer = 0x20000000u;
+    CHECK(exec1(enc_xo(5, 3, 4, 138u, 0u)) && st.gpr[5] == 31ULL && (st.xer & 0x20000000u) == 0,
+          "P91 ADDE adds CA and clears CA");
+
+    // SUBFE: ~5 + 10 + CA(1) = 5, CA=1
+    st.gpr[3] = 5ULL;
+    st.gpr[4] = 10ULL;
+    st.xer = 0x20000000u;
+    CHECK(exec1(enc_xo(5, 3, 4, 136u, 0u)) && st.gpr[5] == 5ULL && (st.xer & 0x20000000u) != 0,
+          "P91 SUBFE computes ~a + b + CA");
+}
+
+static void test_phase92_pipeline_key_stencil() {
+    using namespace rpcs3_wasm::rsx;
+    RsxDrawCall dc1{};
+    const uint64_t h0 = PipelineKey::FromDrawCall(dc1).ComputeHash();
+    RsxDrawCall dc2 = dc1;
+    dc2.stencil_mask = 0x0Fu;
+    CHECK(PipelineKey::FromDrawCall(dc2).ComputeHash() != h0, "P92 PipelineKey hash changes with stencil_mask");
+    RsxDrawCall dc3 = dc1;
+    dc3.stencil_op_zpass = 0x1E01u;
+    CHECK(PipelineKey::FromDrawCall(dc3).ComputeHash() != h0, "P92 PipelineKey hash changes with stencil_op_zpass");
+    RsxDrawCall dc4 = dc1;
+    dc4.stencil_func_mask = 0x55u;
+    CHECK(PipelineKey::FromDrawCall(dc4).ComputeHash() != h0, "P92 PipelineKey hash changes with stencil_func_mask");
+}
+
+static void test_phase93_hle_dialogs_cache_gcm() {
+    HleModuleRegistry reg;
+    reg.RegisterCoreModules();
+    bool ok = false;
+    CHECK(reg.RegisteredCount() >= 75u, "P93 HLE registry has >= 75 NIDs");
+
+    CHECK(reg.Invoke("cellMsgDialog", 0x3E22CB4Bu, 0, 0, 0, 0, ok) == 0 && ok, "P93 cellMsgDialogOpen2 ok");
+    CHECK(reg.Invoke("cellMsgDialog", 0x3E22CB4Bu, 0, 0, 0, 0, ok) != 0 && ok, "P93 double cellMsgDialogOpen2 returns BUSY");
+    CHECK(reg.Invoke("cellMsgDialog", 0x62B0F803u, 0, 0, 0, 0, ok) == 0 && ok, "P93 cellMsgDialogClose ok");
+    CHECK(reg.Invoke("cellMsgDialog", 0x3E22CB4Bu, 0, 0, 0, 0, ok) == 0 &&
+              reg.Invoke("cellMsgDialog", 0x4C041A90u, 0, 0, 0, 0, ok) == 0,
+          "P93 cellMsgDialog reopen + abort ok");
+
+    CHECK(reg.FindSymbolName("cellOskDialog", 0x76D455C8u) == "cellOskDialogLoadAsync" &&
+              reg.FindSymbolName("cellSysCache", 0x1E7B1C9Cu) == "cellSysCacheMount" &&
+              reg.FindSymbolName("cellGcmSys", 0xE315A0B2u) == "cellGcmGetConfiguration" &&
+              reg.FindSymbolName("cellGcmSys", 0x99D397EAu) == "cellGcmFlush",
+          "P93 dialog/cache/gcm NIDs registered");
+}
+
+static void test_phase94_elf_prx_hardening() {
+    PpuInterpreter ppu(0x20000u);
+    std::vector<uint8_t> mem(0x20000u, 0);
+    PrxLoader loader;
+
+    // Truncated ELF64 header
+    const uint8_t tiny[8] = {0x7F, 'E', 'L', 'F', 2, 2, 1, 0};
+    auto r1 = Elf64Loader::LoadIntoPpu(ppu, tiny, sizeof(tiny));
+    CHECK(!r1.success, "P94 truncated ELF64 rejected");
+
+    // Truncated encrypted SCE\0 buffer (<64B) rejected explicitly in both loaders
+    const uint8_t sce[4] = {'S', 'C', 'E', '\0'};
+    auto r2 = Elf64Loader::LoadIntoPpu(ppu, sce, sizeof(sce));
+    CHECK(!r2.success && r2.is_encrypted_self, "P94 4-byte SCE\\0 rejected by Elf64Loader");
+    auto r3 = loader.LoadModule(mem.data(), uint32_t(mem.size()), 0x10000u, sce, sizeof(sce), "t.sprx");
+    CHECK(!r3.success && r3.is_encrypted_self, "P94 4-byte SCE\\0 rejected by PrxLoader");
+
+    // Invalid magic rejected
+    const uint8_t junk[64] = {'B', 'A', 'D', '!'};
+    auto r4 = Elf64Loader::LoadIntoPpu(ppu, junk, sizeof(junk));
+    CHECK(!r4.success && !r4.is_encrypted_self, "P94 non-ELF magic rejected");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4660,6 +4759,10 @@ int main() {
     test_phase87_lv2_timer_and_lwmutex();
     test_phase88_hle_spurs_sync_fs_prx();
     test_phase89_rsx_stencil_and_blend_color();
+    test_phase91_ppu_mulhd_adde_subfe();
+    test_phase92_pipeline_key_stencil();
+    test_phase93_hle_dialogs_cache_gcm();
+    test_phase94_elf_prx_hardening();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

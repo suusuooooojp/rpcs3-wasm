@@ -1,3 +1,7 @@
+## [1.00.0-wasm] — 2026-12-29
+- **Milestone Release**: Added PPU `MULHD`/`SUBFE`/`ADDE`, RSX `PipelineKey` stencil mask/func_mask/ops hashing, HLE expansion to **>= 75 NIDs across 20 modules** (stateful `cellMsgDialog`, `cellOskDialog`, `cellSysCache`, extended `cellGcmSys`), and `Elf64Loader` `<64B` encrypted `SCE\0` rejection fix. Verified ST C++ (**988 passed, 0 failed**), PT C++ (**995 passed, 0 failed**), JS (**51 passed, 0 failed**), and real Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**).
+- **Explicit Compatibility Scope**: Unencrypted PPC64 ELF64 / Homebrew runtime, SPU `SPUOpcodes.h` `199/199`, core LV2/PRX/HLE, RSX→WebGPU, and AudioBridge→AudioWorklet are implemented and verified. Encrypted `SELF`/`SPRX` (`SCE\0`) are explicitly rejected (`-2`, no DRM bypass), and this build does **not** claim full commercial PS3 game compatibility or parity with upstream RPCS3's full codebase.
+
 ## [0.90.0-wasm] — 2026-12-29
 - **Integrated Release**: Completed 11 missing PPC64 indexed integer load/store instructions, stateful LV2 `SYS_TIMER_*` / `SYS_LWMUTEX_*` syscalls, HLE `cellSpurs` / `cellSync` / `cellFs` / `sysPrxForUser` NID expansion (>= 65 functions across 17 modules), and RSX `NV4097` stencil ops/masks & `blend_color` propagation. Verified ST C++ (**970 passed, 0 failed**), PT C++ (**977 passed, 0 failed**), JS (**51 passed, 0 failed**), and real Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**).
 

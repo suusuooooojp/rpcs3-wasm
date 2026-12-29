@@ -18,14 +18,19 @@ bool Elf64Loader::IsSelfMagic(const uint8_t* data, size_t size) {
 
 ElfLoadResult Elf64Loader::LoadIntoPpu(PpuInterpreter& ppu, const uint8_t* data, size_t size) {
     ElfLoadResult res;
-    if (!data || size < 64) {
-        res.error = "File too small to be a valid ELF64 binary (< 64 bytes).";
+    if (!data || size < 4) {
+        res.error = "File too small to be a valid ELF64 binary (< 4 bytes).";
         return res;
     }
 
     if (IsSelfMagic(data, size)) {
         res.is_encrypted_self = true;
         res.error = "Encrypted SELF/SPRX detected (SCE\\0). DRM/decryption bypass is intentionally not implemented.";
+        return res;
+    }
+
+    if (size < 64) {
+        res.error = "File too small to be a valid ELF64 binary (< 64 bytes).";
         return res;
     }
 

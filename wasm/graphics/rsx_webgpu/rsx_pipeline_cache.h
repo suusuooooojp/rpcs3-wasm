@@ -30,6 +30,11 @@ struct PipelineKey {
     bool poly_offset_fill_enable = false;
     bool logic_op_enable = false;
     uint32_t stencil_func = 0x0207u;
+    uint32_t stencil_mask = 0xFFu;
+    uint32_t stencil_func_mask = 0xFFu;
+    uint32_t stencil_op_fail = 0x1E00u;
+    uint32_t stencil_op_zfail = 0x1E00u;
+    uint32_t stencil_op_zpass = 0x1E00u;
     uint32_t shade_mode = 0x1D01u;
     uint32_t fog_mode = 0;
     uint32_t vertex0_format = 0;

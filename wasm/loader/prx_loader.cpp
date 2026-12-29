@@ -360,6 +360,45 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("sysPrxForUser", 0x1BC200F4u, "sys_lwmutex_unlock",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellMsgDialog (stateful open/close)
+    auto msg_dialog_open = std::make_shared<bool>(false);
+    RegisterFunction("cellMsgDialog", 0x3E22CB4Bu, "cellMsgDialogOpen2",
+                     [msg_dialog_open](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (*msg_dialog_open) return static_cast<int64_t>(0x8002B301LL); // BUSY
+                         *msg_dialog_open = true;
+                         return 0;
+                     });
+    RegisterFunction("cellMsgDialog", 0x62B0F803u, "cellMsgDialogClose",
+                     [msg_dialog_open](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         *msg_dialog_open = false;
+                         return 0;
+                     });
+    RegisterFunction("cellMsgDialog", 0x4C041A90u, "cellMsgDialogAbort",
+                     [msg_dialog_open](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         *msg_dialog_open = false;
+                         return 0;
+                     });
+
+    // cellOskDialog
+    RegisterFunction("cellOskDialog", 0x76D455C8u, "cellOskDialogLoadAsync",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellOskDialog", 0x3D8A4D2Au, "cellOskDialogUnloadAsync",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellSysCache
+    RegisterFunction("cellSysCache", 0x1E7B1C9Cu, "cellSysCacheMount",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSysCache", 0x74F2B3F1u, "cellSysCacheClear",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Extended cellGcmSys
+    RegisterFunction("cellGcmSys", 0xE315A0B2u, "cellGcmGetConfiguration",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0xA47C09FFu, "cellGcmSetDisplayBuffer",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0x99D397EAu, "cellGcmFlush",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 }
 
 void HleModuleRegistry::Clear() {
