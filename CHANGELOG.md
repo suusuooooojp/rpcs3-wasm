@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0-wasm] — 2026-12-29
+### Added
+- **PPU Thread & Sync Expansion (`wasm/lv2/lv2_bridge.{h,cpp}`)**: Added recursive mutex support (`SYS_SYNC_RECURSIVE` flag `0x10`, `recursion_count`), non-owner `CELL_EPERM` check on `SYS_MUTEX_UNLOCK`, `SYS_PPU_THREAD_GET_STACK_INFORMATION` (`49`), `SYS_PPU_THREAD_RENAME` (`56`), `SYS_COND_SIGNAL_TO` (`110`), and `SYS_SEMAPHORE_GET_VALUE` (`114`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase39_ppu_thread_sync_expansion()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.39.0-wasm`.
+- **Verification**: **675 ST / 682 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.38.0-wasm] — 2026-12-29
 ### Added
 - **SPU Double-Precision FP & FPSCR (`wasm/cpu/spu_interpreter.{h,cpp}`)**: Added 14 upstream-verified `op11` instructions: `DFA` (`0x2CC`), `DFS` (`0x2CD`), `DFM` (`0x2CE`), `DFMA` (`0x35C`), `DFMS` (`0x35D`), `DFNMS` (`0x35E`), `DFNMA` (`0x35F`), `DFCGT` (`0x2C3`), `DFCMGT` (`0x2CB`), `DFCEQ` (`0x3C3`), `DFCMEQ` (`0x3CB`), `DFTSV` (`0x3BF`), `FSCRRD` (`0x398`), `FSCRWR` (`0x3BA`) with 128-bit `V128 fpscr`. Automated audit against pinned `SPUOpcodes.h`: **136/140 `op11` implemented (97.1%), 0 mismatches**.

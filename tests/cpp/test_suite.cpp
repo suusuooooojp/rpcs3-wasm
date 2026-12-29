@@ -2879,6 +2879,71 @@ static void test_phase38_spu_double_fp_fpscr() {
           "SPU FSCRWR/FSCRRD round-trip");
 }
 
+static void test_phase39_ppu_thread_sync_expansion() {
+    std::vector<uint8_t> mem(0x40000, 0);
+    PpuState ppu{};
+    Lv2Bridge lv2;
+    Lv2Bridge::SetCurrentThreadId(100);
+
+    // Recursive mutex create (attr flags at +4 = 0x10)
+    write_be32(mem.data() + 0x1004, 0x10u);
+    ppu.gpr[3] = 0x1010;
+    ppu.gpr[4] = 0x1000;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 100) == 0,
+          "P39 SYS_MUTEX_CREATE recursive");
+    const uint32_t mtx_id = read_be32(mem.data() + 0x1010);
+
+    ppu.gpr[3] = mtx_id;
+    ppu.gpr[4] = 0;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 102) == 0,
+          "P39 recursive mutex lock #1");
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 102) == 0,
+          "P39 recursive mutex lock #2 (same thread)");
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 103) == 0,
+          "P39 recursive mutex trylock #3");
+
+    // Different thread unlock -> CELL_EPERM (0x80010009)
+    Lv2Bridge::SetCurrentThreadId(200);
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 104) ==
+          static_cast<int64_t>(0x80010009LL),
+          "P39 mutex unlock by non-owner returns CELL_EPERM");
+    Lv2Bridge::SetCurrentThreadId(100);
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 104) == 0, "P39 unlock #1");
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 104) == 0, "P39 unlock #2");
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 104) == 0, "P39 unlock #3");
+
+    // Semaphore get_value (114)
+    ppu.gpr[3] = 0x1020;
+    ppu.gpr[4] = 0;
+    ppu.gpr[5] = 3; // init
+    ppu.gpr[6] = 5; // max
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 90) == 0,
+          "P39 SYS_SEMAPHORE_CREATE");
+    const uint32_t sem_id = read_be32(mem.data() + 0x1020);
+    ppu.gpr[3] = sem_id;
+    ppu.gpr[4] = 0x1024;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 114) == 0 &&
+          read_be32(mem.data() + 0x1024) == 3u,
+          "P39 SYS_SEMAPHORE_GET_VALUE == 3");
+
+    // SYS_PPU_THREAD_GET_STACK_INFORMATION (49)
+    ppu.gpr[3] = 0x1030;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 49) == 0 &&
+          read_be32(mem.data() + 0x1034) == 0x00010000u,
+          "P39 SYS_PPU_THREAD_GET_STACK_INFORMATION");
+
+    // SYS_COND_SIGNAL_TO (110)
+    ppu.gpr[3] = 0x1040;
+    ppu.gpr[4] = mtx_id;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 105) == 0,
+          "P39 SYS_COND_CREATE");
+    const uint32_t cond_id = read_be32(mem.data() + 0x1040);
+    ppu.gpr[3] = cond_id;
+    ppu.gpr[4] = 100;
+    CHECK(lv2.HandleSyscall(ppu, mem.data(), static_cast<uint32_t>(mem.size()), 110) == 0,
+          "P39 SYS_COND_SIGNAL_TO");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2928,6 +2993,7 @@ int main() {
     test_phase36_spu_op11_expansion();
     test_phase37_spu_channels_mfc();
     test_phase38_spu_double_fp_fpscr();
+    test_phase39_ppu_thread_sync_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

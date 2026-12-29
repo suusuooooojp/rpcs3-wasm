@@ -18,6 +18,8 @@ namespace rpcs3_wasm {
 
 struct Lv2Mutex {
     bool locked = false;
+    bool recursive = false;
+    uint32_t recursion_count = 0;
     uint64_t owner = 0;
 };
 
@@ -43,6 +45,7 @@ struct Lv2Thread {
     bool started = false;
     uint32_t stack_base = 0;
     uint32_t stack_size = 0;
+    std::string name;
 };
 
 struct Lv2Event {

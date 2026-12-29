@@ -14,6 +14,7 @@ constexpr int64_t CELL_ENOSYS    = static_cast<int64_t>(0x80010003LL);
 constexpr int64_t CELL_ENOMEM    = static_cast<int64_t>(0x80010004LL);
 constexpr int64_t CELL_ENOENT    = static_cast<int64_t>(0x80010006LL);
 constexpr int64_t CELL_EDEADLK   = static_cast<int64_t>(0x80010008LL);
+constexpr int64_t CELL_EPERM     = static_cast<int64_t>(0x80010009LL);
 constexpr int64_t CELL_EBUSY     = static_cast<int64_t>(0x8001000ALL);
 constexpr int64_t CELL_ETIMEDOUT = static_cast<int64_t>(0x8001000BLL);
 constexpr int64_t CELL_EFAULT    = static_cast<int64_t>(0x8001000DLL);
@@ -30,8 +31,10 @@ constexpr uint64_t SYS_PPU_THREAD_DETACH         = 45;
 constexpr uint64_t SYS_PPU_THREAD_GET_JOIN_STATE = 46;
 constexpr uint64_t SYS_PPU_THREAD_SET_PRIORITY   = 47;
 constexpr uint64_t SYS_PPU_THREAD_GET_PRIORITY   = 48;
+constexpr uint64_t SYS_PPU_THREAD_GET_STACK_INFORMATION = 49;
 constexpr uint64_t SYS_PPU_THREAD_CREATE         = 52;
 constexpr uint64_t SYS_PPU_THREAD_START          = 53;
+constexpr uint64_t SYS_PPU_THREAD_RENAME         = 56;
 constexpr uint64_t SYS_SEMAPHORE_CREATE          = 90;
 constexpr uint64_t SYS_SEMAPHORE_DESTROY         = 91;
 constexpr uint64_t SYS_SEMAPHORE_WAIT            = 92;
@@ -47,6 +50,8 @@ constexpr uint64_t SYS_COND_DESTROY              = 106;
 constexpr uint64_t SYS_COND_WAIT                 = 107;
 constexpr uint64_t SYS_COND_SIGNAL               = 108;
 constexpr uint64_t SYS_COND_SIGNAL_ALL           = 109;
+constexpr uint64_t SYS_COND_SIGNAL_TO            = 110;
+constexpr uint64_t SYS_SEMAPHORE_GET_VALUE       = 114;
 constexpr uint64_t SYS_EVENT_QUEUE_CREATE        = 128;
 constexpr uint64_t SYS_EVENT_QUEUE_DESTROY       = 129;
 constexpr uint64_t SYS_EVENT_QUEUE_RECEIVE       = 130;
@@ -450,6 +455,42 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             return CELL_OK;
         }
 
+        case SYS_PPU_THREAD_GET_STACK_INFORMATION: {
+            const uint32_t info_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            if (!mem || info_addr + 8 > mem_size) return CELL_EFAULT;
+            uint32_t base = 0x00100000u;
+            uint32_t size = 0x00010000u;
+            {
+                std::lock_guard<std::mutex> lock(threads_mu_);
+                auto it = threads_.find(caller_tid);
+                if (it != threads_.end() && it->second.stack_size > 0) {
+                    base = it->second.stack_base;
+                    size = it->second.stack_size;
+                }
+            }
+            write_be32(mem + info_addr, base);
+            write_be32(mem + info_addr + 4, size);
+            return CELL_OK;
+        }
+
+        case SYS_PPU_THREAD_RENAME: {
+            const uint64_t tid = ppu.gpr[3];
+            const uint32_t name_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            std::string name;
+            if (mem && name_addr < mem_size) {
+                for (uint32_t i = 0; i < 28 && name_addr + i < mem_size; ++i) {
+                    const char c = static_cast<char>(mem[name_addr + i]);
+                    if (c == '\0') break;
+                    name.push_back(c);
+                }
+            }
+            std::lock_guard<std::mutex> lock(threads_mu_);
+            auto it = threads_.find(tid);
+            if (it == threads_.end()) return CELL_EINVAL;
+            it->second.name = std::move(name);
+            return CELL_OK;
+        }
+
         case SYS_PPU_THREAD_YIELD:
         case SYS_TIMER_USLEEP:
         case SYS_TIMER_SLEEP:
@@ -520,12 +561,34 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             return CELL_OK;
         }
 
+        case SYS_SEMAPHORE_GET_VALUE: {
+            const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t val_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            int32_t val = 0;
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                auto it = semaphores_.find(id);
+                if (it == semaphores_.end()) return CELL_EINVAL;
+                val = it->second.count;
+            }
+            if (mem && val_addr + 4 <= mem_size) write_be32(mem + val_addr, static_cast<uint32_t>(val));
+            return CELL_OK;
+        }
+
         case SYS_MUTEX_CREATE: {
             const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);
+            const uint32_t attr_addr = static_cast<uint32_t>(ppu.gpr[4]);
+            bool recursive = false;
+            if (mem && attr_addr != 0 && attr_addr + 8 <= mem_size) {
+                const uint32_t flags = read_be32(mem + attr_addr + 4);
+                recursive = (flags & 0x10u) != 0; // SYS_SYNC_RECURSIVE
+            }
             const uint32_t id = next_id_.fetch_add(1);
             {
                 std::lock_guard<std::mutex> lock(sync_mu_);
-                mutexes_[id] = Lv2Mutex{};
+                Lv2Mutex m{};
+                m.recursive = recursive;
+                mutexes_[id] = m;
             }
             if (mem && id_addr + 4 <= mem_size) write_be32(mem + id_addr, id);
             return CELL_OK;
@@ -545,8 +608,15 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             std::lock_guard<std::mutex> lock(sync_mu_);
             auto it = mutexes_.find(static_cast<uint32_t>(ppu.gpr[3]));
             if (it == mutexes_.end()) return CELL_EINVAL;
-            if (it->second.locked) return CELL_EBUSY;
+            if (it->second.locked) {
+                if (it->second.recursive && it->second.owner == caller_tid) {
+                    it->second.recursion_count++;
+                    return CELL_OK;
+                }
+                return CELL_EBUSY;
+            }
             it->second.locked = true;
+            it->second.recursion_count = 1;
             it->second.owner = caller_tid;
             return CELL_OK;
         }
@@ -561,10 +631,15 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
                 if (it == mutexes_.end()) return CELL_EINVAL;
                 if (!it->second.locked) {
                     it->second.locked = true;
+                    it->second.recursion_count = 1;
                     it->second.owner = caller_tid;
                     return CELL_OK;
                 }
                 if (it->second.owner == caller_tid) {
+                    if (it->second.recursive) {
+                        it->second.recursion_count++;
+                        return CELL_OK;
+                    }
                     return CELL_EDEADLK;
                 }
                 if (exited_.load()) return CELL_EINVAL;
@@ -576,14 +651,24 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
 
         case SYS_MUTEX_UNLOCK: {
             const uint32_t id = static_cast<uint32_t>(ppu.gpr[3]);
+            bool released = false;
             {
                 std::lock_guard<std::mutex> lock(sync_mu_);
                 auto it = mutexes_.find(id);
                 if (it == mutexes_.end()) return CELL_EINVAL;
+                if (it->second.locked && it->second.owner != 0 && it->second.owner != caller_tid) {
+                    return CELL_EPERM;
+                }
+                if (it->second.recursion_count > 1) {
+                    it->second.recursion_count--;
+                    return CELL_OK;
+                }
                 it->second.locked = false;
+                it->second.recursion_count = 0;
                 it->second.owner = 0;
+                released = true;
             }
-            sync_cv_.notify_all();
+            if (released) sync_cv_.notify_all();
             return CELL_OK;
         }
 
@@ -684,6 +769,17 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
                 auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
                 if (it == conds_.end()) return CELL_EINVAL;
                 it->second.broadcast_gen++;
+            }
+            sync_cv_.notify_all();
+            return CELL_OK;
+        }
+
+        case SYS_COND_SIGNAL_TO: {
+            {
+                std::lock_guard<std::mutex> lock(sync_mu_);
+                auto it = conds_.find(static_cast<uint32_t>(ppu.gpr[3]));
+                if (it == conds_.end()) return CELL_EINVAL;
+                it->second.signal_count++;
             }
             sync_cv_.notify_all();
             return CELL_OK;
