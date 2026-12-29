@@ -40,6 +40,15 @@ inline constexpr uint32_t NV4097_SET_SEMAPHORE_OFFSET      = 0x1D6C;
 inline constexpr uint32_t NV4097_BACK_END_WRITE_SEMAPHORE_RELEASE = 0x1D70;
 inline constexpr uint32_t NV4097_GET_REPORT                = 0x17C8;
 inline constexpr uint32_t NV4097_CLEAR_REPORT_VALUE        = 0x17CC;
+inline constexpr uint32_t NV4097_SET_ALPHA_TEST_ENABLE     = 0x0304;
+inline constexpr uint32_t NV4097_SET_ALPHA_FUNC            = 0x0308;
+inline constexpr uint32_t NV4097_SET_ALPHA_REF             = 0x030C;
+inline constexpr uint32_t NV4097_SET_COLOR_MASK            = 0x032C;
+inline constexpr uint32_t NV4097_SET_FRONT_POLYGON_MODE    = 0x0368;
+inline constexpr uint32_t NV4097_SET_BACK_POLYGON_MODE     = 0x036C;
+inline constexpr uint32_t NV4097_SET_CULL_FACE             = 0x1830;
+inline constexpr uint32_t NV4097_SET_FRONT_FACE            = 0x1834;
+inline constexpr uint32_t NV4097_SET_CULL_FACE_ENABLE      = 0x183C;
 
 // FIFO jump/call/return tags
 inline constexpr uint32_t RSX_METHOD_NON_INC = 0x40000000u;
@@ -108,6 +117,11 @@ struct RsxDrawCall {
     bool depth_write = true;
     bool stencil_test = false;
     bool blend_enable = false;
+    bool cull_face_enable = false;
+    uint32_t cull_face = 0x0405u;  // GL_BACK
+    uint32_t front_face = 0x0901u; // GL_CCW
+    uint32_t color_mask = 0x01010101u;
+    bool alpha_test_enable = false;
     uint32_t vp_hash = 0;
     uint32_t fp_hash = 0;
 };

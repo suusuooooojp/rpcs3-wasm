@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.0-wasm] — 2026-12-29
+### Added
+- **RSX NV4097 Rasterizer Expansion (`wasm/graphics/rsx_webgpu/rsx_types.h`, `rsx_command_processor.cpp`)**: Added `NV4097_SET_ALPHA_TEST_ENABLE`/`FUNC`/`REF`, `SET_COLOR_MASK`, `SET_FRONT/BACK_POLYGON_MODE`, `SET_CULL_FACE`, `SET_FRONT_FACE`, and `SET_CULL_FACE_ENABLE`, propagated into `RsxDrawCall`.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase43_rsx_nv4097_expansion()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.43.0-wasm`.
+- **Verification**: **702 ST / 709 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.42.0-wasm] — 2026-12-29
 ### Added
 - **HLE NID Registry & Core Modules (`wasm/loader/prx_loader.{h,cpp}`, `wasm/wasm_exports.cpp`)**: Added `HleModuleRegistry::RegisterCoreModules()` and `FindSymbolName()` registering stateful `cellSysmodule` (`Initialize`, `LoadModule`, `UnloadModule`, `IsLoaded`), `cellSysutil` (`CheckCallback`, `GetSystemParamInt`), and `sysPrxForUser` (`sys_process_exit`, `sys_ppu_thread_get_id`, `sys_lwmutex_create`), auto-registered on WASM init.

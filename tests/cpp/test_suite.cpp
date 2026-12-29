@@ -3078,6 +3078,34 @@ static void test_phase42_hle_core_modules() {
           "P42 unresolved NID returns CELL_ENOSYS and logs");
 }
 
+static void test_phase43_rsx_nv4097_expansion() {
+    using namespace rpcs3_wasm::rsx;
+    RsxCommandProcessor cp;
+    std::vector<RsxDrawCall> draws;
+    cp.SetDrawCallback([&](const RsxDrawCall& dc) { draws.push_back(dc); });
+
+    cp.ProcessMethod(NV4097_SET_CULL_FACE_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_CULL_FACE, 0x0404u); // GL_FRONT
+    cp.ProcessMethod(NV4097_SET_FRONT_FACE, 0x0900u); // GL_CW
+    cp.ProcessMethod(NV4097_SET_COLOR_MASK, 0x00010101u);
+    cp.ProcessMethod(NV4097_SET_ALPHA_TEST_ENABLE, 1u);
+    cp.ProcessMethod(NV4097_SET_VIEWPORT_HORIZONTAL, (640u << 16) | 10u);
+    cp.ProcessMethod(NV4097_SET_VIEWPORT_VERTICAL, (480u << 16) | 20u);
+    cp.ProcessMethod(NV4097_SET_BEGIN_END, static_cast<uint32_t>(RsxPrimitive::TriangleStrip));
+    cp.ProcessMethod(NV4097_DRAW_ARRAYS, (3u << 24) | 0u); // count=4, first=0
+
+    CHECK(draws.size() == 1u && cp.UnhandledMethods().empty(),
+          "P43 NV4097 rasterizer commands handled cleanly");
+    CHECK(draws[0].cull_face_enable && draws[0].cull_face == 0x0404u && draws[0].front_face == 0x0900u,
+          "P43 cull/front-face propagated to RsxDrawCall");
+    CHECK(draws[0].color_mask == 0x00010101u && draws[0].alpha_test_enable &&
+          draws[0].primitive == RsxPrimitive::TriangleStrip && draws[0].count == 4u,
+          "P43 color_mask/alpha_test/primitive/count propagated");
+    CHECK(draws[0].viewport.x == 10u && draws[0].viewport.y == 20u &&
+          draws[0].viewport.width == 640u && draws[0].viewport.height == 480u,
+          "P43 viewport propagated");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3131,6 +3159,7 @@ int main() {
     test_phase40_lv2_syscall_expansion();
     test_phase41_prx_reloc_expansion();
     test_phase42_hle_core_modules();
+    test_phase43_rsx_nv4097_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -44,6 +44,15 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
         case NV4097_SET_TRANSFORM_PROGRAM_LOAD:
         case NV4097_SET_TRANSFORM_CONSTANT_LOAD:
         case NV4097_CLEAR_REPORT_VALUE:
+        case NV4097_SET_ALPHA_TEST_ENABLE:
+        case NV4097_SET_ALPHA_FUNC:
+        case NV4097_SET_ALPHA_REF:
+        case NV4097_SET_COLOR_MASK:
+        case NV4097_SET_FRONT_POLYGON_MODE:
+        case NV4097_SET_BACK_POLYGON_MODE:
+        case NV4097_SET_CULL_FACE:
+        case NV4097_SET_FRONT_FACE:
+        case NV4097_SET_CULL_FACE_ENABLE:
             break;
         case NV4097_SET_VIEWPORT_HORIZONTAL:
             viewport_.x = static_cast<uint16_t>(arg & 0xFFFFu);
@@ -98,6 +107,11 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.depth_write = ReadRegister(NV4097_SET_DEPTH_MASK) != 0;
             dc.stencil_test = ReadRegister(NV4097_SET_STENCIL_TEST_ENABLE) != 0;
             dc.blend_enable = ReadRegister(NV4097_SET_BLEND_ENABLE) != 0;
+            dc.cull_face_enable = ReadRegister(NV4097_SET_CULL_FACE_ENABLE) != 0;
+            dc.cull_face = ReadRegister(NV4097_SET_CULL_FACE) ? ReadRegister(NV4097_SET_CULL_FACE) : 0x0405u;
+            dc.front_face = ReadRegister(NV4097_SET_FRONT_FACE) ? ReadRegister(NV4097_SET_FRONT_FACE) : 0x0901u;
+            dc.color_mask = ReadRegister(NV4097_SET_COLOR_MASK) ? ReadRegister(NV4097_SET_COLOR_MASK) : 0x01010101u;
+            dc.alpha_test_enable = ReadRegister(NV4097_SET_ALPHA_TEST_ENABLE) != 0;
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;
@@ -115,6 +129,11 @@ void RsxCommandProcessor::ProcessMethod(uint32_t method, uint32_t arg) {
             dc.depth_write = ReadRegister(NV4097_SET_DEPTH_MASK) != 0;
             dc.stencil_test = ReadRegister(NV4097_SET_STENCIL_TEST_ENABLE) != 0;
             dc.blend_enable = ReadRegister(NV4097_SET_BLEND_ENABLE) != 0;
+            dc.cull_face_enable = ReadRegister(NV4097_SET_CULL_FACE_ENABLE) != 0;
+            dc.cull_face = ReadRegister(NV4097_SET_CULL_FACE) ? ReadRegister(NV4097_SET_CULL_FACE) : 0x0405u;
+            dc.front_face = ReadRegister(NV4097_SET_FRONT_FACE) ? ReadRegister(NV4097_SET_FRONT_FACE) : 0x0901u;
+            dc.color_mask = ReadRegister(NV4097_SET_COLOR_MASK) ? ReadRegister(NV4097_SET_COLOR_MASK) : 0x01010101u;
+            dc.alpha_test_enable = ReadRegister(NV4097_SET_ALPHA_TEST_ENABLE) != 0;
             draws_issued_++;
             if (on_draw_) on_draw_(dc);
             break;
