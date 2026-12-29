@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0-wasm] — 2026-12-29
+### Added
+- **SPU `op11` Expansion (`wasm/cpu/spu_interpreter.cpp`)**: Added 12 upstream-verified `op11` instructions: `BIZ` (`0x128`), `BINZ` (`0x129`), `BIHZ` (`0x12A`), `BIHNZ` (`0x12B`), `BISL` (`0x1A9`), `ROTQMBYI` (`0x1FD`), `CGX` (`0x342`), `BGX` (`0x343`), `MPYS` (`0x3C7`), `FCMGT` (`0x2CA`), `FCMEQ` (`0x3CA`), `FI` (`0x3D4`). Automated audit against pinned `RPCS3/rpcs3@127867be` `SPUOpcodes.h`: **122/140 `op11` implemented, 0 mismatches**.
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase36_spu_op11_expansion()` covering indirect conditional branches, `BISL` link save, `ROTQMBYI` zero-fill, `CGX`/`BGX` carry/borrow propagation, `MPYS`, and `FCMGT`/`FCMEQ` NaN/magnitude behavior.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.36.0-wasm`.
+- **Verification**: **638 ST / 645 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.35.0-wasm] — 2026-12-29
 ### Added
 - **PPU VMX FP Rounding & Convert Ops (`wasm/cpu/ppu_interpreter.cpp`)**: Added `VRFIN` (`0x20A`), `VRFIZ` (`0x24A`), `VRFIP` (`0x28A`), `VRFIM` (`0x2CA`), `VCFUX` (`0x30A`), `VCFSX` (`0x34A`), `VCTUXS` (`0x38A`), `VCTSXS` (`0x3CA`) with NaN/Inf/saturation (`VSCR[SAT]`).

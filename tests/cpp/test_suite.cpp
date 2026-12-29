@@ -2655,6 +2655,97 @@ static void test_phase35_vmx_fp_round_convert() {
     CHECK((s.vscr & 1u) == 1u, "P35 VCT*XS sets VSCR[SAT]");
 }
 
+static void test_phase36_spu_op11_expansion() {
+    auto enc_rr = [](uint32_t op11, uint32_t rb, uint32_t ra, uint32_t rt) -> uint32_t {
+        return (op11 << 21) | ((rb & 0x7Fu) << 14) | ((ra & 0x7Fu) << 7) | (rt & 0x7Fu);
+    };
+
+    SpuInterpreter spu;
+    auto run_one = [&](uint32_t insn, uint32_t pc = 0x100u) {
+        spu.WriteLsBe32(pc, insn);
+        spu.State().pc = pc;
+        spu.State().npc = pc + 4u;
+        spu.Step();
+    };
+
+    // BIZ (0x128) & BINZ (0x129)
+    spu.State().gpr[1].u32[0] = 0x200u;
+    spu.State().gpr[2].u32[0] = 0u;
+    run_one(enc_rr(0x128u, 0, 1, 2), 0x100u);
+    CHECK(spu.State().npc == 0x200u, "SPU BIZ branches when word==0");
+
+    spu.State().gpr[2].u32[0] = 7u;
+    run_one(enc_rr(0x128u, 0, 1, 2), 0x100u);
+    CHECK(spu.State().npc == 0x104u, "SPU BIZ falls through when word!=0");
+
+    run_one(enc_rr(0x129u, 0, 1, 2), 0x100u);
+    CHECK(spu.State().npc == 0x200u, "SPU BINZ branches when word!=0");
+
+    // BIHZ (0x12A) & BIHNZ (0x12B)
+    spu.State().gpr[2].u32[0] = 0xFFFF0000u; // u16[0] == 0
+    run_one(enc_rr(0x12Au, 0, 1, 2), 0x100u);
+    CHECK(spu.State().npc == 0x200u, "SPU BIHZ branches when halfword==0");
+
+    spu.State().gpr[2].u32[0] = 0x00000001u; // u16[0] == 1
+    run_one(enc_rr(0x12Bu, 0, 1, 2), 0x100u);
+    CHECK(spu.State().npc == 0x200u, "SPU BIHNZ branches when halfword!=0");
+
+    // BISL (0x1A9)
+    spu.State().gpr[3] = V128{};
+    run_one(enc_rr(0x1A9u, 0, 1, 3), 0x100u);
+    CHECK(spu.State().npc == 0x200u && spu.State().gpr[3].u32[0] == 0x104u,
+                "SPU BISL branches and saves return address");
+
+    // ROTQMBYI (0x1FD) — shift right by 4 bytes (i7 = -4 = 0x7C)
+    for (uint8_t i = 0; i < 16; ++i) spu.State().gpr[4].u8[i] = static_cast<uint8_t>(i + 1);
+    run_one(enc_rr(0x1FDu, 0x7Cu, 4, 5), 0x100u);
+    CHECK(spu.State().gpr[5].u8[0] == 5u && spu.State().gpr[5].u8[11] == 16u &&
+                spu.State().gpr[5].u8[12] == 0u,
+                "SPU ROTQMBYI shifts right by 4 bytes with zero fill");
+
+    // CGX (0x342)
+    spu.State().gpr[6].u32[0] = 0xFFFFFFFFu;
+    spu.State().gpr[7].u32[0] = 0u;
+    spu.State().gpr[8].u32[0] = 1u; // carry in
+    run_one(enc_rr(0x342u, 7, 6, 8), 0x100u);
+    CHECK(spu.State().gpr[8].u32[0] == 1u, "SPU CGX propagates carry");
+
+    // BGX (0x343)
+    spu.State().gpr[6].u32[0] = 5u;
+    spu.State().gpr[7].u32[0] = 5u;
+    spu.State().gpr[8].u32[0] = 1u; // no borrow in
+    run_one(enc_rr(0x343u, 7, 6, 8), 0x100u);
+    CHECK(spu.State().gpr[8].u32[0] == 1u, "SPU BGX b>=a with carry_in=1 => 1");
+
+    // MPYS (0x3C7)
+    spu.State().gpr[6].u32[0] = 0x4000u; // 16384
+    spu.State().gpr[7].u32[0] = 0x4000u; // 16384
+    run_one(enc_rr(0x3C7u, 7, 6, 9), 0x100u);
+    CHECK(spu.State().gpr[9].s32[0] == 4096, "SPU MPYS (16384*16384)>>16 == 4096");
+
+    // FCMGT (0x2CA) & FCMEQ (0x3CA) including NaN
+    spu.State().gpr[10].f32[0] = -3.0f;
+    spu.State().gpr[11].f32[0] = 2.0f;
+    spu.State().gpr[10].f32[1] = -2.5f;
+    spu.State().gpr[11].f32[1] = 2.5f;
+    spu.State().gpr[10].f32[2] = std::numeric_limits<float>::quiet_NaN();
+    spu.State().gpr[11].f32[2] = 1.0f;
+    run_one(enc_rr(0x2CAu, 11, 10, 12), 0x100u);
+    CHECK(spu.State().gpr[12].u32[0] == 0xFFFFFFFFu && spu.State().gpr[12].u32[1] == 0u &&
+                spu.State().gpr[12].u32[2] == 0u,
+                "SPU FCMGT compares magnitudes and rejects NaN");
+
+    run_one(enc_rr(0x3CAu, 11, 10, 13), 0x100u);
+    CHECK(spu.State().gpr[13].u32[0] == 0u && spu.State().gpr[13].u32[1] == 0xFFFFFFFFu &&
+                spu.State().gpr[13].u32[2] == 0u,
+                "SPU FCMEQ compares magnitudes and rejects NaN");
+
+    // FI (0x3D4)
+    run_one(enc_rr(0x3D4u, 11, 10, 14), 0x100u);
+    CHECK(spu.State().gpr[14].f32[0] == 2.0f && spu.State().gpr[14].f32[1] == 2.5f,
+                "SPU FI returns estimate operand");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -2701,6 +2792,7 @@ int main() {
     test_phase33_vmx_pack_unpack();
     test_phase34_vmx_logic_sel_and_pack_shift();
     test_phase35_vmx_fp_round_convert();
+    test_phase36_spu_op11_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

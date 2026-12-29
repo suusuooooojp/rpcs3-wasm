@@ -2,6 +2,7 @@
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
 
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -1160,6 +1161,94 @@ bool SpuInterpreter::Step() {
             case 0x144u: { // STQX
                 const uint32_t addr = (state_.gpr[ra].u32[0] + state_.gpr[rb].u32[0]) & (kSpuLsMask & ~0xFu);
                 spu_write_v128_be(local_store_.data(), addr, state_.gpr[rt]);
+                break;
+            }
+            case 0x128u: { // BIZ (branch indirect if zero word)
+                if (state_.gpr[rt].u32[0] == 0u) {
+                    state_.npc = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
+                }
+                break;
+            }
+            case 0x129u: { // BINZ (branch indirect if not zero word)
+                if (state_.gpr[rt].u32[0] != 0u) {
+                    state_.npc = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
+                }
+                break;
+            }
+            case 0x12Au: { // BIHZ (branch indirect if zero halfword)
+                if (state_.gpr[rt].u16[0] == 0u) {
+                    state_.npc = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
+                }
+                break;
+            }
+            case 0x12Bu: { // BIHNZ (branch indirect if not zero halfword)
+                if (state_.gpr[rt].u16[0] != 0u) {
+                    state_.npc = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
+                }
+                break;
+            }
+            case 0x1A9u: { // BISL (branch indirect and set link)
+                const uint32_t target = state_.gpr[ra].u32[0] & (kSpuLsMask & ~3u);
+                const uint32_t ret = state_.npc;
+                state_.gpr[rt] = V128{};
+                state_.gpr[rt].u32[0] = ret;
+                state_.npc = target;
+                break;
+            }
+            case 0x1FDu: { // ROTQMBYI (rotate quadword & mask by bytes immediate)
+                const uint32_t s = (0u - static_cast<uint32_t>(sign_extend(rb, 7))) & 0x1Fu;
+                const V128 a = state_.gpr[ra];
+                V128 res{};
+                for (uint32_t i = 0; i < 16; ++i) {
+                    res.u8[i] = (i + s < 16u) ? a.u8[i + s] : 0u;
+                }
+                state_.gpr[rt] = res;
+                break;
+            }
+            case 0x342u: { // CGX (carry generate extended)
+                for (int i = 0; i < 4; ++i) {
+                    const uint64_t a = state_.gpr[ra].u32[i];
+                    const uint64_t b = state_.gpr[rb].u32[i];
+                    const uint64_t c = state_.gpr[rt].u32[i] & 1u;
+                    state_.gpr[rt].u32[i] = (a + b + c) > 0xFFFFFFFFull ? 1u : 0u;
+                }
+                break;
+            }
+            case 0x343u: { // BGX (borrow generate extended)
+                for (int i = 0; i < 4; ++i) {
+                    const uint64_t a = state_.gpr[ra].u32[i];
+                    const uint64_t b = state_.gpr[rb].u32[i];
+                    const uint64_t c = state_.gpr[rt].u32[i] & 1u;
+                    state_.gpr[rt].u32[i] = (b >= a + (1u - c)) ? 1u : 0u;
+                }
+                break;
+            }
+            case 0x3C7u: { // MPYS (multiply and shift right)
+                for (int i = 0; i < 4; ++i) {
+                    const int32_t a = static_cast<int16_t>(state_.gpr[ra].u32[i] & 0xFFFFu);
+                    const int32_t b = static_cast<int16_t>(state_.gpr[rb].u32[i] & 0xFFFFu);
+                    state_.gpr[rt].s32[i] = (a * b) >> 16;
+                }
+                break;
+            }
+            case 0x2CAu: { // FCMGT (floating compare magnitude greater than)
+                for (int i = 0; i < 4; ++i) {
+                    const float fa = state_.gpr[ra].f32[i];
+                    const float fb = state_.gpr[rb].f32[i];
+                    state_.gpr[rt].u32[i] = (std::fabs(fa) > std::fabs(fb)) ? 0xFFFFFFFFu : 0u;
+                }
+                break;
+            }
+            case 0x3CAu: { // FCMEQ (floating compare magnitude equal)
+                for (int i = 0; i < 4; ++i) {
+                    const float fa = state_.gpr[ra].f32[i];
+                    const float fb = state_.gpr[rb].f32[i];
+                    state_.gpr[rt].u32[i] = (std::fabs(fa) == std::fabs(fb)) ? 0xFFFFFFFFu : 0u;
+                }
+                break;
+            }
+            case 0x3D4u: { // FI (floating interpolate)
+                state_.gpr[rt] = state_.gpr[rb];
                 break;
             }
             case 0x1A8u: { // BI
