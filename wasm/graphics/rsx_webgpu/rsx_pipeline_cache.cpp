@@ -21,6 +21,11 @@ PipelineKey PipelineKey::FromDrawCall(const RsxDrawCall& dc, uint32_t color_form
     k.front_face = dc.front_face;
     k.color_mask = dc.color_mask;
     k.alpha_test_enable = dc.alpha_test_enable;
+    k.depth_func = dc.depth_func;
+    k.blend_sfactor = dc.blend_sfactor;
+    k.blend_dfactor = dc.blend_dfactor;
+    k.blend_equation = dc.blend_equation;
+    k.texture0_format = dc.texture0_format;
     return k;
 }
 
@@ -43,6 +48,11 @@ uint64_t PipelineKey::ComputeHash() const {
     mix(front_face);
     mix(color_mask);
     mix(alpha_test_enable ? 1ULL : 0ULL);
+    mix(depth_func);
+    mix(blend_sfactor);
+    mix(blend_dfactor);
+    mix(blend_equation);
+    mix(texture0_format);
     return h;
 }
 

@@ -3552,6 +3552,32 @@ static void test_phase58_rsx_texture_depth_blend() {
           "P58 RSX texture0 offset and format propagated");
 }
 
+static void test_phase59_webgpu_pipeline_integration() {
+    using namespace rpcs3_wasm::rsx;
+    RsxDrawCall a{};
+    RsxDrawCall b{};
+    b.depth_func = 0x0203u; // GL_LEQUAL
+    RsxDrawCall c{};
+    c.blend_enable = true;
+    c.blend_sfactor = 0x0302u;
+    c.blend_dfactor = 0x0303u;
+    RsxDrawCall d{};
+    d.texture0_format = 0x85u;
+
+    const uint64_t ha = PipelineKey::FromDrawCall(a).ComputeHash();
+    const uint64_t hb = PipelineKey::FromDrawCall(b).ComputeHash();
+    const uint64_t hc = PipelineKey::FromDrawCall(c).ComputeHash();
+    const uint64_t hd = PipelineKey::FromDrawCall(d).ComputeHash();
+
+    CHECK(ha != hb && ha != hc && ha != hd && hb != hc && hc != hd,
+          "P59 PipelineKey hashes distinguish depth_func, blend, and texture0_format");
+
+    RsxPipelineCache cache;
+    PipelineCacheEntry e{ha, "vs", "fs", 0, 1};
+    CHECK(cache.Insert(e) && cache.Lookup(ha, 2) != nullptr && cache.Lookup(hb, 2) == nullptr,
+          "P59 RsxPipelineCache hits exact key and misses divergent state");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3620,6 +3646,7 @@ int main() {
     test_phase56_prx_symbol_resolution();
     test_phase57_hle_library_expansion();
     test_phase58_rsx_texture_depth_blend();
+    test_phase59_webgpu_pipeline_integration();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

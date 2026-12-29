@@ -22,6 +22,11 @@ struct PipelineKey {
     uint32_t front_face = 0x0901u;
     uint32_t color_mask = 0x01010101u;
     bool alpha_test_enable = false;
+    uint32_t depth_func = 0x0201u;
+    uint32_t blend_sfactor = 0x0001u;
+    uint32_t blend_dfactor = 0x0000u;
+    uint32_t blend_equation = 0x8006u;
+    uint32_t texture0_format = 0;
 
     static PipelineKey FromDrawCall(const RsxDrawCall& dc, uint32_t color_format_hash = 0);
     uint64_t ComputeHash() const;
