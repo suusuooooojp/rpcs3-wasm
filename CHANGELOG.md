@@ -1,3 +1,18 @@
+## [0.70.0-wasm] — 2026-12-29
+- **Comprehensive Homebrew E2E**: Added `test_phase70_comprehensive_homebrew_e2e()` verifying PPC64 ELF64 execution, cooperative PPU context switching, SPU `op10` `CFLTS`, explicit `SCE\0` rejection, `AudioBridge`, and `InputBridge`.
+- **Verified**: ST C++ **837 passed, 0 failed**; PT C++ **844 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
+## [0.61.0-wasm] — [0.69.0-wasm] Summary
+- `0.61.0-wasm`: SPU upstream audit fix (`MPYA`/`FMA`/`FMS` `op4` encoding) + `op10` (`CFLTS`/`CFLTU`/`CSFLT`/`CUFLT`) + `HBRA`/`HBRR`.
+- `0.62.0-wasm`: SPU DMA list stall-and-notify bit (`0x80000000`) + `MFC_GETS`/`PUTS`/`SNDSIG/B/F`.
+- `0.63.0-wasm`: `Lv2Bridge` cooperative PPU thread context table (`SaveThreadContext`/`LoadThreadContext`/`SwitchThreadContext`).
+- `0.64.0-wasm`: LV2 `SYS_MMAPPER_FREE_ADDRESS` (`331`), `SYS_MMAPPER_SEARCH_AND_MAP` (`337`), `SYS_MEMORY_ALLOCATE_FROM_CONTAINER` (`350`).
+- `0.65.0-wasm`: VFS `SYS_FS_GET_BLOCK_SIZE` (`823`), `SYS_FS_TEST` (`834`), and savedata write/fsync/close/reopen/readback test.
+- `0.66.0-wasm`: `PrxLoader` `GetExportCount`, `GetTotalRelocationsApplied`, `HasUnresolvedSymbols`.
+- `0.67.0-wasm`: HLE core libraries expanded with `cellFs`, `cellResc`, and `cellGame` real NIDs.
+- `0.68.0-wasm`: Cg→WGSL shader translator `SNE`, `TXL`, and `TXB` texture LOD ops.
+- `0.69.0-wasm`: Integrated `RsxCommandProcessor` + `PipelineKey` + `RsxShaderTranslator` + `AudioBridge` (clamped master volume) + `InputBridge`.
+
 ## [0.60.0-wasm] — 2026-12-29
 - **Multi-Homebrew Integration**: Added `test_phase60_multi_homebrew_integration()` booting 3 distinct synthetic `EM_PPC64` `ET_EXEC` ELF64 titles across PPU/LV2/VFS/SPU/RSX.
 - **Verified**: ST C++ **784 passed, 0 failed**; PT C++ **791 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.

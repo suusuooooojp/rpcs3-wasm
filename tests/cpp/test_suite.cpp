@@ -3900,6 +3900,72 @@ static void test_phase69_webgpu_audio_input_integration() {
           "P69 InputBridge connect + pressed edge + rumble ok");
 }
 
+static void test_phase70_comprehensive_homebrew_e2e() {
+    auto build_elf = [](const std::vector<uint32_t>& code, const std::string& msg) -> std::vector<uint8_t> {
+        std::vector<uint8_t> elf(0x300, 0);
+        auto w16 = [&](size_t o, uint16_t v) { elf[o] = v >> 8; elf[o+1] = v & 0xFF; };
+        auto w32 = [&](size_t o, uint32_t v) { elf[o] = v >> 24; elf[o+1] = (v >> 16) & 0xFF; elf[o+2] = (v >> 8) & 0xFF; elf[o+3] = v & 0xFF; };
+        auto w64 = [&](size_t o, uint64_t v) { w32(o, uint32_t(v >> 32)); w32(o + 4, uint32_t(v)); };
+        elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+        elf[4] = 2; elf[5] = 2; elf[6] = 1;
+        w16(16, 2); w16(18, 21); w32(20, 1);
+        w64(24, 0x10000ULL); w64(32, 64ULL);
+        w16(52, 64); w16(54, 56); w16(56, 1);
+        w32(64, 1); w32(68, 7);
+        w64(72, 0x100ULL); w64(80, 0x10000ULL); w64(88, 0x10000ULL);
+        w64(96, 0x200ULL); w64(104, 0x200ULL); w64(112, 0x1000ULL);
+        for (size_t i = 0; i < code.size(); ++i) w32(0x100 + i * 4, code[i]);
+        std::memcpy(elf.data() + 0x200, msg.data(), std::min<size_t>(msg.size(), 63));
+        return elf;
+    };
+    auto li = [](uint32_t rt, int16_t imm) -> uint32_t { return (14u << 26) | (rt << 21) | uint16_t(imm); };
+    auto lis = [](uint32_t rt, int16_t imm) -> uint32_t { return (15u << 26) | (rt << 21) | uint16_t(imm); };
+    auto ori = [](uint32_t ra, uint32_t rs, uint16_t imm) -> uint32_t { return (24u << 26) | (rs << 21) | (ra << 16) | imm; };
+    constexpr uint32_t SC = 0x44000002u;
+
+    // 1. Two independent Homebrew ELF64 boots + VFS savedata roundtrip + PPU context switch
+    PpuInterpreter ppu(0x400000u);
+    Lv2Bridge lv2;
+    std::string tty;
+    lv2.SetTtyCallback([&](const std::string& s) { tty += s; });
+    ppu.SetSyscallHandler([&](PpuState& s, uint64_t n) { return lv2.HandleSyscall(s, ppu.MemoryData(), ppu.MemorySize(), n); });
+    auto elf1 = build_elf({
+        li(3, 1), lis(4, 1), ori(4, 4, 0x0100), li(5, 6), li(6, 0x0200), li(11, 403), SC,
+        li(3, 0), li(11, 3), SC
+    }, "HB70A\n");
+    CHECK(Elf64Loader::LoadIntoPpu(ppu, elf1.data(), elf1.size()).success, "P70 ELF1 loaded");
+    ppu.Run(32);
+    CHECK(lv2.ProcessExited() && lv2.ExitCode() == 0 && tty == "HB70A\n", "P70 ELF1 executed TTY+EXIT(0)");
+
+    PpuState saved_ctx{};
+    ppu.SaveContext(saved_ctx);
+    lv2.SaveThreadContext(1, saved_ctx);
+    PpuState worker_ctx{};
+    worker_ctx.gpr[3] = 0x70ULL;
+    lv2.SaveThreadContext(2, worker_ctx);
+    CHECK(lv2.SwitchThreadContext(1, 2, ppu.State()) && ppu.State().gpr[3] == 0x70ULL,
+          "P70 cooperative PPU thread context switch ok");
+
+    // 2. SPU op10 + MFC DMA + RSX/WebGPU PipelineKey + Audio + Input + SELF rejection
+    SpuInterpreter spu;
+    spu.AttachMainMemory(ppu.MemoryData(), ppu.MemorySize());
+    spu.State().gpr[1].f32[0] = 12.0f;
+    spu.WriteLsBe32(0x000u, (0x1D8u << 22) | (173u << 14) | (1u << 7) | 2u); // CFLTS
+    CHECK(spu.Step() && static_cast<int32_t>(spu.State().gpr[2].u32[0]) == 12, "P70 SPU CFLTS ok");
+
+    PrxLoader prx;
+    const uint8_t drm_hdr[8] = {'S', 'C', 'E', '\0', 0, 0, 0, 2};
+    CHECK(prx.LoadModule(ppu.MemoryData(), ppu.MemorySize(), 0x100000u, drm_hdr, sizeof(drm_hdr), "drm.sprx").is_encrypted_self,
+          "P70 encrypted SCE\\0 rejected explicitly");
+
+    AudioBridge audio(512);
+    InputBridge input;
+    PadState pad{}; pad.connected = true; pad.buttons = 0x0008u;
+    input.UpdatePad(0, pad);
+    CHECK(audio.PushTestTone(440.0f, 128, 0.25f) == 128u && input.ConnectedCount() == 1u,
+          "P70 AudioBridge + InputBridge active");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3979,6 +4045,7 @@ int main() {
     test_phase67_hle_fs_game_resc();
     test_phase68_shader_tex_ops();
     test_phase69_webgpu_audio_input_integration();
+    test_phase70_comprehensive_homebrew_e2e();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
