@@ -3578,6 +3578,104 @@ static void test_phase59_webgpu_pipeline_integration() {
           "P59 RsxPipelineCache hits exact key and misses divergent state");
 }
 
+static void test_phase60_multi_homebrew_integration() {
+    auto build_ppc64_elf = [](const std::vector<uint32_t>& code, const std::string& msg) -> std::vector<uint8_t> {
+        std::vector<uint8_t> elf(0x300, 0);
+        auto w16 = [&](size_t o, uint16_t v) { elf[o] = v >> 8; elf[o+1] = v & 0xFF; };
+        auto w32 = [&](size_t o, uint32_t v) { elf[o] = v >> 24; elf[o+1] = (v >> 16) & 0xFF; elf[o+2] = (v >> 8) & 0xFF; elf[o+3] = v & 0xFF; };
+        auto w64 = [&](size_t o, uint64_t v) { w32(o, uint32_t(v >> 32)); w32(o + 4, uint32_t(v)); };
+        elf[0] = 0x7F; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+        elf[4] = 2; elf[5] = 2; elf[6] = 1; // ELF64, BE, v1
+        w16(16, 2);   // ET_EXEC
+        w16(18, 21);  // EM_PPC64
+        w32(20, 1);
+        w64(24, 0x10000ULL); // e_entry
+        w64(32, 64ULL);      // e_phoff
+        w16(52, 64); w16(54, 56); w16(56, 1);
+        // PT_LOAD
+        w32(64, 1); w32(68, 7);
+        w64(72, 0x100ULL); w64(80, 0x10000ULL); w64(88, 0x10000ULL);
+        w64(96, 0x200ULL); w64(104, 0x200ULL); w64(112, 0x1000ULL);
+        for (size_t i = 0; i < code.size(); ++i) w32(0x100 + i * 4, code[i]);
+        std::memcpy(elf.data() + 0x200, msg.data(), std::min<size_t>(msg.size(), 63));
+        return elf;
+    };
+    auto li = [](uint32_t rt, int16_t imm) -> uint32_t { return (14u << 26) | (rt << 21) | (uint16_t(imm)); };
+    auto lis = [](uint32_t rt, int16_t imm) -> uint32_t { return (15u << 26) | (rt << 21) | (uint16_t(imm)); };
+    auto ori = [](uint32_t ra, uint32_t rs, uint16_t imm) -> uint32_t { return (24u << 26) | (rs << 21) | (ra << 16) | imm; };
+    constexpr uint32_t SC = 0x44000002u;
+
+    // Title A: HelloTTY (GETPID -> TTY_WRITE("TITLE_A\n") -> EXIT(0))
+    {
+        PpuInterpreter ppu(0x40000u);
+        Lv2Bridge lv2;
+        std::string tty;
+        lv2.SetTtyCallback([&](const std::string& s) { tty += s; });
+        ppu.SetSyscallHandler([&](PpuState& s, uint64_t num) { return lv2.HandleSyscall(s, ppu.MemoryData(), ppu.MemorySize(), num); });
+        auto elf = build_ppc64_elf({
+            li(11, 1), SC,
+            li(3, 1), lis(4, 1), ori(4, 4, 0x0100), li(5, 8), li(6, 0x0200), li(11, 403), SC,
+            li(3, 0), li(11, 3), SC
+        }, "TITLE_A\n");
+        auto load = Elf64Loader::LoadIntoPpu(ppu, elf.data(), elf.size());
+        CHECK(load.success, "P60 Title A ELF64 loaded");
+        ppu.Run(32);
+        CHECK(lv2.ProcessExited() && lv2.ExitCode() == 0 && tty == "TITLE_A\n",
+              "P60 Title A ran GETPID+TTY_WRITE+EXIT(0)");
+    }
+
+    // Title B: MemVfsApp (CONTAINER_CREATE -> FS_MKDIR -> EXIT(7))
+    {
+        PpuInterpreter ppu(0x40000u);
+        Lv2Bridge lv2;
+        ppu.SetSyscallHandler([&](PpuState& s, uint64_t num) { return lv2.HandleSyscall(s, ppu.MemoryData(), ppu.MemorySize(), num); });
+        auto elf = build_ppc64_elf({
+            lis(3, 1), ori(3, 3, 0x0180), lis(4, 1), ori(4, 4, 0x0000), li(11, 324), SC,
+            lis(3, 1), ori(3, 3, 0x0100), li(11, 811), SC,
+            li(3, 7), li(11, 3), SC
+        }, "/dev_hdd0/game/HB002");
+        auto load = Elf64Loader::LoadIntoPpu(ppu, elf.data(), elf.size());
+        CHECK(load.success, "P60 Title B ELF64 loaded");
+        ppu.Run(32);
+        CHECK(lv2.ProcessExited() && lv2.ExitCode() == 7,
+              "P60 Title B ran CONTAINER_CREATE+FS_MKDIR+EXIT(7)");
+    }
+
+    // Title C: RsxSpuApp (GETPPID -> TTY_WRITE("TITLE_C\n") -> EXIT(0)) + SPU MFC + RSX draw
+    {
+        PpuInterpreter ppu(0x40000u);
+        Lv2Bridge lv2;
+        std::string tty;
+        lv2.SetTtyCallback([&](const std::string& s) { tty += s; });
+        ppu.SetSyscallHandler([&](PpuState& s, uint64_t num) { return lv2.HandleSyscall(s, ppu.MemoryData(), ppu.MemorySize(), num); });
+        auto elf = build_ppc64_elf({
+            li(11, 18), SC,
+            li(3, 1), lis(4, 1), ori(4, 4, 0x0100), li(5, 8), li(6, 0x0200), li(11, 403), SC,
+            li(3, 0), li(11, 3), SC
+        }, "TITLE_C\n");
+        auto load = Elf64Loader::LoadIntoPpu(ppu, elf.data(), elf.size());
+        CHECK(load.success, "P60 Title C ELF64 loaded");
+        ppu.Run(32);
+        CHECK(lv2.ProcessExited() && lv2.ExitCode() == 0 && tty == "TITLE_C\n",
+              "P60 Title C ran GETPPID+TTY_WRITE+EXIT(0)");
+
+        SpuInterpreter spu;
+        spu.AttachMainMemory(ppu.MemoryData(), ppu.MemorySize());
+        MfcCommand bar{0, 0, 0, 0, 1, MFC_BARRIER_CMD};
+        CHECK(spu.ExecuteMfcDma(bar), "P60 Title C SPU MFC_BARRIER ok");
+
+        using namespace rpcs3_wasm::rsx;
+        RsxCommandProcessor cp;
+        RsxDrawCall dc{};
+        cp.SetDrawCallback([&](const RsxDrawCall& d) { dc = d; });
+        cp.ProcessMethod(NV4097_SET_DEPTH_FUNC, 0x0203u);
+        cp.ProcessMethod(NV4097_SET_TEXTURE_FORMAT0, 0x85u);
+        cp.ProcessMethod(NV4097_DRAW_ARRAYS, (2u << 24) | 0u);
+        CHECK(dc.depth_func == 0x0203u && PipelineKey::FromDrawCall(dc).ComputeHash() != 0ULL,
+              "P60 Title C RSX draw + PipelineKey hash ok");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3647,6 +3745,7 @@ int main() {
     test_phase57_hle_library_expansion();
     test_phase58_rsx_texture_depth_blend();
     test_phase59_webgpu_pipeline_integration();
+    test_phase60_multi_homebrew_integration();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

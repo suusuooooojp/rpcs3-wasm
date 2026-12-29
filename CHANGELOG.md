@@ -1,3 +1,19 @@
+## [0.60.0-wasm] — 2026-12-29
+- **Multi-Homebrew Integration**: Added `test_phase60_multi_homebrew_integration()` booting 3 distinct synthetic `EM_PPC64` `ET_EXEC` ELF64 titles across PPU/LV2/VFS/SPU/RSX.
+- **Verified**: ST C++ **784 passed, 0 failed**; PT C++ **791 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+- **SPU `op11` Audit**: **140/140 (100.0%)** implemented (`missing=[]`).
+
+## [0.51.0-wasm] — [0.59.0-wasm] Summary
+- `0.51.0-wasm`: PPU/SPU opcode audit & complete SPU `op11` (`MFSPR`, `MTSPR`, `IRET`, `BISLED` → 140/140).
+- `0.52.0-wasm`: PPU `SaveContext`/`RestoreContext`/`SwitchContext` with LL/SC reservation invalidation.
+- `0.53.0-wasm`: SPU MFC DMA expansion (`MFC_GETB/F`, `MFC_PUTB/F`, `MFC_PUTR/B/F`, `MFC_BARRIER/EIEIO/SYNC`).
+- `0.54.0-wasm`: LV2 memory containers (`324`/`325`/`343`), `SYS_MMAPPER_ALLOCATE_ADDRESS` (`330`), `SYS_MEMORY_GET_PAGE_ATTRIBUTE` (`351`).
+- `0.55.0-wasm`: VFS directory & savedata syscalls (`MKDIR`/`RMDIR`/`OPENDIR`/`READDIR`/`CLOSEDIR`/`FSYNC`).
+- `0.56.0-wasm`: `PrxLoader` batch import resolution, module lookup, handle listing, and truncated `SCE\0` fix.
+- `0.57.0-wasm`: HLE core library expansion (`cellGcmSys`, `cellAudio`, `cellPad` NIDs).
+- `0.58.0-wasm`: RSX texture unit 0, `depth_func`, and blend factor/equation propagation.
+- `0.59.0-wasm`: WebGPU `PipelineKey` integration for `depth_func`, blend state, and `texture0_format`.
+
 # Changelog
 
 ## [0.50.0-wasm] — 2026-12-29

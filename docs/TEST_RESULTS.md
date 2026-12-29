@@ -1,31 +1,11 @@
-# Test & Benchmark Results
+# Test Results — `0.60.0-wasm`
 
-Date: 2026-12-29  
-Version: `0.50.0-wasm`  
-Upstream RPCS3 Commit: `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`  
-Toolchain: Emscripten `7.0.5` (`-O3 -msimd128`), Node.js `v22.24.0`, Google Chrome `159.0.8154.112` (Vulkan SwiftShader)
+Updated: 2026-12-29
 
-## Automated Test Suites
-
-| Suite | Mode | Result | Evidence |
-| --- | --- | --- | --- |
-| C++ WASM Unit Tests | Single-Thread + SIMD128 | **728 passed, 0 failed** (incl. P50 integrated release; SPU `op11` **136/140, 0 mismatches**) | `node build-wasm/rpcs3_wasm_tests.js` |
-| C++ WASM Unit Tests | Pthreads (10 cores) + SIMD128 | **735 passed, 0 failed** (incl. P49..P13 integration + concurrent PPU/SPU workers) | `node build-wasm-pthreads/rpcs3_wasm_tests.js` |
-| JS Runtime & WASM Load Tests | Node.js ESM | **51 passed, 0 failed** (incl. PRX/HLE exports & encrypted SPRX rejection, 440Hz PCM round-trip) | `node tests/js/browser_runtime.test.mjs` |
-| **Real Browser CDP E2E** | **Chrome 159 (SwiftShader Vulkan + 2x PPC64 ELF64 + RSX→WebGPU + AudioBridge→AudioWorklet)** | **18 passed, 0 failed, 0 warnings** (`elf1`, `elf2` multi-syscall, `rsxGpuPixel=[51,102,153,255]`, `AudioBridge→AudioWorklet peak=0.250`, `selfRc=-2`) | `node tests/e2e/browser_cdp_e2e.mjs` + `docs/screenshots/e2e_webgpu_canvas.png` |
-
-## CPU Interpreter Benchmarks (WASM `-O3 -msimd128`, 1,000,000 instructions)
-
-| Interpreter | Mode | Elapsed (ms) | Throughput (MIPS) | Decode Cache Hits |
-| --- | --- | --- | --- | --- |
-| PPU Interpreter | Single-Thread + SIMD128 | 38.63 ms | **25.89 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Single-Thread + SIMD128 | 48.48 ms | **20.63 MIPS** | N/A |
-| PPU Interpreter | Pthreads + SIMD128 (10 cores) | 36.35 ms | **27.51 MIPS** | 999,998 / 1,000,000 |
-| SPU Interpreter | Pthreads + SIMD128 (10 cores) | 47.60 ms | **21.01 MIPS** | N/A |
-
-*Benchmark program: tight 2-instruction loop (`addi`/`b` for PPU, `a`/`br` for SPU).*
-
-## Historical Bug Fixes
-- **Phase 2 (`407fac3`)**: Fixed use-after-free in `MemoryBudget` eviction callbacks.
-- **0.19.0-wasm (`5f98380`)**: Fixed unconditional `TW`/`TWI` trap bug to evaluate 5-bit `TO` conditions.
-- **0.21.0-wasm (`0cb878c`)**: Fixed `PrxLoader::LoadModule` skipping `SHF_ALLOC` sections when `e_phnum == 0` and overwriting `mod.mapped_size`.
+| Suite | Result | Notes |
+| --- | --- | --- |
+| Single-thread C++ (`build-wasm/rpcs3_wasm_tests.js`) | **784 passed, 0 failed** | PPU `26.05 MIPS`, SPU `23.24 MIPS`, decode cache hits `999998` |
+| Pthreads C++ (`build-wasm-pthreads/rpcs3_wasm_tests.js`, 10 cores) | **791 passed, 0 failed** | PPU `27.24 MIPS`, SPU `21.76 MIPS`, decode cache hits `999998` |
+| JavaScript Runtime (`tests/js/browser_runtime.test.mjs`) | **51 passed, 0 failed** | WASM `0.60.0-wasm` load, AudioBridge, Runtime checks |
+| Real Chrome 159 CDP E2E (`tests/e2e/browser_cdp_e2e.mjs`) | **18 passed, 0 failed, 0 warnings** | `elf1`, `elf2`, `selfRc=-2`, `rsxGpuPixel=[51,102,153,255]`, `AudioBridge→AudioWorklet peak=0.250` |
+| SPU `op11` upstream audit (`SPUOpcodes.h`) | **140/140 (100.0%), missing=0** | Completed `MFSPR`, `MTSPR`, `IRET`, `BISLED` in `0.51.0-wasm` |
