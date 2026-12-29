@@ -4100,6 +4100,36 @@ static void test_phase76_ppu_indexed_float_ls() {
     CHECK(ppu.Step() && ppu.Step(), "P76 PPU LFSUX/LFDUX execute cleanly");
 }
 
+static void test_phase77_ppu_carry_and_fpscr() {
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto enc_xo = [](uint32_t op, uint32_t rd, uint32_t ra, uint32_t xo) -> uint32_t {
+        return (op << 26) | ((rd & 0x1Fu) << 21) | ((ra & 0x1Fu) << 16) | (xo << 1);
+    };
+    // ADDZE: 10 + CA(1) = 11
+    ppu.State().gpr[3] = 10ULL;
+    ppu.State().xer = 0x20000000u; // XER[CA]
+    ppu.WriteBe32(0x000u, enc_xo(31u, 4, 3, 202u)); // ADDZE r4, r3
+    CHECK(ppu.Step() && ppu.State().gpr[4] == 11ULL && (ppu.State().xer & 0x20000000u) == 0u,
+          "P77 PPU ADDZE adds CA and clears CA");
+
+    // ADDME: 10 + (-1) + CA(0) = 9 (sets CA=1)
+    ppu.WriteBe32(0x004u, enc_xo(31u, 5, 3, 234u)); // ADDME r5, r3
+    CHECK(ppu.Step() && ppu.State().gpr[5] == 9ULL && (ppu.State().xer & 0x20000000u) != 0u,
+          "P77 PPU ADDME computes a + (-1) + CA");
+
+    // SUBFZE: ~10 + CA(1) = -10
+    ppu.WriteBe32(0x008u, enc_xo(31u, 6, 3, 200u)); // SUBFZE r6, r3
+    CHECK(ppu.Step() && static_cast<int64_t>(ppu.State().gpr[6]) == -10,
+          "P77 PPU SUBFZE computes ~ra + CA");
+
+    // MTFSFI CRFD=7, IMM=0xA -> MCRFS CRFD=0, CRFS=7
+    ppu.WriteBe32(0x00Cu, (63u << 26) | (7u << 23) | (0xAu << 12) | (134u << 1));
+    ppu.WriteBe32(0x010u, (63u << 26) | (0u << 23) | (7u << 18) | (64u << 1));
+    CHECK(ppu.Step() && (ppu.State().fpscr & 0xFu) == 0xAu, "P77 PPU MTFSFI sets FPSCR nibble");
+    CHECK(ppu.Step() && ((ppu.State().cr >> 28) & 0xFu) == 0xAu, "P77 PPU MCRFS copies FPSCR field to CR");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4186,6 +4216,7 @@ int main() {
     test_phase74_hle_psl1ght_nids();
     test_phase75_rsx_render_state_compat();
     test_phase76_ppu_indexed_float_ls();
+    test_phase77_ppu_carry_and_fpscr();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

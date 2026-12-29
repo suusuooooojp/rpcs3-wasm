@@ -1519,6 +1519,58 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
             return true;
         }
+        case 200u: { // SUBFZE / SUBFZEO
+            const uint64_t na = ~state_.gpr[insn.ra];
+            const uint64_t ca = (state_.xer & 0x20000000u) ? 1ULL : 0ULL;
+            const unsigned __int128 sum = static_cast<unsigned __int128>(na) + ca;
+            const uint64_t r = static_cast<uint64_t>(sum);
+            state_.xer = (state_.xer & ~0x20000000u) | (sum > UINT64_MAX ? 0x20000000u : 0u);
+            if (oe) set_ov(state_.gpr[insn.ra] == static_cast<uint64_t>(INT64_MIN) && ca == 0ULL);
+            state_.gpr[insn.rd] = r;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
+        case 202u: { // ADDZE / ADDZEO
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t ca = (state_.xer & 0x20000000u) ? 1ULL : 0ULL;
+            const unsigned __int128 sum = static_cast<unsigned __int128>(a) + ca;
+            const uint64_t r = static_cast<uint64_t>(sum);
+            state_.xer = (state_.xer & ~0x20000000u) | (sum > UINT64_MAX ? 0x20000000u : 0u);
+            if (oe) set_ov(a == static_cast<uint64_t>(INT64_MAX) && ca == 1ULL);
+            state_.gpr[insn.rd] = r;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
+        case 232u: { // SUBFME / SUBFMEO
+            const uint64_t na = ~state_.gpr[insn.ra];
+            const uint64_t ca = (state_.xer & 0x20000000u) ? 1ULL : 0ULL;
+            const unsigned __int128 sum = static_cast<unsigned __int128>(na) + UINT64_MAX + ca;
+            const uint64_t r = static_cast<uint64_t>(sum);
+            state_.xer = (state_.xer & ~0x20000000u) | (sum > UINT64_MAX ? 0x20000000u : 0u);
+            if (oe) {
+                const int64_t sa = static_cast<int64_t>(na);
+                const int64_t sr = static_cast<int64_t>(r);
+                set_ov((sa < 0) && (sr >= 0));
+            }
+            state_.gpr[insn.rd] = r;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
+        case 234u: { // ADDME / ADDMEO
+            const uint64_t a = state_.gpr[insn.ra];
+            const uint64_t ca = (state_.xer & 0x20000000u) ? 1ULL : 0ULL;
+            const unsigned __int128 sum = static_cast<unsigned __int128>(a) + UINT64_MAX + ca;
+            const uint64_t r = static_cast<uint64_t>(sum);
+            state_.xer = (state_.xer & ~0x20000000u) | (sum > UINT64_MAX ? 0x20000000u : 0u);
+            if (oe) {
+                const int64_t sa = static_cast<int64_t>(a);
+                const int64_t sr = static_cast<int64_t>(r);
+                set_ov((sa < 0) && (sr >= 0));
+            }
+            state_.gpr[insn.rd] = r;
+            if (insn.rc_bit) UpdateCr0Signed(static_cast<int64_t>(r));
+            return true;
+        }
         case 233u: { // MULLD / MULLDO
             const __int128 a = static_cast<int64_t>(state_.gpr[insn.ra]);
             const __int128 b = static_cast<int64_t>(state_.gpr[insn.rb]);
@@ -1691,6 +1743,22 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
         }
         case 264u: { // FABS
             state_.fpr[insn.rd] = std::fabs(state_.fpr[insn.rb]);
+            return true;
+        }
+        case 64u: { // MCRFS
+            const uint32_t crfd = (insn.raw >> 23) & 0x7u;
+            const uint32_t crfs = (insn.raw >> 18) & 0x7u;
+            const uint32_t src_shift = (7u - crfs) * 4u;
+            const uint32_t dst_shift = (7u - crfd) * 4u;
+            const uint32_t val = (state_.fpscr >> src_shift) & 0xFu;
+            state_.cr = (state_.cr & ~(0xFu << dst_shift)) | (val << dst_shift);
+            return true;
+        }
+        case 134u: { // MTFSFI
+            const uint32_t crfd = (insn.raw >> 23) & 0x7u;
+            const uint32_t imm = (insn.raw >> 12) & 0xFu;
+            const uint32_t shift = (7u - crfd) * 4u;
+            state_.fpscr = (state_.fpscr & ~(0xFu << shift)) | (imm << shift);
             return true;
         }
         case 583u: { // MFFS
