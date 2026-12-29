@@ -3344,6 +3344,51 @@ static void test_phase51_spu_op11_complete() {
           "P51 SPU BISLED taken when event_status!=0");
 }
 
+static void test_phase52_ppu_context_switch() {
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+
+    // Thread A state
+    ppu.State().gpr[3] = 0x1122334455667788ULL;
+    ppu.State().fpr[1] = 3.25;
+    ppu.State().vr[2].u32[0] = 0xDEADBEEFu;
+    ppu.State().lr = 0x1004ULL;
+    ppu.State().ctr = 0x20ULL;
+    ppu.State().cr = 0x40000000u;
+    ppu.State().xer = 0x80000000u;
+    ppu.State().cia = 0x1000u;
+    ppu.State().nia = 0x1004u;
+    ppu.State().reservation_valid = true;
+    ppu.State().reservation_addr = 0x4000u;
+
+    PpuState ctx_a{}, ctx_b{};
+    ctx_b.gpr[3] = 0xCAFEBABE00000001ULL;
+    ctx_b.fpr[1] = -7.5;
+    ctx_b.vr[2].u32[0] = 0x12345678u;
+    ctx_b.lr = 0x2008ULL;
+    ctx_b.cia = 0x2000u;
+    ctx_b.nia = 0x2004u;
+    ctx_b.reservation_valid = true;
+    ctx_b.reservation_addr = 0x8000u;
+
+    ppu.SwitchContext(ctx_a, ctx_b);
+    CHECK(ppu.ContextSwitches() == 1u, "P52 SwitchContext increments counter");
+    CHECK(ppu.State().gpr[3] == 0xCAFEBABE00000001ULL && ppu.State().fpr[1] == -7.5 &&
+              ppu.State().vr[2].u32[0] == 0x12345678u && ppu.State().cia == 0x2000u,
+          "P52 SwitchContext loads Thread B state");
+    CHECK(!ppu.State().reservation_valid, "P52 SwitchContext clears LL/SC reservation");
+
+    ppu.State().gpr[3] = 0xCAFEBABE00000002ULL;
+    ppu.SwitchContext(ctx_b, ctx_a);
+    CHECK(ppu.ContextSwitches() == 2u, "P52 second SwitchContext increments counter");
+    CHECK(ppu.State().gpr[3] == 0x1122334455667788ULL && ppu.State().fpr[1] == 3.25 &&
+              ppu.State().vr[2].u32[0] == 0xDEADBEEFu && ppu.State().lr == 0x1004ULL &&
+              ppu.State().cr == 0x40000000u && ppu.State().xer == 0x80000000u &&
+              !ppu.State().reservation_valid,
+          "P52 SwitchContext restores Thread A cleanly without stale reservation");
+    CHECK(ctx_b.gpr[3] == 0xCAFEBABE00000002ULL, "P52 SwitchContext saves modified Thread B GPR");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3405,6 +3450,7 @@ int main() {
     test_phase48_multi_elf_integration();
     test_phase49_perf_and_cache_tuning();
     test_phase51_spu_op11_complete();
+    test_phase52_ppu_context_switch();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

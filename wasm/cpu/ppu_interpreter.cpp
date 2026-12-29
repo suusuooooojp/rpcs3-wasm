@@ -2059,4 +2059,23 @@ uint64_t PpuInterpreter::Run(uint64_t max_instructions) {
     return count;
 }
 
+void PpuInterpreter::SaveContext(PpuState& out) const {
+    out = state_;
+}
+
+void PpuInterpreter::RestoreContext(const PpuState& in) {
+    state_ = in;
+    // Cell BE clears any active LL/SC reservation across a context switch.
+    state_.reservation_valid = false;
+    state_.reservation_addr = 0;
+}
+
+void PpuInterpreter::SwitchContext(PpuState& save_out, const PpuState& load_in) {
+    save_out = state_;
+    state_ = load_in;
+    state_.reservation_valid = false;
+    state_.reservation_addr = 0;
+    context_switches_++;
+}
+
 } // namespace rpcs3_wasm

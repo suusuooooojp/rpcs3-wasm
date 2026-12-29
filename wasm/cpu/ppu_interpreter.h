@@ -105,6 +105,12 @@ public:
     bool Step();
     uint64_t Run(uint64_t max_instructions);
 
+    // Context switching (clears LL/SC reservation across thread switches)
+    void SaveContext(PpuState& out) const;
+    void RestoreContext(const PpuState& in);
+    void SwitchContext(PpuState& save_out, const PpuState& load_in);
+    uint64_t ContextSwitches() const { return context_switches_; }
+
     // Cache management (for 90% memory budget eviction)
     uint64_t ClearDecodeCache();
 
@@ -135,6 +141,7 @@ private:
     uint32_t ext_mem_size_ = 0;
     std::vector<PpuDecodedInsn> decode_cache_;
     SyscallHandler syscall_handler_;
+    uint64_t context_switches_ = 0;
 };
 
 } // namespace rpcs3_wasm
