@@ -1,3 +1,9 @@
+## [1.45.0-wasm] — 2026-12-29
+- **Phase C — 8×8 ASCII Bitmap Font Rasterizer & PPU `RunBasicBlock` Helper (`1.41–1.45.0-wasm`)**:
+  - **RSX / Font Groundwork (`1.41`)**: Added `RsxTextureManager::RasterizeAsciiGlyphRgba8()` (compact 64-glyph 8×8 bitmap table for `0x20..0x5F` with lowercase folding to uppercase, stride validation, transparent background preservation).
+  - **PPU Tiered Execution (`1.42`)**: Added `PpuInterpreter::RunBasicBlock(uint64_t max_instructions)` executing straight-line instructions until a control-flow change, trap, or instruction cap while recording basic-block entry counts into `bb_hits_`.
+- **Verified**: ST C++ **1113 passed, 0 failed** (`PPU 31.66 MIPS, SPU 31.24 MIPS`); PT C++ **1120 passed, 0 failed** (`PPU 36.32 MIPS, SPU 27.84 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.40.0-wasm] — 2026-12-29
 - **Phase C — Pure-C++ JPEG SOF0/SOF2 Header Parser & SPU Hot Basic-Block Profiler (`1.36–1.40.0-wasm`)**:
   - **RSX / Assets (`1.36`)**: Added `RsxTextureManager::ParseJpegHeader()` (`JpegHeaderInfo` — validates `SOI`, skips metadata/fill/standalone markers, rejects early `EOI`/`SOS`, and extracts `SOF0` baseline / `SOF2` progressive dimensions, precision, and component count).

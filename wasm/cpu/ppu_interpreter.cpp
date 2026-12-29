@@ -2522,6 +2522,25 @@ uint64_t PpuInterpreter::Run(uint64_t max_instructions) {
     return count;
 }
 
+uint64_t PpuInterpreter::RunBasicBlock(uint64_t max_instructions) {
+    uint64_t count = 0;
+    if (max_instructions == 0u) return 0u;
+    if (!bb_hits_.empty()) {
+        uint32_t& hits = bb_hits_[(state_.cia >> 2) & (kBasicBlockTableSize - 1u)];
+        hits++;
+        if (hits == kHotBlockThreshold) {
+            state_.hot_blocks_detected++;
+        }
+    }
+    while (count < max_instructions) {
+        const uint32_t cur_pc = state_.cia;
+        if (!Step()) break;
+        count++;
+        if (state_.cia != cur_pc + 4u) break;
+    }
+    return count;
+}
+
 void PpuInterpreter::SaveContext(PpuState& out) const {
     out = state_;
 }

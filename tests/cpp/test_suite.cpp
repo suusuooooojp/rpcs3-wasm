@@ -5274,6 +5274,49 @@ static void test_phase140_jpeg_sof_and_spu_hot_bb() {
     CHECK(spu.State().hot_blocks_detected == 1u, "P140 SPU hot block detected once at threshold 64");
 }
 
+static void test_phase145_font_raster_and_ppu_run_bb() {
+    // 1. 8x8 ASCII bitmap glyph rasterization ('A' folded from 'a', and out-of-range rejection)
+    uint8_t fb[16u * 8u * 4u] = {};
+    CHECK(rsx::RsxTextureManager::RasterizeAsciiGlyphRgba8('a', fb, 16u, 255u, 128u, 64u, 255u),
+          "P145 RasterizeAsciiGlyphRgba8 accepts lowercase 'a'");
+    // Row 0 of 'A' is 0x18 -> pixels x=3 and x=4 lit, x=0 unlit
+    CHECK(fb[(0u * 16u + 3u) * 4u + 0u] == 255u &&
+              fb[(0u * 16u + 3u) * 4u + 1u] == 128u &&
+              fb[(0u * 16u + 3u) * 4u + 2u] == 64u &&
+              fb[(0u * 16u + 3u) * 4u + 3u] == 255u,
+          "P145 'A' top stroke pixel RGBA exact");
+    CHECK(fb[(0u * 16u + 0u) * 4u + 3u] == 0u,
+          "P145 'A' background pixel stays transparent");
+    CHECK(!rsx::RsxTextureManager::RasterizeAsciiGlyphRgba8('\n', fb, 16u, 255u, 255u, 255u, 255u),
+          "P145 rejects control char");
+    CHECK(!rsx::RsxTextureManager::RasterizeAsciiGlyphRgba8('A', fb, 4u, 255u, 255u, 255u, 255u),
+          "P145 rejects stride < 8");
+
+    // 2. PpuInterpreter::RunBasicBlock stops exactly at branch boundary
+    PpuInterpreter ppu(0x10000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    // 0x1000: addi r3, r0, 10
+    // 0x1004: addi r3, r3, 5
+    // 0x1008: b 0x1020        (+0x18)
+    // 0x1020: addi r3, r3, 7
+    ppu.WriteBe32(0x1000u, (14u << 26) | (3u << 21) | (0u << 16) | 10u);
+    ppu.WriteBe32(0x1004u, (14u << 26) | (3u << 21) | (3u << 16) | 5u);
+    ppu.WriteBe32(0x1008u, (18u << 26) | 0x18u);
+    ppu.WriteBe32(0x1020u, (14u << 26) | (3u << 21) | (3u << 16) | 7u);
+    st.cia = 0x1000u;
+
+    const uint64_t n1 = ppu.RunBasicBlock(64u);
+    CHECK(n1 == 3u && st.gpr[3] == 15u && st.cia == 0x1020u,
+          "P145 RunBasicBlock executes 3 insns and stops at branch target 0x1020");
+    CHECK(ppu.BasicBlockHitCount(0x1000u) == 1u,
+          "P145 RunBasicBlock records basic-block entry hit");
+
+    const uint64_t n2 = ppu.RunBasicBlock(1u);
+    CHECK(n2 == 1u && st.gpr[3] == 22u && st.cia == 0x1024u,
+          "P145 RunBasicBlock respects max_instructions=1");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5389,6 +5432,7 @@ int main() {
     test_phase130_ppu_fpscr_exceptions_and_mtfsb();
     test_phase135_png_ihdr_crc_and_ppu_hot_bb();
     test_phase140_jpeg_sof_and_spu_hot_bb();
+    test_phase145_font_raster_and_ppu_run_bb();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

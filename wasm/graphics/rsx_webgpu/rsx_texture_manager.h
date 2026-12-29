@@ -81,6 +81,8 @@ public:
         bool progressive = false;
     };
     static bool ParseJpegHeader(const uint8_t* data, size_t size, JpegHeaderInfo& out);
+    static bool RasterizeAsciiGlyphRgba8(char ch, uint8_t* dst, uint32_t dst_stride_px,
+                                         uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
