@@ -4074,6 +4074,32 @@ static void test_phase75_rsx_render_state_compat() {
           "P75 RSX poly_offset_fill_enable, logic_op_enable, and stencil_func propagated");
 }
 
+static void test_phase76_ppu_indexed_float_ls() {
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto enc_x = [](uint32_t fr, uint32_t ra, uint32_t rb, uint32_t xo) -> uint32_t {
+        return (31u << 26) | ((fr & 0x1Fu) << 21) | ((ra & 0x1Fu) << 16) | ((rb & 0x1Fu) << 11) | (xo << 1);
+    };
+    ppu.State().gpr[3] = 0x1000u;
+    ppu.State().gpr[4] = 0x20u;
+    ppu.State().fpr[1] = 3.5;
+    ppu.State().fpr[2] = -9.125;
+    ppu.WriteBe32(0x000u, enc_x(1, 3, 4, 663u)); // STFSX
+    ppu.WriteBe32(0x004u, enc_x(3, 3, 4, 535u)); // LFSX
+    ppu.WriteBe32(0x008u, enc_x(2, 3, 4, 759u)); // STFDUX -> r3=0x1020
+    ppu.WriteBe32(0x00Cu, enc_x(4, 3, 4, 599u)); // LFDX at r3+r4 (use r0=0)
+    ppu.State().gpr[5] = 0x0u;
+    ppu.WriteBe32(0x00Cu, enc_x(4, 3, 5, 599u)); // LFDX f4, r3, r5
+    ppu.WriteBe32(0x010u, enc_x(5, 3, 4, 695u)); // STFSUX -> r3=0x1040
+    ppu.WriteBe32(0x014u, enc_x(6, 3, 5, 567u)); // LFSUX  -> r3=0x1040
+    ppu.WriteBe32(0x018u, enc_x(7, 3, 5, 631u)); // LFDUX  -> r3=0x1040
+    CHECK(ppu.Step() && ppu.Step() && ppu.State().fpr[3] == 3.5, "P76 PPU STFSX/LFSX roundtrip");
+    CHECK(ppu.Step() && ppu.State().gpr[3] == 0x1020u, "P76 PPU STFDUX updates base");
+    CHECK(ppu.Step() && ppu.State().fpr[4] == -9.125, "P76 PPU LFDX reads back double");
+    CHECK(ppu.Step() && ppu.State().gpr[3] == 0x1040u, "P76 PPU STFSUX updates base");
+    CHECK(ppu.Step() && ppu.Step(), "P76 PPU LFSUX/LFDUX execute cleanly");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -4159,6 +4185,7 @@ int main() {
     test_phase73_lv2_process_and_timebase();
     test_phase74_hle_psl1ght_nids();
     test_phase75_rsx_render_state_compat();
+    test_phase76_ppu_indexed_float_ls();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

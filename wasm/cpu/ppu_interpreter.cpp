@@ -1336,6 +1336,62 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
         case 278u: // DCBT  (data cache block touch)
         case 982u: // ICBI  (instruction cache block invalidate)
             return true;
+        case 535u: { // LFSX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 4 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.fpr[insn.rd] = static_cast<double>(read_be_f32(MemPtr() + addr));
+            return true;
+        }
+        case 567u: { // LFSUX
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 4 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.fpr[insn.rd] = static_cast<double>(read_be_f32(MemPtr() + addr));
+            state_.gpr[insn.ra] = addr;
+            return true;
+        }
+        case 599u: { // LFDX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 8 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.fpr[insn.rd] = read_be_f64(MemPtr() + addr);
+            return true;
+        }
+        case 631u: { // LFDUX
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 8 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            state_.fpr[insn.rd] = read_be_f64(MemPtr() + addr);
+            state_.gpr[insn.ra] = addr;
+            return true;
+        }
+        case 663u: { // STFSX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 4 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be_f32(MemPtr() + addr, static_cast<float>(state_.fpr[insn.rd]));
+            return true;
+        }
+        case 695u: { // STFSUX
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 4 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be_f32(MemPtr() + addr, static_cast<float>(state_.fpr[insn.rd]));
+            state_.gpr[insn.ra] = addr;
+            return true;
+        }
+        case 727u: { // STFDX
+            const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
+            const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 8 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be_f64(MemPtr() + addr, state_.fpr[insn.rd]);
+            return true;
+        }
+        case 759u: { // STFDUX
+            const uint32_t addr = static_cast<uint32_t>(state_.gpr[insn.ra]) + static_cast<uint32_t>(state_.gpr[insn.rb]);
+            if (addr + 8 > MemLen()) { state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false; }
+            write_be_f64(MemPtr() + addr, state_.fpr[insn.rd]);
+            state_.gpr[insn.ra] = addr;
+            return true;
+        }
         case 83u: { // MFMSR (user-mode baseline MSR snapshot)
             state_.gpr[insn.rd] = 0x8000000000000000ULL | 0x000000000000D032ULL;
             return true;
