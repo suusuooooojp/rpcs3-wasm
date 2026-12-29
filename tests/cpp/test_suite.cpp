@@ -5115,6 +5115,59 @@ static void test_phase121_spu_dec_sigmode_and_rsx_mips() {
     }
 }
 
+static void test_phase130_ppu_fpscr_exceptions_and_mtfsb() {
+    PpuInterpreter ppu(0x10000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+
+    auto exec1 = [&](uint32_t insn) {
+        st.cia = 0x1000u;
+        ppu.WriteBe32(0x1000u, insn);
+        return ppu.Step();
+    };
+
+    // MTFSB1 crb=31 (RN bit 0 -> FPSCR LSB = 1, FE_TOWARDZERO)
+    const uint32_t mtfsb1_31 = (63u << 26) | (31u << 21) | (38u << 1);
+    const uint32_t mtfsb0_31 = (63u << 26) | (31u << 21) | (70u << 1);
+    // MTFSFI crfd=7, imm=2 (FE_UPWARD)
+    const uint32_t mtfsfi_7_2 = (63u << 26) | (7u << 23) | (2u << 12) | (134u << 1);
+    // MTFSFI crfd=7, imm=0 (restore FE_TONEAREST)
+    const uint32_t mtfsfi_7_0 = (63u << 26) | (7u << 23) | (0u << 12) | (134u << 1);
+
+    CHECK(exec1(mtfsb1_31) && (st.fpscr & 0x3u) == 1u, "P130 MTFSB1 sets FPSCR RN bit");
+    CHECK(exec1(mtfsb0_31) && (st.fpscr & 0x3u) == 0u, "P130 MTFSB0 clears FPSCR RN bit");
+    CHECK(exec1(mtfsfi_7_2) && (st.fpscr & 0x3u) == 2u, "P130 MTFSFI crfd=7 sets RN=2");
+    CHECK(exec1(mtfsfi_7_0) && (st.fpscr & 0x3u) == 0u, "P130 MTFSFI crfd=7 restores RN=0");
+
+    // FDIV 1.0 / 0.0 -> FX | ZX, FPRF = +Inf (0x05)
+    st.fpscr = 0u;
+    st.fpr[1] = 1.0;
+    st.fpr[2] = 0.0;
+    const uint32_t fdiv_3_1_2 = (63u << 26) | (3u << 21) | (1u << 16) | (2u << 11) | (18u << 1);
+    CHECK(exec1(fdiv_3_1_2), "P130 FDIV 1/0 executes");
+    CHECK((st.fpscr & (0x80000000u | 0x04000000u)) == (0x80000000u | 0x04000000u),
+          "P130 FDIV 1/0 sets FX|ZX");
+    CHECK(((st.fpscr >> 12) & 0x1Fu) == 0x05u, "P130 FDIV 1/0 sets FPRF=+Inf");
+
+    // FDIV 0.0 / 0.0 -> FX | VX | VXZDZ, FPRF = QNaN (0x11)
+    st.fpscr = 0u;
+    st.fpr[1] = 0.0;
+    st.fpr[2] = 0.0;
+    CHECK(exec1(fdiv_3_1_2), "P130 FDIV 0/0 executes");
+    CHECK((st.fpscr & (0x80000000u | 0x20000000u | 0x00100000u)) == (0x80000000u | 0x20000000u | 0x00100000u),
+          "P130 FDIV 0/0 sets FX|VX|VXZDZ");
+    CHECK(((st.fpscr >> 12) & 0x1Fu) == 0x11u, "P130 FDIV 0/0 sets FPRF=QNaN");
+
+    // FSQRT -4.0 -> FX | VX | VXSQRT, FPRF = QNaN (0x11)
+    st.fpscr = 0u;
+    st.fpr[2] = -4.0;
+    const uint32_t fsqrt_3_2 = (63u << 26) | (3u << 21) | (2u << 11) | (22u << 1);
+    CHECK(exec1(fsqrt_3_2), "P130 FSQRT(-4) executes");
+    CHECK((st.fpscr & (0x80000000u | 0x20000000u | 0x00000200u)) == (0x80000000u | 0x20000000u | 0x00000200u),
+          "P130 FSQRT(-4) sets FX|VX|VXSQRT");
+    CHECK(((st.fpscr >> 12) & 0x1Fu) == 0x11u, "P130 FSQRT(-4) sets FPRF=QNaN");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5227,6 +5280,7 @@ int main() {
     test_phase111_dxt1_pvr_reservation_timer_gcm();
     test_phase116_dxt23_dxt45_and_atomic_res();
     test_phase121_spu_dec_sigmode_and_rsx_mips();
+    test_phase130_ppu_fpscr_exceptions_and_mtfsb();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

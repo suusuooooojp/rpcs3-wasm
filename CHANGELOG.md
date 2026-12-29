@@ -1,3 +1,9 @@
+## [1.30.0-wasm] — 2026-12-29
+- **Phase B Closing Milestone — PPU IEEE-754 `FPSCR` Completion (`1.26–1.30.0-wasm`)**:
+  - **PPU (`1.30`)**: Added `MTFSB0` (`op=63, xo=70`) and `MTFSB1` (`op=63, xo=38`) (**253** opcode cases); synchronized `std::fesetround()` on `MTFSFI` (`crfd == 7`), `MTFSF` (`fm & 1`), `MTFSB0`, and `MTFSB1` when RN bits (`0..1`) change.
+  - **PPU IEEE-754 Sticky Exceptions & `FPRF` (`1.30`)**: Updated `FDIV` and `FSQRT` to set sticky PowerPC FPSCR bits (`FX|ZX` on nonzero/0, `FX|VX|VXZDZ` on 0/0, `FX|VX|VXIDI` on ∞/∞, `FX|VX|VXSQRT` on `sqrt(neg)`) and classify `FPRF` (`bits 15..19` BE: `QNaN`/`±Inf`/`±0`/`±denorm`/`±norm`).
+- **Verified**: ST C++ **1089 passed, 0 failed** (`PPU 25.81 MIPS, SPU 19.49 MIPS`); PT C++ **1096 passed, 0 failed** (`PPU 25.98 MIPS, SPU 17.49 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.25.0-wasm] — 2026-12-29
 - **SPU Decrementer / Signal Modes / MFC Tag Update & RSX Format Dispatch / Mipmaps (`1.21–1.25.0-wasm`)**:
   - **SPU (`1.21`)**: Added configurable signal notification OR/overwrite modes (`SetSignal1Mode`/`SetSignal2Mode`), live decrementer ticking on `Step()` (without burning the `WRCH SPU_WrDec` write cycle) raising `SPU_EVENT_TM` (bit 5) on underflow, and `MFC_TAG_UPDATE_EVENT` (bit 0) signaling on `MFC_WrTagUpdate` (`immediate`/`any`/`all`).

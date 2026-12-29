@@ -1960,6 +1960,20 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
             state_.fpr[insn.rd] = std::fabs(state_.fpr[insn.rb]);
             return true;
         }
+        case 38u: { // MTFSB1
+            const uint32_t crb = (insn.raw >> 21) & 0x1Fu;
+            const uint32_t bit = 31u - crb;
+            state_.fpscr |= (1u << bit);
+            if (bit <= 1u) {
+                switch (state_.fpscr & 0x3u) {
+                    case 0u: std::fesetround(FE_TONEAREST);  break;
+                    case 1u: std::fesetround(FE_TOWARDZERO); break;
+                    case 2u: std::fesetround(FE_UPWARD);     break;
+                    case 3u: std::fesetround(FE_DOWNWARD);   break;
+                }
+            }
+            return true;
+        }
         case 64u: { // MCRFS
             const uint32_t crfd = (insn.raw >> 23) & 0x7u;
             const uint32_t crfs = (insn.raw >> 18) & 0x7u;
@@ -1969,11 +1983,33 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
             state_.cr = (state_.cr & ~(0xFu << dst_shift)) | (val << dst_shift);
             return true;
         }
+        case 70u: { // MTFSB0
+            const uint32_t crb = (insn.raw >> 21) & 0x1Fu;
+            const uint32_t bit = 31u - crb;
+            state_.fpscr &= ~(1u << bit);
+            if (bit <= 1u) {
+                switch (state_.fpscr & 0x3u) {
+                    case 0u: std::fesetround(FE_TONEAREST);  break;
+                    case 1u: std::fesetround(FE_TOWARDZERO); break;
+                    case 2u: std::fesetround(FE_UPWARD);     break;
+                    case 3u: std::fesetround(FE_DOWNWARD);   break;
+                }
+            }
+            return true;
+        }
         case 134u: { // MTFSFI
             const uint32_t crfd = (insn.raw >> 23) & 0x7u;
             const uint32_t imm = (insn.raw >> 12) & 0xFu;
             const uint32_t shift = (7u - crfd) * 4u;
             state_.fpscr = (state_.fpscr & ~(0xFu << shift)) | (imm << shift);
+            if (crfd == 7u) {
+                switch (state_.fpscr & 0x3u) {
+                    case 0u: std::fesetround(FE_TONEAREST);  break;
+                    case 1u: std::fesetround(FE_TOWARDZERO); break;
+                    case 2u: std::fesetround(FE_UPWARD);     break;
+                    case 3u: std::fesetround(FE_DOWNWARD);   break;
+                }
+            }
             return true;
         }
         case 583u: { // MFFS
@@ -2019,11 +2055,51 @@ bool PpuInterpreter::ExecOpcode63(const PpuDecodedInsn& insn) {
         default:
             break;
     }
+    auto update_fprf = [&](double r) {
+        uint32_t fprf = 0u;
+        if (std::isnan(r)) {
+            fprf = 0x11u; // QNaN
+        } else if (std::isinf(r)) {
+            fprf = (r < 0.0) ? 0x09u : 0x05u; // -Inf / +Inf
+        } else if (r == 0.0) {
+            fprf = std::signbit(r) ? 0x12u : 0x02u; // -0 / +0
+        } else if (std::fabs(r) < 2.2250738585072014e-308) {
+            fprf = (r < 0.0) ? 0x18u : 0x14u; // -denorm / +denorm
+        } else {
+            fprf = (r < 0.0) ? 0x08u : 0x04u; // -norm / +norm
+        }
+        state_.fpscr = (state_.fpscr & ~(0x1Fu << 12)) | (fprf << 12);
+    };
     switch (xo5) {
-        case 18u: state_.fpr[insn.rd] = state_.fpr[insn.ra] / state_.fpr[insn.rb]; return true; // FDIV
+        case 18u: { // FDIV
+            const double a = state_.fpr[insn.ra];
+            const double b = state_.fpr[insn.rb];
+            if (b == 0.0) {
+                if (a == 0.0) {
+                    state_.fpscr |= 0x80000000u | 0x20000000u | 0x00100000u; // FX | VX | VXZDZ
+                } else if (!std::isnan(a)) {
+                    state_.fpscr |= 0x80000000u | 0x04000000u; // FX | ZX
+                }
+            } else if (std::isinf(a) && std::isinf(b)) {
+                state_.fpscr |= 0x80000000u | 0x20000000u | 0x00080000u; // FX | VX | VXIDI
+            }
+            const double res = a / b;
+            state_.fpr[insn.rd] = res;
+            update_fprf(res);
+            return true;
+        }
         case 20u: state_.fpr[insn.rd] = state_.fpr[insn.ra] - state_.fpr[insn.rb]; return true; // FSUB
         case 21u: state_.fpr[insn.rd] = state_.fpr[insn.ra] + state_.fpr[insn.rb]; return true; // FADD
-        case 22u: state_.fpr[insn.rd] = std::sqrt(state_.fpr[insn.rb]); return true; // FSQRT
+        case 22u: { // FSQRT
+            const double b = state_.fpr[insn.rb];
+            if (b < 0.0) {
+                state_.fpscr |= 0x80000000u | 0x20000000u | 0x00000200u; // FX | VX | VXSQRT
+            }
+            const double res = std::sqrt(b);
+            state_.fpr[insn.rd] = res;
+            update_fprf(res);
+            return true;
+        }
         case 23u: state_.fpr[insn.rd] = (state_.fpr[insn.ra] >= 0.0) ? state_.fpr[insn.rc] : state_.fpr[insn.rb]; return true; // FSEL
         case 24u: state_.fpr[insn.rd] = 1.0 / state_.fpr[insn.rb]; return true; // FRE
         case 25u: state_.fpr[insn.rd] = state_.fpr[insn.ra] * state_.fpr[insn.rc]; return true; // FMUL
