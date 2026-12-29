@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0-wasm] — 2026-12-29
+### Added
+- **InputBridge Expansion (`wasm/input/input_bridge.{h,cpp}`)**: Added `ConnectedCount()`, rising/falling button edge detection (`GetPressedEdges()`, `GetReleasedEdges()`), and DualShock 3 rumble motor state (`SetRumble()`, `GetRumbleSmall()`, `GetRumbleLarge()`).
+- **Tests (`tests/cpp/test_suite.cpp`)**: Added `test_phase46_input_bridge_expansion()`.
+- **Prebuilt Artifacts**: Rebuilt `web/wasm/rpcs3_wasm.{js,wasm}` at `0.46.0-wasm`.
+- **Verification**: **715 ST / 722 PT C++**, **51 JS**, **18 Chrome CDP E2E** passing, 0 warnings.
+
 ## [0.45.0-wasm] — 2026-12-29
 ### Added
 - **Cg → WGSL Shader Translator Expansion (`wasm/graphics/rsx_webgpu/rsx_shader_translator.{h,cpp}`)**: Added `SEQ`, `SGT`, `SLE`, `LRP` (`mix`), and `POW` (`pow(max(...), ...)`) IR ops with WGSL emission and cache reuse.

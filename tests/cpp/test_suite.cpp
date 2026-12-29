@@ -3169,6 +3169,32 @@ static void test_phase45_shader_translator_ops() {
     CHECK(r2.success && r2.program_hash == r1.program_hash, "P45 shader translation cache hit");
 }
 
+static void test_phase46_input_bridge_expansion() {
+    InputBridge input;
+    CHECK(input.ConnectedCount() == 0u, "P46 initially 0 connected pads");
+
+    PadState p0{};
+    p0.connected = true;
+    p0.rumble_supported = true;
+    p0.buttons = 0x0003u;
+    input.UpdatePad(0, p0);
+    CHECK(input.ConnectedCount() == 1u && input.GetPressedEdges(0) == 0x0003u,
+          "P46 pad 0 connected with pressed edges 0x0003");
+
+    p0.buttons = 0x0006u;
+    input.UpdatePad(0, p0);
+    CHECK(input.GetPressedEdges(0) == 0x0004u && input.GetReleasedEdges(0) == 0x0001u,
+          "P46 button edge press/release detection");
+
+    input.SetRumble(0, 128u, 255u);
+    CHECK(input.GetRumbleSmall(0) == 128u && input.GetRumbleLarge(0) == 255u,
+          "P46 rumble motor state set/get");
+
+    input.DisconnectAll();
+    CHECK(input.ConnectedCount() == 0u && input.GetRumbleLarge(0) == 0u,
+          "P46 DisconnectAll resets pads and rumble");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -3225,6 +3251,7 @@ int main() {
     test_phase43_rsx_nv4097_expansion();
     test_phase44_webgpu_pipeline_key();
     test_phase45_shader_translator_ops();
+    test_phase46_input_bridge_expansion();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

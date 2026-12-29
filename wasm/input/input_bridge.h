@@ -24,10 +24,19 @@ public:
 
     void UpdatePad(uint32_t index, const PadState& state);
     PadState GetPad(uint32_t index) const;
+    uint32_t ConnectedCount() const;
+    uint32_t GetPressedEdges(uint32_t index) const;
+    uint32_t GetReleasedEdges(uint32_t index) const;
+    void SetRumble(uint32_t index, uint8_t small_motor, uint8_t large_motor);
+    uint8_t GetRumbleSmall(uint32_t index) const;
+    uint8_t GetRumbleLarge(uint32_t index) const;
     void DisconnectAll();
 
 private:
     PadState pads_[kMaxPads] = {};
+    uint32_t prev_buttons_[kMaxPads] = {};
+    uint8_t rumble_small_[kMaxPads] = {};
+    uint8_t rumble_large_[kMaxPads] = {};
 };
 
 } // namespace rpcs3_wasm
