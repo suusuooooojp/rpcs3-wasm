@@ -1,3 +1,12 @@
+## [0.85.0-wasm] — 2026-12-29
+- **Integrated Release**: Completed stateful HLE lifecycles, PPU `SRAD`/`SRADI`/`MFOCRF` & `XER[CA]` fixes, RSX `TXL`/`TXB` WGSL binding unification & `LIT` `pow()` epsilon guard, and LV2/PRX/HLE integration tests. Verified across ST C++ (**935 passed, 0 failed**), PT C++ (**942 passed, 0 failed**), JS (**51 passed, 0 failed**), and real Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**).
+
+## [0.81.0-wasm] — [0.84.0-wasm] Summary
+- `0.81.0-wasm` (`9c5556f`, fix `482e7b9`): Stateful HLE lifecycle enforcement for `cellGcmSys`, `cellAudio`, `cellPad`, `cellNetCtl`, and `cellSysutil` callbacks; updated `test_phase57_hle_library_expansion` to initialize `cellPad` first.
+- `0.82.0-wasm` (`fd43b86`): Added PPU `SRAD` (`op=31, xo=794`), `SRADI` (`op=31, xo9=413`), `MFOCRF` (`op=31, xo=19, bit20=1`), and `XER[CA]` updates for `SRAW`/`SRAWI`, plus unit verification for `MTOCRF`/`RLDCL`/`RLDCR`.
+- `0.83.0-wasm` (`8367ba9`): Unified `RsxShaderTranslator` `TXL`/`TXB` bindings (`texN`/`sampN`) with deduplication to match `TEX`/`TXP`; guarded `LIT` `pow()` base with `1e-6`; verified `DST`/`DPH`/`SSG` and `abs`/`negate`/`saturate`.
+- `0.84.0-wasm` (`c68fbbc`): Added `test_phase84_lv2_prx_hle_stateful_e2e()` covering explicit encrypted `SCE\0` rejection, LV2 syscall sequence (`SYS_TTY_WRITE`, `SYS_PROCESS_GETPID`, `SYS_TIME_GET_TIMEBASE_FREQ`, `SYS_MEMORY_ALLOCATE`), and multi-module stateful HLE lifecycles.
+
 ## [0.80.0-wasm] — 2026-12-29
 - **Integrated Release**: Verified PPU/HLE/RSX expansions through Chrome 159 CDP E2E (**18 passed, 0 failed, 0 warnings**), ST C++ (**877 passed, 0 failed**), PT C++ (**884 passed, 0 failed**), and JS (**51 passed, 0 failed**).
 
