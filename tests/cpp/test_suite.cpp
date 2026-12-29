@@ -4965,6 +4965,71 @@ static void test_phase111_dxt1_pvr_reservation_timer_gcm() {
           "P111 cellGcmGetLabelAddress returns deterministic label EA");
 }
 
+static void test_phase116_dxt23_dxt45_and_atomic_res() {
+    using namespace rpcs3_wasm::rsx;
+
+    // 1. DXT2/3 (BC2) explicit 4-bit alpha + RGB565 endpoints
+    uint8_t dxt3[16] = {};
+    // Row 0 alpha nibbles: px0=0x0 (0), px1=0xF (255), px2=0x8 (136), px3=0x4 (68)
+    dxt3[0] = 0xF0;
+    dxt3[1] = 0x48;
+    // Color endpoints: c0=red (0xF800), c1=blue (0x001F), row0 indices: 0,1,2,3
+    dxt3[8] = 0x00; dxt3[9] = 0xF8;
+    dxt3[10] = 0x1F; dxt3[11] = 0x00;
+    dxt3[12] = 0xE4;
+    uint8_t out[4 * 4 * 4] = {};
+    CHECK(RsxTextureManager::DecodeDxt23ToRgba8(dxt3, out, 4u, 4u), "P116 DXT2/3 decode ok");
+    CHECK(out[0] == 255u && out[2] == 0u && out[3] == 0u, "P116 DXT2/3 px0 red with alpha=0");
+    CHECK(out[4] == 0u && out[6] == 255u && out[7] == 255u, "P116 DXT2/3 px1 blue with alpha=255");
+    CHECK(out[11] == 0x88u && out[15] == 0x44u, "P116 DXT2/3 px2/px3 explicit 4-bit alpha expanded");
+
+    // 2. DXT4/5 (BC3) interpolated 3-bit alpha (a0=200 > a1=60)
+    uint8_t dxt5[16] = {};
+    dxt5[0] = 200u; dxt5[1] = 60u;
+    // px0=idx0(200), px1=idx1(60), px2=idx2(180)
+    dxt5[2] = 0u | (1u << 3) | (2u << 6);
+    dxt5[8] = 0x00; dxt5[9] = 0xF8;
+    dxt5[10] = 0x1F; dxt5[11] = 0x00;
+    CHECK(RsxTextureManager::DecodeDxt45ToRgba8(dxt5, out, 4u, 4u), "P116 DXT4/5 decode ok");
+    CHECK(out[3] == 200u && out[7] == 60u && out[11] == 180u, "P116 DXT4/5 interpolated alpha exact");
+
+    // 3. DXT4/5 6-entry mode (a0 <= a1: idx6=0, idx7=255)
+    uint8_t dxt5_6[16] = {};
+    dxt5_6[0] = 40u; dxt5_6[1] = 200u;
+    dxt5_6[2] = 6u | (7u << 3);
+    CHECK(RsxTextureManager::DecodeDxt45ToRgba8(dxt5_6, out, 4u, 4u) &&
+              out[3] == 0u && out[7] == 255u,
+          "P116 DXT4/5 a0<=a1 mode idx6=0 idx7=255");
+
+    // 4. Cross-thread 128B cache-line reservation epoch invalidation
+    PpuInterpreter ppu(0x20000u);
+    ppu.Reset();
+    auto& st = ppu.State();
+    auto exec1 = [&](uint32_t insn) {
+        ppu.WriteBe32(0x100u, insn);
+        st.cia = 0x100u;
+        return ppu.Step();
+    };
+    ppu.WriteBe32(0x2000u, 0x11111111u);
+    st.gpr[4] = 0x2000u;
+    st.gpr[5] = 0u;
+    const uint32_t lwarx = (31u << 26) | (6u << 21) | (4u << 16) | (5u << 11) | (20u << 1);
+    const uint32_t stwcx = (31u << 26) | (6u << 21) | (4u << 16) | (5u << 11) | (150u << 1) | 1u;
+
+    CHECK(exec1(lwarx), "P116 LWARX before invalidation");
+    PpuInterpreter::InvalidateReservationLine(0x2040u); // same 128-byte line as 0x2000
+    st.gpr[6] = 0x22222222u;
+    CHECK(exec1(stwcx) && ((st.cr >> 28) & 0x2u) == 0u,
+          "P116 STWCX. fails when competing thread invalidates same 128B line");
+
+    uint32_t val = 0;
+    CHECK(ppu.ReadBe32(0x2000u, val) && val == 0x11111111u,
+          "P116 failed STWCX. does not overwrite memory");
+
+    CHECK(exec1(lwarx) && exec1(stwcx) && ((st.cr >> 28) & 0x2u) != 0u,
+          "P116 uncontended LWARX/STWCX. succeeds");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5075,6 +5140,7 @@ int main() {
     test_phase108_hle_130_nids_and_trophy();
     test_phase109_rsx_pipeline_key_and_deswizzle();
     test_phase111_dxt1_pvr_reservation_timer_gcm();
+    test_phase116_dxt23_dxt45_and_atomic_res();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

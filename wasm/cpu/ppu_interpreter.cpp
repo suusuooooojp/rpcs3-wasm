@@ -15,6 +15,12 @@ namespace rpcs3_wasm {
 
 namespace {
 
+std::atomic<uint64_t> g_res_epochs[64] = {};
+
+inline std::atomic<uint64_t>& ResEpochSlot(uint32_t addr) {
+    return g_res_epochs[(addr >> 7) & 63u];
+}
+
 inline uint32_t rotl32(uint32_t v, uint32_t n) {
     n &= 31u;
     return (v << n) | (v >> ((32u - n) & 31u));
@@ -1110,6 +1116,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             state_.gpr[insn.rd] = v;
             state_.reservation_valid = true;
             state_.reservation_addr = addr & ~127u;
+            state_.reservation_epoch = ResEpochSlot(addr).load(std::memory_order_acquire);
             return true;
         }
         case 21u: { // LDX
@@ -1151,6 +1158,7 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             state_.gpr[insn.rd] = v;
             state_.reservation_valid = true;
             state_.reservation_addr = addr & ~127u;
+            state_.reservation_epoch = ResEpochSlot(addr).load(std::memory_order_acquire);
             return true;
         }
         case 87u: { // LBZX
@@ -1184,7 +1192,10 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
             uint32_t cr0 = (state_.xer & 0x80000000u) ? 0x1u : 0x0u;
-            if (state_.reservation_valid && state_.reservation_addr == (addr & ~127u)) {
+            uint64_t expected_epoch = state_.reservation_epoch;
+            if (state_.reservation_valid && state_.reservation_addr == (addr & ~127u) &&
+                ResEpochSlot(addr).compare_exchange_strong(expected_epoch, expected_epoch + 1ULL,
+                                                           std::memory_order_acq_rel)) {
                 if (!WriteBe32(addr, static_cast<uint32_t>(state_.gpr[insn.rd]))) {
                     state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false;
                 }
@@ -1198,7 +1209,10 @@ bool PpuInterpreter::ExecOpcode31(const PpuDecodedInsn& insn) {
             const uint32_t base = (insn.ra == 0) ? 0u : static_cast<uint32_t>(state_.gpr[insn.ra]);
             const uint32_t addr = base + static_cast<uint32_t>(state_.gpr[insn.rb]);
             uint32_t cr0 = (state_.xer & 0x80000000u) ? 0x1u : 0x0u;
-            if (state_.reservation_valid && state_.reservation_addr == (addr & ~127u)) {
+            uint64_t expected_epoch = state_.reservation_epoch;
+            if (state_.reservation_valid && state_.reservation_addr == (addr & ~127u) &&
+                ResEpochSlot(addr).compare_exchange_strong(expected_epoch, expected_epoch + 1ULL,
+                                                           std::memory_order_acq_rel)) {
                 if (!WriteBe64(addr, state_.gpr[insn.rd])) {
                     state_.trap_reason = PpuTrapReason::MemoryFault; state_.trap_info = addr; return false;
                 }
@@ -2429,6 +2443,10 @@ void PpuInterpreter::SwitchContext(PpuState& save_out, const PpuState& load_in) 
     state_.reservation_valid = false;
     state_.reservation_addr = 0;
     context_switches_++;
+}
+
+void PpuInterpreter::InvalidateReservationLine(uint32_t addr) {
+    ResEpochSlot(addr).fetch_add(1ULL, std::memory_order_acq_rel);
 }
 
 } // namespace rpcs3_wasm

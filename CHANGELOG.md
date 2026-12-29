@@ -1,3 +1,9 @@
+## [1.20.0-wasm] — 2026-12-29
+- **RSX BC2/BC3 & PPU Cross-Thread Reservation Epoch (`1.16–1.20.0-wasm`)**:
+  - **RSX (`1.16`)**: Added CPU fallback BC2 (`DecodeDxt23ToRgba8`) and BC3 (`DecodeDxt45ToRgba8`) 4×4 block decoders on `RsxTextureManager` (completing DXT1/DXT2-3/DXT4-5 CPU decode support for WebGPU devices without native BC textures).
+  - **PPU (`1.17`)**: Added striped atomic 128-byte cache-line reservation epoch table (`g_res_epochs[64]`, `PpuInterpreter::InvalidateReservationLine`) wired into `LWARX`/`LDARX`/`STWCX.`/`STDCX.` using `compare_exchange_strong` for cross-thread Pthreads correctness.
+- **Verified**: ST C++ **1056 passed, 0 failed**; PT C++ **1063 passed, 0 failed**; JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.15.0-wasm] — 2026-12-29
 - **Phase B Continuation (`1.11–1.15.0-wasm`)**:
   - **RSX (`1.11`)**: Added CPU fallback BC1/DXT1 4×4 block decoder `RsxTextureManager::DecodeDxt1ToRgba8()` (4-color opaque and 3-color + 1-bit alpha modes).

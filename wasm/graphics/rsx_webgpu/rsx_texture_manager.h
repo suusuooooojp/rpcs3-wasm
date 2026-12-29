@@ -53,6 +53,8 @@ public:
     static bool DeswizzleRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
     static void ConvertArgbToRgba8(const uint8_t* src, uint8_t* dst, uint32_t pixel_count);
     static bool DecodeDxt1ToRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
+    static bool DecodeDxt23ToRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
+    static bool DecodeDxt45ToRgba8(const uint8_t* src, uint8_t* dst, uint32_t width, uint32_t height);
 
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;

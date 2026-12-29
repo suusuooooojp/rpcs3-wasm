@@ -72,6 +72,7 @@ struct PpuState {
     // PowerPC LL/SC reservation state (LWARX/STWCX., LDARX/STDCX.)
     bool     reservation_valid = false;
     uint32_t reservation_addr = 0;
+    uint64_t reservation_epoch = 0;
 
     PpuTrapReason trap_reason = PpuTrapReason::None;
     uint32_t trap_info = 0; // failing opcode or faulting address
@@ -98,6 +99,7 @@ public:
     bool WriteBe64(uint32_t addr, uint64_t value);
     bool ReadBe32(uint32_t addr, uint32_t& out) const;
     bool ReadBe64(uint32_t addr, uint64_t& out) const;
+    static void InvalidateReservationLine(uint32_t addr);
     uint8_t* MemoryData() { return ext_mem_ ? ext_mem_ : memory_.data(); }
     const uint8_t* MemoryData() const { return ext_mem_ ? ext_mem_ : memory_.data(); }
     uint32_t MemorySize() const { return ext_mem_ ? ext_mem_size_ : static_cast<uint32_t>(memory_.size()); }
