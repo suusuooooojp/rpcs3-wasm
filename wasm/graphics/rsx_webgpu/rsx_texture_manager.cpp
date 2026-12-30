@@ -742,4 +742,59 @@ bool RsxTextureManager::DecodeBmpToRgba8(const uint8_t* data, size_t size, uint8
     return true;
 }
 
+bool RsxTextureManager::ParseTgaHeader(const uint8_t* data, size_t size, TgaHeaderInfo& out) {
+    out = TgaHeaderInfo{};
+    if (!data || size < 18u) return false;
+    const uint8_t id_len = data[0];
+    const uint8_t color_map_type = data[1];
+    const uint8_t image_type = data[2];
+    if (color_map_type != 0u || image_type != 2u) return false; // uncompressed true-color only
+
+    const uint16_t w = static_cast<uint16_t>(uint16_t(data[12]) | (uint16_t(data[13]) << 8));
+    const uint16_t h = static_cast<uint16_t>(uint16_t(data[14]) | (uint16_t(data[15]) << 8));
+    const uint8_t bpp = data[16];
+    const uint8_t desc = data[17];
+    if (w == 0u || h == 0u) return false;
+    if (bpp != 24u && bpp != 32u) return false;
+
+    const size_t data_off = 18u + static_cast<size_t>(id_len);
+    if (data_off > size) return false;
+
+    out.width = w;
+    out.height = h;
+    out.bpp = bpp;
+    out.data_offset = static_cast<uint32_t>(data_off);
+    out.top_down = (desc & 0x20u) != 0u;
+    return true;
+}
+
+bool RsxTextureManager::DecodeTgaToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                         size_t dst_size, TgaHeaderInfo& out_info) {
+    if (!dst || !ParseTgaHeader(data, size, out_info)) return false;
+
+    const uint64_t w = out_info.width;
+    const uint64_t h = out_info.height;
+    const uint64_t needed_dst = w * h * 4u;
+    if (needed_dst == 0u || needed_dst > dst_size) return false;
+
+    const uint64_t bytes_per_px = (out_info.bpp == 32u) ? 4u : 3u;
+    const uint64_t src_end = uint64_t(out_info.data_offset) + w * h * bytes_per_px;
+    if (src_end > size) return false;
+
+    for (uint32_t y = 0; y < out_info.height; ++y) {
+        const uint32_t src_row_idx = out_info.top_down ? y : (out_info.height - 1u - y);
+        const uint8_t* src_row = data + out_info.data_offset + uint64_t(src_row_idx) * w * bytes_per_px;
+        uint8_t* dst_row = dst + uint64_t(y) * w * 4u;
+        for (uint32_t x = 0; x < out_info.width; ++x) {
+            const uint8_t* sp = src_row + x * bytes_per_px;
+            uint8_t* dp = dst_row + x * 4u;
+            dp[0] = sp[2]; // R
+            dp[1] = sp[1]; // G
+            dp[2] = sp[0]; // B
+            dp[3] = (out_info.bpp == 32u) ? sp[3] : 255u; // A
+        }
+    }
+    return true;
+}
+
 } // namespace rpcs3_wasm::rsx

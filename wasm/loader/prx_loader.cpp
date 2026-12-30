@@ -110,6 +110,8 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellSysutil", 0x40E895D3u, "cellSysutilGetSystemParamInt",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSysutil", 0x938013A0u, "cellSysutilGetSystemParamString",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
     // sysPrxForUser
     RegisterFunction("sysPrxForUser", 0xE6F2C1E7u, "sys_process_exit",
@@ -127,6 +129,8 @@ void HleModuleRegistry::RegisterCoreModules() {
                          gcm_flip_mode_ = static_cast<uint32_t>(mode);
                          return 0;
                      });
+    RegisterFunction("cellGcmSys", 0x99D397ACu, "cellGcmGetCurrentField",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellGcmSys", 0x72A577CEu, "cellGcmGetFlipStatus",
                      [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
                          return gcm_flip_pending_ ? 1 : 0;
@@ -268,6 +272,10 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellPngDec", 0x9CCDCC95u, "cellPngDecReadHeader",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPngDec", 0xE97C9BD4u, "cellPngDecSetParameter",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPngDec", 0x2310F155u, "cellPngDecDecodeData",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellPngDec", 0x5B3D1FF1u, "cellPngDecClose",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
@@ -276,7 +284,13 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellJpgDec", 0xD8EA91F8u, "cellJpgDecDestroy",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellJpgDec", 0x976CA5C2u, "cellJpgDecOpen",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellJpgDec", 0x6D9EBCCFu, "cellJpgDecReadHeader",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellJpgDec", 0xE08F3910u, "cellJpgDecSetParameter",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellJpgDec", 0xAF8BB012u, "cellJpgDecDecodeData",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
     // cellFont
@@ -286,7 +300,17 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellFont", 0xA83D6D90u, "cellFontOpenFontset",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFont", 0x2F05B451u, "cellFontSetScalePixel",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFont", 0xF0252C0Bu, "cellFontRenderCharGlyphImage",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellFont", 0x26D0E860u, "cellFontCloseFont",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGame", 0xDB9819F3u, "cellGameDataCheck",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGame", 0x3A5D726Au, "cellGameGetParamString",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGame", 0xB7A45CAFu, "cellGameGetParamInt",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
     // cellNetCtl (stateful init lifecycle)

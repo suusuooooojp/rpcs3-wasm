@@ -5424,6 +5424,60 @@ static void test_phase155_bmp_decoder_and_media_nids() {
     CHECK(hle.HasFunction("cellFont", 0x26D0E860u), "P155 cellFontCloseFont registered");
 }
 
+static void test_phase160_tga_decoder_and_150_nids() {
+    // 1. 2x2 24-bit bottom-up TGA (image_type=2, desc=0x00)
+    std::vector<uint8_t> tga24(18u + 12u, 0u);
+    tga24[2] = 2u;   // uncompressed true-color
+    tga24[12] = 2u;  // width = 2
+    tga24[14] = 2u;  // height = 2
+    tga24[16] = 24u; // bpp = 24
+    tga24[17] = 0u;  // bottom-up
+    // Bottom row (y=1): blue, green
+    tga24[18] = 255u; tga24[19] = 0u;   tga24[20] = 0u;
+    tga24[21] = 0u;   tga24[22] = 255u; tga24[23] = 0u;
+    // Top row (y=0): red, white
+    tga24[24] = 0u;   tga24[25] = 0u;   tga24[26] = 255u;
+    tga24[27] = 255u; tga24[28] = 255u; tga24[29] = 255u;
+
+    uint8_t rgba[16] = {};
+    rsx::RsxTextureManager::TgaHeaderInfo info;
+    CHECK(rsx::RsxTextureManager::DecodeTgaToRgba8(tga24.data(), tga24.size(), rgba, sizeof(rgba), info),
+          "P160 24-bit bottom-up TGA decoded");
+    CHECK(info.width == 2u && info.height == 2u && info.bpp == 24u && !info.top_down,
+          "P160 TGA header metadata exact");
+    CHECK(rgba[0] == 255u && rgba[1] == 0u && rgba[2] == 0u && rgba[3] == 255u &&
+              rgba[8] == 0u && rgba[9] == 0u && rgba[10] == 255u && rgba[11] == 255u,
+          "P160 bottom-up TGA BGR->RGBA row flip accurate");
+
+    // 2. 1x1 32-bit top-down TGA with 2-byte ID field
+    std::vector<uint8_t> tga32(18u + 2u + 4u, 0u);
+    tga32[0] = 2u;    // id_len = 2
+    tga32[2] = 2u;
+    tga32[12] = 1u;
+    tga32[14] = 1u;
+    tga32[16] = 32u;
+    tga32[17] = 0x20u; // top-down
+    tga32[20] = 15u; tga32[21] = 25u; tga32[22] = 35u; tga32[23] = 200u; // BGRA
+    CHECK(rsx::RsxTextureManager::DecodeTgaToRgba8(tga32.data(), tga32.size(), rgba, sizeof(rgba), info) &&
+              info.top_down && info.data_offset == 20u &&
+              rgba[0] == 35u && rgba[1] == 25u && rgba[2] == 15u && rgba[3] == 200u,
+          "P160 32-bit top-down TGA with ID field preserves alpha");
+
+    // Reject unsupported RLE TGA (image_type=10)
+    tga24[2] = 10u;
+    CHECK(!rsx::RsxTextureManager::ParseTgaHeader(tga24.data(), tga24.size(), info),
+          "P160 rejects RLE TGA type 10");
+
+    // 3. HLE Registry reaches >= 150 NIDs across media/font/game expansion
+    HleModuleRegistry hle;
+    hle.RegisterCoreModules();
+    CHECK(hle.RegisteredCount() >= 150u, "P160 HLE registry has >= 150 NIDs");
+    CHECK(hle.HasFunction("cellPngDec", 0x2310F155u), "P160 cellPngDecDecodeData registered");
+    CHECK(hle.HasFunction("cellJpgDec", 0xAF8BB012u), "P160 cellJpgDecDecodeData registered");
+    CHECK(hle.HasFunction("cellFont", 0xF0252C0Bu), "P160 cellFontRenderCharGlyphImage registered");
+    CHECK(hle.HasFunction("cellGame", 0xDB9819F3u), "P160 cellGameDataCheck registered");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5542,6 +5596,7 @@ int main() {
     test_phase145_font_raster_and_ppu_run_bb();
     test_phase150_text_blitter_and_spu_run_bb();
     test_phase155_bmp_decoder_and_media_nids();
+    test_phase160_tga_decoder_and_150_nids();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

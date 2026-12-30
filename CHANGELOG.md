@@ -1,3 +1,9 @@
+## [1.60.0-wasm] — 2026-12-30
+- **Phase C — Pure-C++ 24/32-bit TGA Decoder & 150-NID HLE Registry Milestone (`1.56–1.60.0-wasm`)**:
+  - **RSX / Assets (`1.56`)**: Added `RsxTextureManager::ParseTgaHeader()` (`TgaHeaderInfo`) and `DecodeTgaToRgba8()` supporting uncompressed true-color (`image_type=2`) 24-bit BGR and 32-bit BGRA TGAs, bottom-up & top-down (`0x20` descriptor bit), ID field offset, and strict rejection of RLE/unsupported types.
+  - **HLE (`1.57`)**: Registered 12 additional NIDs across `cellPngDec` (`SetParameter`, `DecodeData`), `cellJpgDec` (`Open`, `SetParameter`, `DecodeData`), `cellFont` (`SetScalePixel`, `RenderCharGlyphImage`), `cellGame` (`DataCheck`, `GetParamString`, `GetParamInt`), `cellSysutil` (`GetSystemParamString`), and `cellGcmSys` (`GetCurrentField`) — reaching **150 unique (module, NID) entries / 30 modules** (audited 3 legacy duplicate registrations in `prx_loader.cpp`).
+- **Verified**: ST C++ **1138 passed, 0 failed** (`PPU 33.98 MIPS, SPU 39.79 MIPS`); PT C++ **1145 passed, 0 failed** (`PPU 34.25 MIPS, SPU 27.26 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.55.0-wasm] — 2026-12-30
 - **Phase C — Pure-C++ 24/32-bit BMP Decoder & Media/Font HLE NID Expansion (`1.51–1.55.0-wasm`)**:
   - **RSX / Assets (`1.51`)**: Added `RsxTextureManager::ParseBmpHeader()` (`BmpHeaderInfo`) and `DecodeBmpToRgba8()` supporting uncompressed `BI_RGB` 24-bit BGR and 32-bit BGRA BMPs, bottom-up & top-down (negative height) rows, 4-byte row padding, and overflow-safe bounds checks.

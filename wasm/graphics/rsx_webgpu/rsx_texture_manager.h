@@ -98,6 +98,17 @@ public:
     static bool DecodeBmpToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
                                  size_t dst_size, BmpHeaderInfo& out_info);
 
+    struct TgaHeaderInfo {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint8_t bpp = 0;
+        uint32_t data_offset = 0;
+        bool top_down = false;
+    };
+    static bool ParseTgaHeader(const uint8_t* data, size_t size, TgaHeaderInfo& out);
+    static bool DecodeTgaToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                 size_t dst_size, TgaHeaderInfo& out_info);
+
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
 
