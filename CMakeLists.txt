@@ -13,6 +13,7 @@ set(RPCS3_WASM_CORE_SOURCES
     wasm/platform/memory_budget.cpp
     wasm/platform/platform_runtime.cpp
     wasm/cpu/ppu_interpreter.cpp
+    wasm/cpu/ppu_jit_ir.cpp
     wasm/cpu/spu_interpreter.cpp
     wasm/graphics/rsx_webgpu/rsx_webgpu.cpp
     wasm/graphics/rsx_webgpu/rsx_command_processor.cpp
@@ -30,6 +31,7 @@ set(RPCS3_WASM_CORE_SOURCES
     wasm/loader/iso9660_loader.cpp
     wasm/loader/prx_loader.cpp
     wasm/lv2/lv2_bridge.cpp
+    wasm/lv2/lv2_scheduler.cpp
 )
 
 add_library(rpcs3_wasm_core STATIC ${RPCS3_WASM_CORE_SOURCES})

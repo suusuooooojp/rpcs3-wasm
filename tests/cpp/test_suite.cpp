@@ -1,12 +1,15 @@
 #include "audio/audio_bridge.h"
 #include "cpu/ppu_interpreter.h"
+#include "cpu/ppu_jit_ir.h"
 #include "cpu/spu_interpreter.h"
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
 #include "loader/elf_loader.h"
+#include "loader/hle_subsystems.h"
 #include "loader/iso9660_loader.h"
 #include "loader/prx_loader.h"
 #include "lv2/lv2_bridge.h"
+#include "lv2/lv2_scheduler.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
 
@@ -6006,6 +6009,123 @@ static void test_phase205_iso9660_loader() {
     }
 }
 
+static void test_phase210_four_pillars() {
+    // 1. Direct-threaded PPU IR Micro-JIT (correctness, SMC invalidation, and 1M-insn benchmark)
+    {
+        PpuInterpreter ppu(0x20000u);
+        ppu.Reset();
+        // Loop at 0x1000:
+        //   0x1000: addi r3, r3, 1
+        //   0x1004: addi r4, r4, 2
+        //   0x1008: add  r5, r3, r4
+        //   0x100C: bdnz 0x1000 (bo=16, bi=0, bd=-12)
+        //   0x1010: stw  r5, 0x2000(r0)
+        //   0x1014: blr
+        ppu.WriteBe32(0x1000u, (14u << 26) | (3u << 21) | (3u << 16) | 1u);
+        ppu.WriteBe32(0x1004u, (14u << 26) | (4u << 21) | (4u << 16) | 2u);
+        ppu.WriteBe32(0x1008u, (31u << 26) | (5u << 21) | (3u << 16) | (4u << 11) | (266u << 1));
+        ppu.WriteBe32(0x100Cu, (16u << 26) | (16u << 21) | (0u << 16) | (static_cast<uint32_t>(-12) & 0xFFFCu));
+        ppu.WriteBe32(0x1010u, (36u << 26) | (5u << 21) | (0u << 16) | 0x2000u);
+        ppu.WriteBe32(0x1014u, (19u << 26) | (20u << 21) | (16u << 1));
+
+        ppu.State().cia = 0x1000u;
+        ppu.State().ctr = 250000ULL;
+        ppu.State().lr = 0x1020u;
+
+        PpuJitIr jit;
+        const auto t0 = std::chrono::steady_clock::now();
+        const uint64_t ran = jit.Execute(ppu, 1000002ULL);
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        const double mips = (ms > 0.0) ? (static_cast<double>(ran) / (ms * 1000.0)) : 0.0;
+        std::printf("[BENCH] PPU Threaded IR JIT: %llu insns in %.2f ms (%.2f MIPS, blocks=%llu)\n",
+                    static_cast<unsigned long long>(ran), ms, mips,
+                    static_cast<unsigned long long>(jit.Stats().compiled_blocks));
+
+        uint32_t stored = 0;
+        ppu.ReadBe32(0x2000u, stored);
+        CHECK(ppu.State().gpr[3] == 250000ULL && ppu.State().gpr[4] == 500000ULL &&
+                  ppu.State().gpr[5] == 750000ULL && stored == 750000u,
+              "P210 PpuJitIr computes exact loop result and stores to guest BE memory");
+        CHECK(ppu.State().cia == 0x1020u, "P210 PpuJitIr BLR returns to LR");
+        CHECK(jit.InvalidateRange(0x1000u, 16u) >= 1u, "P210 PpuJitIr invalidates SMC range");
+    }
+
+    // 2. Real NV4097 VP (dual-issue MAD+RCP) & FP (TEX+LRP+saturate) microcode decoding
+    {
+        rsx::RsxShaderTranslator tr;
+        // VP: vec_op=0x04 (MAD), sca_op=0x02 (RCP), dst=0 output, end=1
+        const uint32_t vp_d0 = (1u << 29); // src0 neg
+        const uint32_t vp_d1 = (0x02u << 27) | (0x04u << 22) | (1u << 12) | (0u << 8) | 2u;
+        const uint32_t vp_d2 = (0xE4u << 24) | (3u << 16) | (0xE4u << 8) | 0xE4u;
+        const uint32_t vp_d3 = (3u << 30) | (0xFu << 13) | (0x1u << 9) | 0x80u | 1u;
+        const auto vp_res = tr.TranslateRawVertexProgram({vp_d0, vp_d1, vp_d2, vp_d3});
+        CHECK(vp_res.success && vp_res.instruction_count == 2u,
+              "P210 dual-issue VP MAD+RCP decodes into 2 IR ops");
+        CHECK(vp_res.wgsl.find("vec4<f32>(1.0) /") != std::string::npos,
+              "P210 VP WGSL emits scalar reciprocal");
+
+        // FP: op=0x17 (TEX) then op=0x2A (LRP, sat=1, end=1)
+        const uint32_t fp0_d0 = (0x17u << 24) | (1u << 17) | (0xFu << 9) | (1u << 1);
+        const uint32_t fp1_d0 = (0x2Au << 24) | (1u << 13) | (0xFu << 9) | 1u;
+        const auto fp_res = tr.TranslateRawFragmentProgram({
+            fp0_d0, 0x0001u, 0u, 0u,
+            fp1_d0, 0x0002u, 0x0007u, 0x0003u
+        });
+        CHECK(fp_res.success && fp_res.instruction_count == 2u,
+              "P210 FP TEX+LRP decodes into 2 IR ops");
+        CHECK(fp_res.wgsl.find("mix(") != std::string::npos && fp_res.wgsl.find("clamp(") != std::string::npos,
+              "P210 FP WGSL emits mix() for LRP and clamp() for saturate");
+    }
+
+    // 3. Priority-based preemptive LV2 PPU thread scheduler
+    {
+        Lv2PriorityScheduler sched;
+        PpuState s1{}, s2{}, s3{};
+        s1.cia = 0x1000u; s1.reservation_valid = true;
+        s2.cia = 0x2000u;
+        s3.cia = 0x3000u;
+        sched.AddThread(1u, 1000, s1); // low prio
+        sched.AddThread(2u, 1000, s2); // equal prio (round-robin)
+        sched.AddThread(3u, 500, s3);  // high prio
+
+        CHECK(sched.Tick(0u, 0u) == 3u, "P210 scheduler picks highest-priority thread (tid=3, prio=500)");
+        sched.SleepThreadUntil(3u, 5000u);
+        CHECK(sched.Tick(100u, 0u) == 1u, "P210 sleeping high-prio thread yields to tid=1");
+        CHECK(sched.Tick(200u, 1000u, 1000u) == 2u, "P210 equal-prio quantum expiry round-robins tid=1 -> tid=2");
+        CHECK(sched.Tick(5000u, 100u, 1000u) == 3u, "P210 woken high-prio thread preempts tid=2");
+        CHECK(sched.PreemptionCount() >= 2u, "P210 preemption count tracked");
+
+        PpuState active = s1;
+        CHECK(sched.SwitchContext(1u, 2u, active) && !active.reservation_valid && active.cia == 0x2000u,
+              "P210 scheduler SwitchContext restores state and clears LL/SC reservation");
+    }
+
+    // 4. Stateful cellGcmSys FIFO/label/flip queue & cellSpurs priority workload scheduler
+    {
+        HleGcmFifoState gcm;
+        CHECK(gcm.InitFifo(0x10000000u, 0x10000u), "P210 GCM InitFifo succeeds");
+        CHECK(gcm.SetPut(0x10000100u) && gcm.Put() == 0x10000100u, "P210 GCM SetPut updates ring");
+        CHECK(!gcm.SetPut(0x20000000u), "P210 GCM SetPut rejects out-of-range pointer");
+        gcm.WriteLabel(7u, 0xDEADBEEFu);
+        CHECK(gcm.ReadLabel(7u) == 0xDEADBEEFu, "P210 GCM label read/write exact");
+        CHECK(gcm.QueueFlip(0u, 1u) && gcm.QueueFlip(1u, 1u) && gcm.FlipStatus() == 1u,
+              "P210 GCM flip queue enqueues pending flips");
+        HleGcmFifoState::FlipEntry fe;
+        CHECK(gcm.CompleteNextFlip(fe) && fe.buffer_id == 0u && gcm.PendingFlipCount() == 1u,
+              "P210 GCM CompleteNextFlip pops FIFO order");
+
+        HleSpursScheduler spurs;
+        const uint32_t low_id = spurs.AddWorkload("physics_bg", 10u);
+        const uint32_t hi_id = spurs.AddWorkload("audio_mix", 2u);
+        spurs.SignalReady(low_id, 1u);
+        spurs.SignalReady(hi_id, 1u);
+        CHECK(spurs.DispatchNext() == hi_id, "P210 SPURS dispatches higher-priority workload first");
+        CHECK(spurs.DispatchNext() == low_id, "P210 SPURS dispatches lower-priority workload next");
+        CHECK(spurs.DispatchNext() == 0u, "P210 SPURS returns 0 when idle");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -6132,6 +6252,7 @@ int main() {
     test_phase190_input_and_pipeline_cache_conformance();
     test_phase200_final_architecture_audit();
     test_phase205_iso9660_loader();
+    test_phase210_four_pillars();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

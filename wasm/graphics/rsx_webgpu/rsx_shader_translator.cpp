@@ -294,50 +294,138 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawVertexProgram(const std::
         return err;
     }
 
+    auto decode_src_type = [](uint32_t t) -> RsxSrcRegType {
+        switch (t & 0x3u) {
+            case 1: return RsxSrcRegType::Temp;
+            case 2: return RsxSrcRegType::Input;
+            case 3: return RsxSrcRegType::Const;
+            default: return RsxSrcRegType::Temp;
+        }
+    };
+    auto decode_swz = [](uint32_t s, uint8_t out[4]) {
+        out[0] = static_cast<uint8_t>((s >> 6) & 0x3u);
+        out[1] = static_cast<uint8_t>((s >> 4) & 0x3u);
+        out[2] = static_cast<uint8_t>((s >> 2) & 0x3u);
+        out[3] = static_cast<uint8_t>((s >> 0) & 0x3u);
+    };
+
     std::vector<RsxShaderInsn> ir;
     for (size_t i = 0; i < words.size(); i += 4) {
+        const uint32_t d0 = words[i + 0];
         const uint32_t d1 = words[i + 1];
+        const uint32_t d2 = words[i + 2];
         const uint32_t d3 = words[i + 3];
+
         const uint32_t vec_op = (d1 >> 22) & 0x1Fu;
         const uint32_t sca_op = (d1 >> 27) & 0x1Fu;
+        const uint32_t input_src = (d1 >> 8) & 0xFu;
+        const uint32_t const_src = (d1 >> 12) & 0x1FFu;
         const uint32_t dst_reg = (d3 >> 2) & 0x1Fu;
-        const bool is_end = (d3 & 1u) != 0;
+        const bool dst_is_output = (d3 & 0x80u) != 0u;
+        const bool is_end = (d3 & 1u) != 0u;
+        const uint8_t vec_mask = static_cast<uint8_t>((d3 >> 13) & 0xFu);
+        const uint8_t sca_mask = static_cast<uint8_t>((d3 >> 9) & 0xFu);
 
-        RsxShaderInsn insn;
-        insn.raw_opcode = vec_op;
-        insn.dst_index = dst_reg;
-        insn.dst_is_output = (d3 & 0x80u) != 0;
-        insn.writemask = static_cast<uint8_t>((d3 >> 13) & 0xFu);
-        if (insn.writemask == 0) insn.writemask = 0xFu;
-        insn.is_end = is_end;
+        // NV40 VP source packing (src0 in d1/d2, src1 in d2, src2 in d2/d3)
+        const uint32_t s0_type = (d1 >> 0) & 0x3u;
+        const uint32_t s0_tmp  = (d1 >> 2) & 0x1Fu;
+        const uint32_t s0_swz  = (d2 >> 24) & 0xFFu;
+        const bool s0_neg      = ((d0 >> 29) & 1u) != 0u;
+        const bool s0_abs      = ((d0 >> 21) & 1u) != 0u;
 
-        // Input source decoding (simplified NV4097 VP vec opcodes)
-        insn.src[0].type = RsxSrcRegType::Input;
-        insn.src[0].index = (words[i + 1] >> 8) & 0xFu;
-        insn.src[1].type = RsxSrcRegType::Const;
-        insn.src[1].index = (words[i + 1] >> 12) & 0x3Fu;
-        insn.src[2].type = RsxSrcRegType::Temp;
-        insn.src[2].index = (words[i + 2] >> 1) & 0x1Fu;
+        const uint32_t s1_type = (d2 >> 16) & 0x3u;
+        const uint32_t s1_tmp  = (d2 >> 18) & 0x1Fu;
+        const uint32_t s1_swz  = (d2 >> 8) & 0xFFu;
+        const bool s1_neg      = ((d0 >> 28) & 1u) != 0u;
+        const bool s1_abs      = ((d0 >> 22) & 1u) != 0u;
 
-        switch (vec_op) {
-            case 0x00: insn.op = (sca_op == 0x00) ? RsxShaderOp::NOP : RsxShaderOp::MOV; insn.num_src = 1; break;
-            case 0x01: insn.op = RsxShaderOp::MOV; insn.num_src = 1; break;
-            case 0x02: insn.op = RsxShaderOp::MUL; insn.num_src = 2; break;
-            case 0x03: insn.op = RsxShaderOp::ADD; insn.num_src = 2; break;
-            case 0x04: insn.op = RsxShaderOp::MAD; insn.num_src = 3; break;
-            case 0x05: insn.op = RsxShaderOp::DP3; insn.num_src = 2; break;
-            case 0x07: insn.op = RsxShaderOp::DP4; insn.num_src = 2; break;
-            case 0x08: insn.op = RsxShaderOp::MIN; insn.num_src = 2; break;
-            case 0x09: insn.op = RsxShaderOp::MAX; insn.num_src = 2; break;
-            case 0x0A: insn.op = RsxShaderOp::SLT; insn.num_src = 2; break;
-            case 0x0B: insn.op = RsxShaderOp::SGE; insn.num_src = 2; break;
-            case 0x0D: insn.op = RsxShaderOp::FLR; insn.num_src = 1; break;
-            case 0x0E: insn.op = RsxShaderOp::FRC; insn.num_src = 1; break;
-            default:
-                insn.op = RsxShaderOp::UNSUPPORTED;
-                break;
+        const uint32_t s2_type = (d3 >> 30) & 0x3u;
+        const uint32_t s2_tmp  = (d2 >> 1) & 0x1Fu;
+        const uint32_t s2_swz  = (d2 >> 0) & 0xFFu;
+        const bool s2_neg      = ((d0 >> 27) & 1u) != 0u;
+        const bool s2_abs      = ((d0 >> 23) & 1u) != 0u;
+
+        auto fill_sources = [&](RsxShaderInsn& insn) {
+            insn.src[0].type = decode_src_type(s0_type);
+            insn.src[0].index = (insn.src[0].type == RsxSrcRegType::Input) ? input_src
+                               : (insn.src[0].type == RsxSrcRegType::Const) ? const_src : s0_tmp;
+            insn.src[0].negate = s0_neg;
+            insn.src[0].abs_val = s0_abs;
+            decode_swz(s0_swz, insn.src[0].swizzle);
+
+            insn.src[1].type = decode_src_type(s1_type);
+            insn.src[1].index = (insn.src[1].type == RsxSrcRegType::Input) ? input_src
+                               : (insn.src[1].type == RsxSrcRegType::Const) ? const_src : s1_tmp;
+            insn.src[1].negate = s1_neg;
+            insn.src[1].abs_val = s1_abs;
+            decode_swz(s1_swz, insn.src[1].swizzle);
+
+            insn.src[2].type = decode_src_type(s2_type);
+            insn.src[2].index = (insn.src[2].type == RsxSrcRegType::Input) ? input_src
+                               : (insn.src[2].type == RsxSrcRegType::Const) ? const_src : s2_tmp;
+            insn.src[2].negate = s2_neg;
+            insn.src[2].abs_val = s2_abs;
+            decode_swz(s2_swz, insn.src[2].swizzle);
+        };
+
+        // 1. Vector slot
+        if (vec_op != 0x00 || sca_op == 0x00) {
+            RsxShaderInsn insn;
+            insn.raw_opcode = vec_op;
+            insn.dst_index = dst_reg;
+            insn.dst_is_output = dst_is_output;
+            insn.writemask = (vec_mask == 0) ? 0xFu : vec_mask;
+            insn.is_end = is_end && (sca_op == 0x00);
+            fill_sources(insn);
+
+            switch (vec_op) {
+                case 0x00: insn.op = RsxShaderOp::NOP; insn.num_src = 0; break;
+                case 0x01: insn.op = RsxShaderOp::MOV; insn.num_src = 1; break;
+                case 0x02: insn.op = RsxShaderOp::MUL; insn.num_src = 2; break;
+                case 0x03: insn.op = RsxShaderOp::ADD; insn.num_src = 2; break;
+                case 0x04: insn.op = RsxShaderOp::MAD; insn.num_src = 3; break;
+                case 0x05: insn.op = RsxShaderOp::DP3; insn.num_src = 2; break;
+                case 0x06: insn.op = RsxShaderOp::DPH; insn.num_src = 2; break;
+                case 0x07: insn.op = RsxShaderOp::DP4; insn.num_src = 2; break;
+                case 0x08: insn.op = RsxShaderOp::MIN; insn.num_src = 2; break;
+                case 0x09: insn.op = RsxShaderOp::MAX; insn.num_src = 2; break;
+                case 0x0A: insn.op = RsxShaderOp::SLT; insn.num_src = 2; break;
+                case 0x0B: insn.op = RsxShaderOp::SGE; insn.num_src = 2; break;
+                case 0x0D: insn.op = RsxShaderOp::FLR; insn.num_src = 1; break;
+                case 0x0E: insn.op = RsxShaderOp::FRC; insn.num_src = 1; break;
+                case 0x0F: insn.op = RsxShaderOp::SEQ; insn.num_src = 2; break;
+                case 0x10: insn.op = RsxShaderOp::SNE; insn.num_src = 2; break;
+                default:   insn.op = RsxShaderOp::UNSUPPORTED; break;
+            }
+            ir.push_back(insn);
         }
-        ir.push_back(insn);
+
+        // 2. Dual-issue scalar slot
+        if (sca_op != 0x00) {
+            RsxShaderInsn insn;
+            insn.raw_opcode = sca_op;
+            insn.dst_index = dst_reg;
+            insn.dst_is_output = dst_is_output;
+            insn.writemask = (sca_mask == 0) ? 0x1u : sca_mask;
+            insn.is_end = is_end;
+            fill_sources(insn);
+
+            switch (sca_op) {
+                case 0x01: insn.op = RsxShaderOp::MOV; insn.num_src = 1; break;
+                case 0x02: insn.op = RsxShaderOp::RCP; insn.num_src = 1; break;
+                case 0x03: insn.op = RsxShaderOp::RSQ; insn.num_src = 1; break;
+                case 0x04: insn.op = RsxShaderOp::EX2; insn.num_src = 1; break;
+                case 0x05: insn.op = RsxShaderOp::LG2; insn.num_src = 1; break;
+                case 0x06: insn.op = RsxShaderOp::LG2; insn.num_src = 1; break;
+                case 0x07: insn.op = RsxShaderOp::EX2; insn.num_src = 1; break;
+                case 0x08: insn.op = RsxShaderOp::SIN; insn.num_src = 1; break;
+                case 0x09: insn.op = RsxShaderOp::COS; insn.num_src = 1; break;
+                case 0x0A: insn.op = RsxShaderOp::LIT; insn.num_src = 1; break;
+                default:   insn.op = RsxShaderOp::UNSUPPORTED; break;
+            }
+            ir.push_back(insn);
+        }
+
         if (is_end) break;
     }
 
@@ -352,11 +440,31 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawFragmentProgram(const std
         return err;
     }
 
+    auto decode_fp_src = [](uint32_t w, uint32_t default_idx, RsxSrcRegType default_type, RsxSrcOperand& out) {
+        const uint32_t t = (w >> 0) & 0x3u;
+        if (t == 0) out.type = default_type;
+        else if (t == 1) out.type = RsxSrcRegType::Input;
+        else if (t == 2) out.type = RsxSrcRegType::Const;
+        else out.type = RsxSrcRegType::Temp;
+        const uint32_t reg = (w >> 2) & 0x3Fu;
+        out.index = (reg != 0) ? reg : default_idx;
+        out.swizzle[0] = static_cast<uint8_t>((w >> 9) & 0x3u);
+        out.swizzle[1] = static_cast<uint8_t>((w >> 11) & 0x3u);
+        out.swizzle[2] = static_cast<uint8_t>((w >> 13) & 0x3u);
+        out.swizzle[3] = static_cast<uint8_t>((w >> 15) & 0x3u);
+        out.negate = ((w >> 17) & 1u) != 0u;
+        out.abs_val = ((w >> 18) & 1u) != 0u;
+    };
+
     std::vector<RsxShaderInsn> ir;
     for (size_t i = 0; i < words.size(); i += 4) {
-        const uint32_t d0 = words[i];
+        const uint32_t d0 = words[i + 0];
+        const uint32_t d1 = words[i + 1];
+        const uint32_t d2 = words[i + 2];
+        const uint32_t d3 = words[i + 3];
+
         const uint32_t op = (d0 >> 24) & 0x3Fu;
-        const bool is_end = (d0 & 1u) != 0;
+        const bool is_end = (d0 & 1u) != 0u;
 
         RsxShaderInsn insn;
         insn.raw_opcode = op;
@@ -364,16 +472,13 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawFragmentProgram(const std
         insn.dst_is_output = (insn.dst_index == 0);
         insn.writemask = static_cast<uint8_t>((d0 >> 9) & 0xFu);
         if (insn.writemask == 0) insn.writemask = 0xFu;
-        insn.saturate = ((d0 >> 13) & 1u) != 0;
+        insn.saturate = ((d0 >> 13) & 1u) != 0u;
         insn.tex_unit = (d0 >> 17) & 0xFu;
         insn.is_end = is_end;
 
-        insn.src[0].type = RsxSrcRegType::Input;
-        insn.src[0].index = (words[i + 1] >> 0) & 0xFu;
-        insn.src[1].type = RsxSrcRegType::Temp;
-        insn.src[1].index = (words[i + 2] >> 0) & 0x1Fu;
-        insn.src[2].type = RsxSrcRegType::Temp;
-        insn.src[2].index = (words[i + 3] >> 0) & 0x1Fu;
+        decode_fp_src(d1, 0u, RsxSrcRegType::Input, insn.src[0]);
+        decode_fp_src(d2, 0u, RsxSrcRegType::Temp, insn.src[1]);
+        decode_fp_src(d3, 0u, RsxSrcRegType::Temp, insn.src[2]);
 
         switch (op) {
             case 0x00: insn.op = RsxShaderOp::NOP; insn.num_src = 0; break;
@@ -383,15 +488,21 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawFragmentProgram(const std
             case 0x04: insn.op = RsxShaderOp::MAD; insn.num_src = 3; break;
             case 0x05: insn.op = RsxShaderOp::DP3; insn.num_src = 2; break;
             case 0x06: insn.op = RsxShaderOp::DP4; insn.num_src = 2; break;
+            case 0x07: insn.op = RsxShaderOp::DST; insn.num_src = 2; break;
             case 0x09: insn.op = RsxShaderOp::MIN; insn.num_src = 2; break;
             case 0x0A: insn.op = RsxShaderOp::MAX; insn.num_src = 2; break;
+            case 0x0B: insn.op = RsxShaderOp::SLT; insn.num_src = 2; break;
+            case 0x0C: insn.op = RsxShaderOp::SGE; insn.num_src = 2; break;
             case 0x0E: insn.op = RsxShaderOp::RCP; insn.num_src = 1; break;
             case 0x0F: insn.op = RsxShaderOp::RSQ; insn.num_src = 1; break;
             case 0x17: insn.op = RsxShaderOp::TEX; insn.num_src = 1; break;
             case 0x18: insn.op = RsxShaderOp::TXP; insn.num_src = 1; break;
+            case 0x19: insn.op = RsxShaderOp::TXB; insn.num_src = 1; break;
             case 0x20: insn.op = RsxShaderOp::KIL; insn.num_src = 1; break;
             case 0x25: insn.op = RsxShaderOp::FLR; insn.num_src = 1; break;
             case 0x26: insn.op = RsxShaderOp::FRC; insn.num_src = 1; break;
+            case 0x28: insn.op = RsxShaderOp::RSQ; insn.num_src = 1; break;
+            case 0x2A: insn.op = RsxShaderOp::LRP; insn.num_src = 3; break;
             case 0x2C: insn.op = RsxShaderOp::COS; insn.num_src = 1; break;
             case 0x2D: insn.op = RsxShaderOp::SIN; insn.num_src = 1; break;
             default:
