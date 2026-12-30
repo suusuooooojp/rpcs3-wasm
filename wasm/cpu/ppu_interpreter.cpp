@@ -2534,9 +2534,12 @@ uint64_t PpuInterpreter::RunBasicBlock(uint64_t max_instructions) {
     }
     while (count < max_instructions) {
         const uint32_t cur_pc = state_.cia;
+        const uint8_t* mem = MemoryData();
+        const uint32_t mem_sz = MemorySize();
+        const bool is_sc = (mem && cur_pc + 4u <= mem_sz && (mem[cur_pc] >> 2) == 17u);
         if (!Step()) break;
         count++;
-        if (state_.cia != cur_pc + 4u) break;
+        if (is_sc || state_.cia != cur_pc + 4u) break;
     }
     return count;
 }

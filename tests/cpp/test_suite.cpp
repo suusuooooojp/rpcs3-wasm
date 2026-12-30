@@ -6241,6 +6241,61 @@ static void test_phase220_audit_fixes() {
     }
 }
 
+static void test_phase225_prx_stubs_and_multithread_sched() {
+    // 1. Standard PPC64 `bl stub` -> [sc; blr] HLE trampoline (no r11 = 0xFFFF0000 sentinel)
+    PpuInterpreter ppu(0x200000u); // 2 MiB includes HLE stub region [0x1E0000, 0x1F0000)
+    HleModuleRegistry hle;
+    hle.RegisterCoreModules();
+
+    const uint32_t set_flip_stub = hle.RegisterStub("cellGcmSys", 0xDC09357Eu, ppu.MemoryData(), ppu.MemorySize());
+    const uint32_t get_flip_stub = hle.RegisterStub("cellGcmSys", 0x72A577CEu, ppu.MemoryData(), ppu.MemorySize());
+    CHECK(set_flip_stub >= HleModuleRegistry::kHleStubBase && get_flip_stub == set_flip_stub + 8u,
+          "P225 HLE RegisterStub allocates sequential [sc; blr] trampolines");
+    CHECK(hle.RegisterStub("cellGcmSys", 0xDC09357Eu, ppu.MemoryData(), ppu.MemorySize()) == set_flip_stub,
+          "P225 HLE RegisterStub reuses existing stub address for same module/NID");
+
+    ppu.SetSyscallHandler([&](PpuState& s, uint64_t /*num*/) -> int64_t {
+        if (const auto* stub = hle.FindStubByAddr(s.cia)) {
+            bool ok = false;
+            return hle.Invoke(stub->module, stub->nid, s.gpr[3], s.gpr[4], s.gpr[5], s.gpr[6], ok);
+        }
+        return -38;
+    });
+
+    auto w32 = [&](uint32_t addr, uint32_t insn) {
+        auto* m = ppu.MemoryData();
+        m[addr + 0] = static_cast<uint8_t>((insn >> 24) & 0xFFu);
+        m[addr + 1] = static_cast<uint8_t>((insn >> 16) & 0xFFu);
+        m[addr + 2] = static_cast<uint8_t>((insn >> 8) & 0xFFu);
+        m[addr + 3] = static_cast<uint8_t>(insn & 0xFFu);
+    };
+    auto encode_bl = [](uint32_t from_pc, uint32_t target_pc) -> uint32_t {
+        const int32_t rel = static_cast<int32_t>(target_pc) - static_cast<int32_t>(from_pc);
+        return (18u << 26) | (static_cast<uint32_t>(rel) & 0x03FFFFFCu) | 1u;
+    };
+
+    const uint32_t base = 0x10000u;
+    w32(base + 0u, (14u << 26) | (3u << 21) | (0u << 16) | 2u);    // addi r3, r0, 2 (buf_id)
+    w32(base + 4u, encode_bl(base + 4u, set_flip_stub));          // bl cellGcmSetFlip
+    w32(base + 8u, encode_bl(base + 8u, get_flip_stub));          // bl cellGcmGetFlipStatus
+    w32(base + 12u, (14u << 26) | (20u << 21) | (3u << 16) | 0u); // addi r20, r3, 0
+    w32(base + 16u, 0x00000000u);                                 // stop
+
+    ppu.State().cia = base;
+    ppu.State().gpr[11] = 0x1234u; // unrelated r11 value to prove sentinel is NOT used
+    ppu.Run(32u);
+    CHECK(ppu.State().gpr[20] == 1u, "P225 bl-stub HLE call works without r11=0xFFFF0000");
+
+    // 2. Symbol-to-NID lookup works for PRX auto-resolution
+    std::string out_mod;
+    uint32_t out_nid = 0;
+    CHECK(hle.FindBySymbolName("cellGcmSetFlip", out_mod, out_nid) &&
+              out_mod == "cellGcmSys" && out_nid == 0xDC09357Eu,
+          "P225 FindBySymbolName resolves cellGcmSetFlip");
+    hle.Clear();
+    CHECK(hle.StubCount() == 0u, "P225 HleModuleRegistry::Clear resets stub table");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -6370,6 +6425,7 @@ int main() {
     test_phase210_four_pillars();
     test_phase215_full_path_integration();
     test_phase220_audit_fixes();
+    test_phase225_prx_stubs_and_multithread_sched();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

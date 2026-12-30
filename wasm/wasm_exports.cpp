@@ -49,6 +49,17 @@ EmulatorInstance& GetInstance() {
 
 int64_t DispatchGuestSyscall(EmulatorInstance& inst, rpcs3_wasm::PpuState& s,
                              uint8_t* mem, uint32_t mem_size, uint64_t num) {
+    // PRX import trampoline stub (`bl stub`): [sc; blr] with standard PPC64 ABI args in r3..r6.
+    // No r11 = 0xFFFF0000 sentinel required.
+    if (inst.hle) {
+        if (const auto* stub = inst.hle->FindStubByAddr(s.cia)) {
+            bool resolved = false;
+            const int64_t ret = inst.hle->Invoke(
+                stub->module, stub->nid,
+                s.gpr[3], s.gpr[4], s.gpr[5], s.gpr[6], resolved);
+            return resolved ? ret : -38LL; // CELL_ENOSYS
+        }
+    }
     // Dedicated guest -> HLE NID bridge syscall: r11=0xFFFF0000, r3=mod_name_ptr, r4=nid, r5..r8=args
     if (num == 0xFFFF0000ULL && inst.hle && mem) {
         const uint32_t name_addr = static_cast<uint32_t>(s.gpr[3]);
@@ -198,12 +209,14 @@ WASM_EXPORT uint64_t rpcs3_wasm_step_ppu(uint64_t max_insns) {
         total += ran;
 
         bool switched = false;
-        if (has_sched) {
+        const bool sched_now = sched && (has_sched || sched->RunnableCount() > 0 || sched->ActiveTid() != 0);
+        if (sched_now) {
+            const uint64_t effective_prev = prev_tid != 0 ? prev_tid : rpcs3_wasm::Lv2Bridge::CurrentThreadId();
             const uint64_t elapsed = ran > 0 ? ran : 1;
             inst.sched_clock_us += elapsed;
             const uint64_t next_tid = sched->Tick(inst.sched_clock_us, elapsed);
-            if (next_tid != 0 && next_tid != prev_tid) {
-                sched->SwitchContext(prev_tid, next_tid, inst.ppu->State());
+            if (next_tid != 0 && next_tid != effective_prev) {
+                sched->SwitchContext(effective_prev, next_tid, inst.ppu->State());
                 rpcs3_wasm::Lv2Bridge::SetCurrentThreadId(next_tid);
                 switched = true;
             }
@@ -341,6 +354,8 @@ WASM_EXPORT int rpcs3_wasm_load_elf(const uint8_t* data, uint32_t size) {
     inst.ppu->Reset();
     if (inst.ppu_jit) inst.ppu_jit->Clear();
     inst.lv2->Reset();
+    inst.sched_clock_us = 0;
+    if (inst.hle) inst.hle->ReemitStubs(inst.ppu->MemoryData(), inst.ppu->MemorySize());
     const auto res = rpcs3_wasm::Elf64Loader::LoadIntoPpu(*inst.ppu, data, size);
     if (!res.success) {
         inst.last_error = res.error;
@@ -359,6 +374,8 @@ WASM_EXPORT int rpcs3_wasm_load_iso(const uint8_t* data, uint32_t size) {
     inst.ppu->Reset();
     if (inst.ppu_jit) inst.ppu_jit->Clear();
     inst.lv2->Reset();
+    inst.sched_clock_us = 0;
+    if (inst.hle) inst.hle->ReemitStubs(inst.ppu->MemoryData(), inst.ppu->MemorySize());
 
     rpcs3_wasm::Iso9660Reader reader;
     if (!reader.Parse(data, size, &inst.last_error)) {
@@ -402,6 +419,10 @@ WASM_EXPORT int rpcs3_wasm_load_prx(const uint8_t* data, uint32_t size, uint32_t
         inst.last_error = res.error;
         return res.is_encrypted_self ? -2 : -1;
     }
+    if (inst.hle) {
+        inst.prx->ResolveImportsWithHle(
+            res.handle, *inst.hle, inst.ppu->MemoryData(), inst.ppu->MemorySize());
+    }
     return static_cast<int>(res.handle);
 }
 
@@ -431,6 +452,18 @@ WASM_EXPORT uint32_t rpcs3_wasm_hle_get_registered_count() {
     auto& inst = GetInstance();
     if (!inst.initialized || !inst.hle) return 0;
     return static_cast<uint32_t>(inst.hle->RegisteredCount());
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_hle_register_stub(const char* module_name, uint32_t nid) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.hle || !inst.ppu || !module_name) return 0;
+    return inst.hle->RegisterStub(module_name, nid, inst.ppu->MemoryData(), inst.ppu->MemorySize());
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_scheduler_context_switches() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.lv2) return 0;
+    return static_cast<uint32_t>(inst.lv2->Scheduler().ContextSwitchCount());
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_last_error() {

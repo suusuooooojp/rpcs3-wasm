@@ -1803,6 +1803,8 @@ var _rpcs3_wasm_unload_prx = Module['_rpcs3_wasm_unload_prx'] = makeInvalidEarly
 var _rpcs3_wasm_prx_get_loaded_count = Module['_rpcs3_wasm_prx_get_loaded_count'] = makeInvalidEarlyAccess('_rpcs3_wasm_prx_get_loaded_count');
 var _rpcs3_wasm_hle_get_unresolved_count = Module['_rpcs3_wasm_hle_get_unresolved_count'] = makeInvalidEarlyAccess('_rpcs3_wasm_hle_get_unresolved_count');
 var _rpcs3_wasm_hle_get_registered_count = Module['_rpcs3_wasm_hle_get_registered_count'] = makeInvalidEarlyAccess('_rpcs3_wasm_hle_get_registered_count');
+var _rpcs3_wasm_hle_register_stub = Module['_rpcs3_wasm_hle_register_stub'] = makeInvalidEarlyAccess('_rpcs3_wasm_hle_register_stub');
+var _rpcs3_wasm_scheduler_context_switches = Module['_rpcs3_wasm_scheduler_context_switches'] = makeInvalidEarlyAccess('_rpcs3_wasm_scheduler_context_switches');
 var _rpcs3_wasm_get_last_error = Module['_rpcs3_wasm_get_last_error'] = makeInvalidEarlyAccess('_rpcs3_wasm_get_last_error');
 var _rpcs3_wasm_get_tty = Module['_rpcs3_wasm_get_tty'] = makeInvalidEarlyAccess('_rpcs3_wasm_get_tty');
 var _rpcs3_wasm_clear_tty = Module['_rpcs3_wasm_clear_tty'] = makeInvalidEarlyAccess('_rpcs3_wasm_clear_tty');
@@ -1871,6 +1873,8 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['rpcs3_wasm_prx_get_loaded_count'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_prx_get_loaded_count');
   assert(typeof wasmExports['rpcs3_wasm_hle_get_unresolved_count'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_hle_get_unresolved_count');
   assert(typeof wasmExports['rpcs3_wasm_hle_get_registered_count'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_hle_get_registered_count');
+  assert(typeof wasmExports['rpcs3_wasm_hle_register_stub'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_hle_register_stub');
+  assert(typeof wasmExports['rpcs3_wasm_scheduler_context_switches'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_scheduler_context_switches');
   assert(typeof wasmExports['rpcs3_wasm_get_last_error'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_get_last_error');
   assert(typeof wasmExports['rpcs3_wasm_get_tty'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_get_tty');
   assert(typeof wasmExports['rpcs3_wasm_clear_tty'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_clear_tty');
@@ -1936,6 +1940,8 @@ function assignWasmExports(wasmExports) {
   _rpcs3_wasm_prx_get_loaded_count = Module['_rpcs3_wasm_prx_get_loaded_count'] = createExportWrapper('rpcs3_wasm_prx_get_loaded_count', wasmExports['rpcs3_wasm_prx_get_loaded_count'], 0);
   _rpcs3_wasm_hle_get_unresolved_count = Module['_rpcs3_wasm_hle_get_unresolved_count'] = createExportWrapper('rpcs3_wasm_hle_get_unresolved_count', wasmExports['rpcs3_wasm_hle_get_unresolved_count'], 0);
   _rpcs3_wasm_hle_get_registered_count = Module['_rpcs3_wasm_hle_get_registered_count'] = createExportWrapper('rpcs3_wasm_hle_get_registered_count', wasmExports['rpcs3_wasm_hle_get_registered_count'], 0);
+  _rpcs3_wasm_hle_register_stub = Module['_rpcs3_wasm_hle_register_stub'] = createExportWrapper('rpcs3_wasm_hle_register_stub', wasmExports['rpcs3_wasm_hle_register_stub'], 2);
+  _rpcs3_wasm_scheduler_context_switches = Module['_rpcs3_wasm_scheduler_context_switches'] = createExportWrapper('rpcs3_wasm_scheduler_context_switches', wasmExports['rpcs3_wasm_scheduler_context_switches'], 0);
   _rpcs3_wasm_get_last_error = Module['_rpcs3_wasm_get_last_error'] = createExportWrapper('rpcs3_wasm_get_last_error', wasmExports['rpcs3_wasm_get_last_error'], 0);
   _rpcs3_wasm_get_tty = Module['_rpcs3_wasm_get_tty'] = createExportWrapper('rpcs3_wasm_get_tty', wasmExports['rpcs3_wasm_get_tty'], 0);
   _rpcs3_wasm_clear_tty = Module['_rpcs3_wasm_clear_tty'] = createExportWrapper('rpcs3_wasm_clear_tty', wasmExports['rpcs3_wasm_clear_tty'], 0);

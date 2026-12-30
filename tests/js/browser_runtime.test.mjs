@@ -379,6 +379,183 @@ async function main() {
         check(flipStatus === 1, `guest sc cellGcmSetFlip -> cellGcmGetFlipStatus returned 1 (got ${flipStatus})`);
     }
 
+    // E2E Test A: PRX import stub (`bl stub`) -> automatic HLE trap (NO r11 = 0xFFFF0000 sentinel)
+    {
+        const wasmFactory = (await import('../../web/wasm/rpcs3_wasm.js')).default;
+        const mod = await wasmFactory();
+        mod._rpcs3_wasm_init(4 * 1024 * 1024, 0);
+        mod._rpcs3_wasm_reset();
+
+        const regStub = (name, nid) => {
+            const bytes = new TextEncoder().encode(name + '\0');
+            const p = mod._malloc(bytes.length);
+            mod.HEAPU8.set(bytes, p);
+            const addr = mod._rpcs3_wasm_hle_register_stub(p, nid >>> 0);
+            mod._free(p);
+            return addr >>> 0;
+        };
+        const setFlipStub = regStub('cellGcmSys', 0xDC09357E);
+        const getFlipStub = regStub('cellGcmSys', 0x72A577CE);
+        check(setFlipStub >= 0x001E0000 && getFlipStub === setFlipStub + 8,
+            `HLE stub trampolines allocated (setFlip=0x${setFlipStub.toString(16)}, getFlip=0x${getFlipStub.toString(16)})`);
+
+        const base = 0x10000;
+        const addi = (rt, ra, imm16) => (14 << 26) | (rt << 21) | (ra << 16) | (imm16 & 0xFFFF);
+        const bl = (fromPc, targetPc) => (18 << 26) | (((targetPc - fromPc) & 0x03FFFFFC) >>> 0) | 1;
+        const SC = 0x44000002;
+        const code = [
+            addi(11, 0, 999),                 // unrelated r11 (proves 0xFFFF0000 is NOT needed)
+            addi(3, 0, 2),                    // r3 = buf_id 2
+            bl(base + 8, setFlipStub),        // bl cellGcmSetFlip
+            bl(base + 12, getFlipStub),       // bl cellGcmGetFlipStatus -> returns 1 in r3
+            addi(20, 3, 0),                   // save return value in r20
+            addi(11, 0, 41),                  // SYS_PPU_THREAD_EXIT
+            SC,
+        ];
+
+        const segSize = 0x100;
+        const ehdrSize = 64;
+        const phdrSize = 56;
+        const fileOff = ehdrSize + phdrSize;
+        const elf = new Uint8Array(fileOff + segSize);
+        const dv = new DataView(elf.buffer);
+        elf[0] = 0x7F; elf[1] = 0x45; elf[2] = 0x4C; elf[3] = 0x46;
+        elf[4] = 2; elf[5] = 2; elf[6] = 1; elf[7] = 0x66;
+        dv.setUint16(16, 2, false);
+        dv.setUint16(18, 21, false);
+        dv.setUint32(20, 1, false);
+        dv.setBigUint64(24, BigInt(base), false);
+        dv.setBigUint64(32, BigInt(ehdrSize), false);
+        dv.setUint16(52, ehdrSize, false);
+        dv.setUint16(54, phdrSize, false);
+        dv.setUint16(56, 1, false);
+        dv.setUint32(ehdrSize + 0, 1, false);
+        dv.setUint32(ehdrSize + 4, 5, false);
+        dv.setBigUint64(ehdrSize + 8, BigInt(fileOff), false);
+        dv.setBigUint64(ehdrSize + 16, BigInt(base), false);
+        dv.setBigUint64(ehdrSize + 24, BigInt(base), false);
+        dv.setBigUint64(ehdrSize + 32, BigInt(segSize), false);
+        dv.setBigUint64(ehdrSize + 40, BigInt(segSize), false);
+        dv.setBigUint64(ehdrSize + 48, 0x1000n, false);
+        for (let i = 0; i < code.length; i++) dv.setUint32(fileOff + i * 4, code[i], false);
+
+        const ptr = mod._malloc(elf.length);
+        mod.HEAPU8.set(elf, ptr);
+        const rc = mod._rpcs3_wasm_load_elf(ptr, elf.length);
+        mod._free(ptr);
+        check(rc === 0, `load_elf for bl-stub HLE test succeeded (rc=${rc})`);
+        const steps = Number(mod._rpcs3_wasm_step_ppu(64n));
+        check(steps > 0, `step_ppu executed bl-stub HLE ELF64 (steps=${steps})`);
+        const r20 = Number(mod._rpcs3_wasm_ppu_get_gpr(20));
+        check(r20 === 1, `bl-stub cellGcmSetFlip -> cellGcmGetFlipStatus returned 1 without r11 sentinel (got ${r20})`);
+    }
+
+    // E2E Test B: Real PPC64 ELF64 2-thread cooperative switching via Lv2PriorityScheduler::Tick()
+    {
+        const wasmFactory = (await import('../../web/wasm/rpcs3_wasm.js')).default;
+        const mod = await wasmFactory();
+        mod._rpcs3_wasm_init(4 * 1024 * 1024, 0);
+        mod._rpcs3_wasm_reset();
+
+        const base = 0x10000;
+        const workerOff = 0x200;
+        const workerEntry = base + workerOff;
+        const sharedBase = 0x00100000; // [0]=main start, [4]=worker marker, [8]=out_tid, [12]=main resumed
+
+        const lis = (rt, imm16) => (15 << 26) | (rt << 21) | (0 << 16) | (imm16 & 0xFFFF);
+        const ori = (ra, rs, imm16) => (24 << 26) | (rs << 21) | (ra << 16) | (imm16 & 0xFFFF);
+        const oris = (ra, rs, imm16) => (25 << 26) | (rs << 21) | (ra << 16) | (imm16 & 0xFFFF);
+        const addi = (rt, ra, imm16) => (14 << 26) | (rt << 21) | (ra << 16) | (imm16 & 0xFFFF);
+        const stw = (rs, d, ra) => (36 << 26) | (rs << 21) | (ra << 16) | (d & 0xFFFF);
+        const lwz = (rt, d, ra) => (32 << 26) | (rt << 21) | (ra << 16) | (d & 0xFFFF);
+        const SC = 0x44000002;
+
+        const mainCode = [
+            // r10 = sharedBase (0x00100000)
+            lis(10, (sharedBase >>> 16) & 0xFFFF),
+            // *(u32*)(sharedBase + 0) = 0x11110001
+            lis(9, 0x1111),
+            ori(9, 9, 0x0001),
+            stw(9, 0, 10),
+            // SYS_PPU_THREAD_CREATE(r3=sharedBase+8, r4=workerEntry, r5=0x42, r6=1000, r7=0x10000, r8=1)
+            addi(3, 10, 8),
+            lis(4, (workerEntry >>> 16) & 0xFFFF),
+            ori(4, 4, workerEntry & 0xFFFF),
+            addi(5, 0, 0x42),
+            addi(6, 0, 1000),
+            lis(7, 1),
+            addi(8, 0, 1),
+            addi(11, 0, 52),
+            SC,
+            // SYS_PPU_THREAD_YIELD (r11=43) -> switches to worker tid=2 via Lv2PriorityScheduler
+            addi(11, 0, 43),
+            SC,
+            // Resumed after worker exited! Read worker marker into r21, write 0x33330001 to sharedBase+12
+            lwz(21, 4, 10),
+            lis(9, 0x3333),
+            ori(9, 9, 0x0001),
+            stw(9, 12, 10),
+            // SYS_PPU_THREAD_EXIT (r11=41)
+            addi(11, 0, 41),
+            SC,
+        ];
+
+        const workerCode = [
+            // r10 = sharedBase (0x00100000), r3 = arg (0x42)
+            lis(10, (sharedBase >>> 16) & 0xFFFF),
+            oris(9, 3, 0x2222), // r9 = 0x22220042
+            stw(9, 4, 10),      // *(u32*)(sharedBase + 4) = 0x22220042
+            addi(11, 0, 41),    // SYS_PPU_THREAD_EXIT -> switches back to main tid=1
+            SC,
+        ];
+
+        const segSize = 0x400;
+        const ehdrSize = 64;
+        const phdrSize = 56;
+        const fileOff = ehdrSize + phdrSize;
+        const elf = new Uint8Array(fileOff + segSize);
+        const dv = new DataView(elf.buffer);
+        elf[0] = 0x7F; elf[1] = 0x45; elf[2] = 0x4C; elf[3] = 0x46;
+        elf[4] = 2; elf[5] = 2; elf[6] = 1; elf[7] = 0x66;
+        dv.setUint16(16, 2, false);
+        dv.setUint16(18, 21, false);
+        dv.setUint32(20, 1, false);
+        dv.setBigUint64(24, BigInt(base), false);
+        dv.setBigUint64(32, BigInt(ehdrSize), false);
+        dv.setUint16(52, ehdrSize, false);
+        dv.setUint16(54, phdrSize, false);
+        dv.setUint16(56, 1, false);
+        dv.setUint32(ehdrSize + 0, 1, false);
+        dv.setUint32(ehdrSize + 4, 7, false); // PF_R | PF_W | PF_X
+        dv.setBigUint64(ehdrSize + 8, BigInt(fileOff), false);
+        dv.setBigUint64(ehdrSize + 16, BigInt(base), false);
+        dv.setBigUint64(ehdrSize + 24, BigInt(base), false);
+        dv.setBigUint64(ehdrSize + 32, BigInt(segSize), false);
+        dv.setBigUint64(ehdrSize + 40, BigInt(segSize), false);
+        dv.setBigUint64(ehdrSize + 48, 0x1000n, false);
+        for (let i = 0; i < mainCode.length; i++) dv.setUint32(fileOff + i * 4, mainCode[i], false);
+        for (let i = 0; i < workerCode.length; i++) dv.setUint32(fileOff + workerOff + i * 4, workerCode[i], false);
+
+        const ptr = mod._malloc(elf.length);
+        mod.HEAPU8.set(elf, ptr);
+        const rc = mod._rpcs3_wasm_load_elf(ptr, elf.length);
+        mod._free(ptr);
+        check(rc === 0, `load_elf for 2-thread ELF64 succeeded (rc=${rc})`);
+
+        const steps = Number(mod._rpcs3_wasm_step_ppu(512n));
+        const switches = mod._rpcs3_wasm_scheduler_context_switches();
+        const m0 = mod._rpcs3_wasm_ppu_read_be32(sharedBase + 0) >>> 0;
+        const m4 = mod._rpcs3_wasm_ppu_read_be32(sharedBase + 4) >>> 0;
+        const m12 = mod._rpcs3_wasm_ppu_read_be32(sharedBase + 12) >>> 0;
+        const r21 = Number(mod._rpcs3_wasm_ppu_get_gpr(21)) >>> 0;
+
+        check(steps > 0 && switches >= 2, `2-thread ELF64 performed >= 2 scheduler context switches (steps=${steps}, switches=${switches})`);
+        check(m0 === 0x11110001, `main thread wrote start marker (0x${m0.toString(16)})`);
+        check(m4 === 0x22220042, `worker thread executed with arg=0x42 and wrote marker (0x${m4.toString(16)})`);
+        check(m12 === 0x33330001, `main thread resumed after worker exit and wrote done marker (0x${m12.toString(16)})`);
+        check(r21 === 0x22220042, `main thread observed worker's shared memory write in r21 (0x${r21.toString(16)})`);
+    }
+
     console.log(`=== rpcs3-wasm JS Tests: ${passed} passed, 0 failed ===`);
 }
 

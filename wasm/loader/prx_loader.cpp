@@ -58,10 +58,59 @@ std::string HleModuleRegistry::MakeKey(const std::string& mod, uint32_t nid) {
 void HleModuleRegistry::RegisterFunction(const std::string& module_name, uint32_t nid,
                                          const std::string& symbol_name, HleFn fn) {
     entries_[MakeKey(module_name, nid)] = Entry{symbol_name, std::move(fn)};
+    if (!symbol_name.empty()) {
+        sym_to_mod_nid_[symbol_name] = {module_name, nid};
+    }
 }
 
 bool HleModuleRegistry::HasFunction(const std::string& module_name, uint32_t nid) const {
     return entries_.find(MakeKey(module_name, nid)) != entries_.end();
+}
+
+bool HleModuleRegistry::FindBySymbolName(const std::string& symbol_name,
+                                         std::string& out_module, uint32_t& out_nid) const {
+    auto it = sym_to_mod_nid_.find(symbol_name);
+    if (it == sym_to_mod_nid_.end()) return false;
+    out_module = it->second.first;
+    out_nid = it->second.second;
+    return true;
+}
+
+uint32_t HleModuleRegistry::RegisterStub(const std::string& module_name, uint32_t nid,
+                                         uint8_t* mem, uint32_t mem_size) {
+    const std::string key = MakeKey(module_name, nid);
+    auto existing = stub_addrs_by_key_.find(key);
+    if (existing != stub_addrs_by_key_.end()) {
+        return existing->second;
+    }
+    if (!mem || next_stub_addr_ + kHleStubSize > kHleStubLimit ||
+        next_stub_addr_ + kHleStubSize > mem_size) {
+        return 0;
+    }
+    const uint32_t addr = next_stub_addr_;
+    next_stub_addr_ += kHleStubSize;
+    // Standard PPC64 HLE trampoline: [sc; blr] — caller uses `bl stub` with r3..r6,
+    // no r11 = 0xFFFF0000 sentinel required.
+    write_be32(mem + addr, 0x44000002u);      // sc
+    write_be32(mem + addr + 4u, 0x4E800020u); // blr
+    stubs_by_addr_[addr] = HleStubEntry{module_name, nid, addr};
+    stub_addrs_by_key_[key] = addr;
+    return addr;
+}
+
+const HleStubEntry* HleModuleRegistry::FindStubByAddr(uint32_t addr) const {
+    auto it = stubs_by_addr_.find(addr);
+    return it != stubs_by_addr_.end() ? &it->second : nullptr;
+}
+
+void HleModuleRegistry::ReemitStubs(uint8_t* mem, uint32_t mem_size) const {
+    if (!mem) return;
+    for (const auto& [addr, _] : stubs_by_addr_) {
+        if (addr + kHleStubSize <= mem_size) {
+            write_be32(mem + addr, 0x44000002u);      // sc
+            write_be32(mem + addr + 4u, 0x4E800020u); // blr
+        }
+    }
 }
 
 int64_t HleModuleRegistry::Invoke(const std::string& module_name, uint32_t nid,
@@ -612,6 +661,10 @@ void HleModuleRegistry::RegisterCoreModules() {
 
 void HleModuleRegistry::Clear() {
     entries_.clear();
+    sym_to_mod_nid_.clear();
+    stubs_by_addr_.clear();
+    stub_addrs_by_key_.clear();
+    next_stub_addr_ = kHleStubBase;
     loaded_sysmodules_.clear();
     audio_ports_open_.clear();
     audio_ports_running_.clear();
@@ -1127,6 +1180,88 @@ size_t PrxLoader::ResolveImportsAcrossModules(uint32_t handle, uint8_t* mem, uin
     mod.unresolved_symbols.swap(remaining);
 
     if (mem && mem_size > 0 && !mod.pending_relocs.empty()) {
+        std::vector<PrxPendingReloc> still_pending;
+        for (const auto& pr : mod.pending_relocs) {
+            auto rit = mod.resolved_imports.find(pr.symbol);
+            if (rit == mod.resolved_imports.end()) {
+                still_pending.push_back(pr);
+                continue;
+            }
+            const int64_t target = static_cast<int64_t>(rit->second) + pr.r_addend;
+            bool patched = false;
+            switch (pr.r_type) {
+                case R_PPC64_REL24: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 4 <= mem_size) {
+                        const int64_t delta = target - static_cast<int64_t>(pr.patch_addr);
+                        if ((delta & 3) == 0 && delta >= -0x02000000LL && delta <= 0x01FFFFFCLL) {
+                            const uint32_t orig = read_be32(mem + pr.patch_addr);
+                            const uint32_t next = (orig & 0xFC000003u) | (static_cast<uint32_t>(delta) & 0x03FFFFFCu);
+                            write_be32(mem + pr.patch_addr, next);
+                            patched = true;
+                        }
+                    }
+                    break;
+                }
+                case R_PPC64_ADDR64: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 8 <= mem_size) {
+                        write_be64(mem + pr.patch_addr, static_cast<uint64_t>(target));
+                        patched = true;
+                    }
+                    break;
+                }
+                case R_PPC64_ADDR32: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 4 <= mem_size) {
+                        write_be32(mem + pr.patch_addr, static_cast<uint32_t>(target));
+                        patched = true;
+                    }
+                    break;
+                }
+                case R_PPC64_REL32: {
+                    if (static_cast<uint64_t>(pr.patch_addr) + 4 <= mem_size) {
+                        write_be32(mem + pr.patch_addr, static_cast<uint32_t>(target - static_cast<int64_t>(pr.patch_addr)));
+                        patched = true;
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+            if (patched) {
+                mod.relocs.applied++;
+            } else {
+                still_pending.push_back(pr);
+            }
+        }
+        mod.pending_relocs.swap(still_pending);
+    }
+
+    return resolved_count;
+}
+
+size_t PrxLoader::ResolveImportsWithHle(uint32_t handle, HleModuleRegistry& hle,
+                                        uint8_t* mem, uint32_t mem_size) {
+    size_t resolved_count = ResolveImportsAcrossModules(handle, mem, mem_size);
+    auto it = modules_.find(handle);
+    if (it == modules_.end() || !mem || mem_size == 0) return resolved_count;
+    PrxModule& mod = it->second;
+
+    std::vector<std::string> remaining;
+    for (const auto& sym : mod.unresolved_symbols) {
+        std::string hle_mod;
+        uint32_t hle_nid = 0;
+        if (hle.FindBySymbolName(sym, hle_mod, hle_nid)) {
+            const uint32_t stub_addr = hle.RegisterStub(hle_mod, hle_nid, mem, mem_size);
+            if (stub_addr != 0) {
+                mod.resolved_imports[sym] = stub_addr;
+                ++resolved_count;
+                continue;
+            }
+        }
+        remaining.push_back(sym);
+    }
+    mod.unresolved_symbols.swap(remaining);
+
+    if (!mod.pending_relocs.empty()) {
         std::vector<PrxPendingReloc> still_pending;
         for (const auto& pr : mod.pending_relocs) {
             auto rit = mod.resolved_imports.find(pr.symbol);

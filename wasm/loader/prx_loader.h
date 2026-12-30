@@ -69,21 +69,36 @@ struct PrxLoadResult {
     std::string error;
 };
 
+struct HleStubEntry {
+    std::string module;
+    uint32_t nid = 0;
+    uint32_t stub_addr = 0;
+};
+
 // HLE NID-based function registry (matching RPCS3's module/NID resolution model).
 // Does not fabricate fake NIDs; unresolved imports are recorded for diagnostics.
 class HleModuleRegistry {
 public:
     using HleFn = std::function<int64_t(uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6)>;
 
+    static constexpr uint32_t kHleStubBase = 0x001E0000u;
+    static constexpr uint32_t kHleStubLimit = 0x001F0000u;
+    static constexpr uint32_t kHleStubSize = 8u; // [sc, blr]
+
     void RegisterFunction(const std::string& module_name, uint32_t nid, const std::string& symbol_name, HleFn fn);
     void RegisterCoreModules();
     bool HasFunction(const std::string& module_name, uint32_t nid) const;
     std::string FindSymbolName(const std::string& module_name, uint32_t nid) const;
+    bool FindBySymbolName(const std::string& symbol_name, std::string& out_module, uint32_t& out_nid) const;
+    uint32_t RegisterStub(const std::string& module_name, uint32_t nid, uint8_t* mem, uint32_t mem_size);
+    const HleStubEntry* FindStubByAddr(uint32_t addr) const;
+    void ReemitStubs(uint8_t* mem, uint32_t mem_size) const;
     int64_t Invoke(const std::string& module_name, uint32_t nid,
                    uint64_t r3, uint64_t r4, uint64_t r5, uint64_t r6, bool& resolved);
     void Clear();
 
     size_t RegisteredCount() const { return entries_.size(); }
+    size_t StubCount() const { return stubs_by_addr_.size(); }
     const std::vector<std::string>& UnresolvedLog() const { return unresolved_log_; }
     HleGcmFifoState& GcmFifo() { return gcm_fifo_; }
     const HleGcmFifoState& GcmFifo() const { return gcm_fifo_; }
@@ -97,6 +112,10 @@ private:
     };
     static std::string MakeKey(const std::string& mod, uint32_t nid);
     std::unordered_map<std::string, Entry> entries_;
+    std::unordered_map<std::string, std::pair<std::string, uint32_t>> sym_to_mod_nid_;
+    std::unordered_map<uint32_t, HleStubEntry> stubs_by_addr_;
+    std::unordered_map<std::string, uint32_t> stub_addrs_by_key_;
+    uint32_t next_stub_addr_ = kHleStubBase;
     std::unordered_map<uint32_t, bool> loaded_sysmodules_;
     std::unordered_map<uint32_t, bool> audio_ports_open_;
     std::unordered_map<uint32_t, bool> audio_ports_running_;
@@ -122,6 +141,7 @@ public:
     bool ResolveExportGlobal(const std::string& symbol_name, uint32_t& out_addr,
                              uint32_t* out_handle = nullptr, uint32_t exclude_handle = 0) const;
     size_t ResolveImportsAcrossModules(uint32_t handle, uint8_t* mem = nullptr, uint32_t mem_size = 0);
+    size_t ResolveImportsWithHle(uint32_t handle, HleModuleRegistry& hle, uint8_t* mem = nullptr, uint32_t mem_size = 0);
     size_t ResolveAllImports(uint8_t* mem = nullptr, uint32_t mem_size = 0);
     bool InitializeModule(uint32_t handle);
     bool FinalizeModule(uint32_t handle);
