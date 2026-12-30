@@ -1,3 +1,8 @@
+## [1.65.0-wasm] — 2026-12-30
+- **Phase C — DDS Container Header Parser & Base-Level Decoder (`1.61–1.65.0-wasm`)**:
+  - **RSX / Assets (`1.61`)**: Added `RsxTextureManager::ParseDdsHeader()` (`DdsHeaderInfo`) and `DecodeDdsBaseToRgba8()` supporting `DXT1`, `DXT2`/`DXT3`, `DXT4`/`DXT5`, and uncompressed 32-bit `A8R8G8B8` DDS containers (`"DDS "` magic, `dwSize=124`, mipmap count clamping, strict payload bounds & FourCC validation) dispatching directly into our existing CPU block decoders.
+- **Verified**: ST C++ **1144 passed, 0 failed** (`PPU 33.88 MIPS, SPU 29.73 MIPS`); PT C++ **1151 passed, 0 failed** (`PPU 36.13 MIPS, SPU 27.55 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.60.0-wasm] — 2026-12-30
 - **Phase C — Pure-C++ 24/32-bit TGA Decoder & 150-NID HLE Registry Milestone (`1.56–1.60.0-wasm`)**:
   - **RSX / Assets (`1.56`)**: Added `RsxTextureManager::ParseTgaHeader()` (`TgaHeaderInfo`) and `DecodeTgaToRgba8()` supporting uncompressed true-color (`image_type=2`) 24-bit BGR and 32-bit BGRA TGAs, bottom-up & top-down (`0x20` descriptor bit), ID field offset, and strict rejection of RLE/unsupported types.

@@ -5478,6 +5478,59 @@ static void test_phase160_tga_decoder_and_150_nids() {
     CHECK(hle.HasFunction("cellGame", 0xDB9819F3u), "P160 cellGameDataCheck registered");
 }
 
+static void test_phase165_dds_container_decoder() {
+    auto write_le32 = [](uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    };
+
+    // 1. 4x4 DXT1 DDS container (128B header + 8B block)
+    std::vector<uint8_t> dds_dxt1(128u + 8u, 0u);
+    dds_dxt1[0] = 'D'; dds_dxt1[1] = 'D'; dds_dxt1[2] = 'S'; dds_dxt1[3] = ' ';
+    write_le32(dds_dxt1.data() + 4, 124u);  // dwSize
+    write_le32(dds_dxt1.data() + 12, 4u);   // height = 4
+    write_le32(dds_dxt1.data() + 16, 4u);   // width = 4
+    write_le32(dds_dxt1.data() + 28, 3u);   // mipmaps = 3
+    write_le32(dds_dxt1.data() + 80, 0x4u); // DDPF_FOURCC
+    write_le32(dds_dxt1.data() + 84, 0x31545844u); // "DXT1"
+    // c0 = 0xF800 (red), c1 = 0x001F (blue), all pixels idx 0 (red)
+    dds_dxt1[128] = 0x00u; dds_dxt1[129] = 0xF8u;
+    dds_dxt1[130] = 0x1Fu; dds_dxt1[131] = 0x00u;
+
+    uint8_t rgba[64] = {};
+    rsx::RsxTextureManager::DdsHeaderInfo info;
+    CHECK(rsx::RsxTextureManager::DecodeDdsBaseToRgba8(dds_dxt1.data(), dds_dxt1.size(), rgba, sizeof(rgba), info),
+          "P165 DXT1 DDS base level decoded");
+    CHECK(info.width == 4u && info.height == 4u && info.mipmaps == 3u &&
+              info.format == rsx::RsxTextureFormat::COMPRESSED_DXT1,
+          "P165 DXT1 DDS header metadata exact");
+    CHECK(rgba[0] == 255u && rgba[1] == 0u && rgba[2] == 0u && rgba[3] == 255u,
+          "P165 DXT1 DDS decoded pixel 0 is opaque red");
+
+    // 2. 1x1 uncompressed 32-bit ARGB DDS container
+    std::vector<uint8_t> dds_argb(128u + 4u, 0u);
+    dds_argb[0] = 'D'; dds_argb[1] = 'D'; dds_argb[2] = 'S'; dds_argb[3] = ' ';
+    write_le32(dds_argb.data() + 4, 124u);
+    write_le32(dds_argb.data() + 12, 1u);
+    write_le32(dds_argb.data() + 16, 1u);
+    write_le32(dds_argb.data() + 80, 0x40u); // DDPF_RGB
+    write_le32(dds_argb.data() + 88, 32u);   // 32 bpp
+    dds_argb[128] = 200u; dds_argb[129] = 10u; dds_argb[130] = 20u; dds_argb[131] = 30u; // ARGB
+    CHECK(rsx::RsxTextureManager::DecodeDdsBaseToRgba8(dds_argb.data(), dds_argb.size(), rgba, sizeof(rgba), info) &&
+              info.format == rsx::RsxTextureFormat::A8R8G8B8 && info.mipmaps == 1u &&
+              rgba[0] == 10u && rgba[1] == 20u && rgba[2] == 30u && rgba[3] == 200u,
+          "P165 32-bit ARGB DDS converts to RGBA8 accurately");
+
+    // Reject truncated DDS and unknown FourCC
+    CHECK(!rsx::RsxTextureManager::ParseDdsHeader(dds_dxt1.data(), 64u, info),
+          "P165 rejects truncated DDS");
+    write_le32(dds_dxt1.data() + 84, 0x39393939u);
+    CHECK(!rsx::RsxTextureManager::ParseDdsHeader(dds_dxt1.data(), dds_dxt1.size(), info),
+          "P165 rejects unknown DDS FourCC");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5597,6 +5650,7 @@ int main() {
     test_phase150_text_blitter_and_spu_run_bb();
     test_phase155_bmp_decoder_and_media_nids();
     test_phase160_tga_decoder_and_150_nids();
+    test_phase165_dds_container_decoder();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

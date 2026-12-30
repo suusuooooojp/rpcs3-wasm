@@ -797,4 +797,88 @@ bool RsxTextureManager::DecodeTgaToRgba8(const uint8_t* data, size_t size, uint8
     return true;
 }
 
+bool RsxTextureManager::ParseDdsHeader(const uint8_t* data, size_t size, DdsHeaderInfo& out) {
+    out = DdsHeaderInfo{};
+    // Minimum DDS header: 4B "DDS " magic + 124B DDS_HEADER = 128 bytes
+    if (!data || size < 128u) return false;
+    if (data[0] != 'D' || data[1] != 'D' || data[2] != 'S' || data[3] != ' ') return false;
+
+    auto rd32 = [](const uint8_t* p) -> uint32_t {
+        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    };
+
+    const uint32_t dw_size = rd32(data + 4);
+    if (dw_size != 124u) return false;
+
+    const uint32_t h = rd32(data + 12);
+    const uint32_t w = rd32(data + 16);
+    const uint32_t mips = rd32(data + 28);
+    if (w == 0u || h == 0u) return false;
+
+    // DDS_PIXELFORMAT starts at offset 76 (size 32 bytes)
+    const uint32_t pf_flags = rd32(data + 80);
+    const uint32_t pf_fourcc = rd32(data + 84);
+    const uint32_t pf_rgb_bits = rd32(data + 88);
+
+    constexpr uint32_t kDdpfFourcc = 0x4u;
+    constexpr uint32_t kDdpfRgb = 0x40u;
+    constexpr uint32_t kFourccDxt1 = 0x31545844u; // "DXT1"
+    constexpr uint32_t kFourccDxt2 = 0x32545844u; // "DXT2"
+    constexpr uint32_t kFourccDxt3 = 0x33545844u; // "DXT3"
+    constexpr uint32_t kFourccDxt4 = 0x34545844u; // "DXT4"
+    constexpr uint32_t kFourccDxt5 = 0x35545844u; // "DXT5"
+
+    RsxTextureFormat fmt = RsxTextureFormat::A8R8G8B8;
+    if ((pf_flags & kDdpfFourcc) != 0u) {
+        if (pf_fourcc == kFourccDxt1) fmt = RsxTextureFormat::COMPRESSED_DXT1;
+        else if (pf_fourcc == kFourccDxt2 || pf_fourcc == kFourccDxt3) fmt = RsxTextureFormat::COMPRESSED_DXT23;
+        else if (pf_fourcc == kFourccDxt4 || pf_fourcc == kFourccDxt5) fmt = RsxTextureFormat::COMPRESSED_DXT45;
+        else return false;
+    } else if ((pf_flags & kDdpfRgb) != 0u && pf_rgb_bits == 32u) {
+        fmt = RsxTextureFormat::A8R8G8B8;
+    } else {
+        return false;
+    }
+
+    out.width = w;
+    out.height = h;
+    out.mipmaps = (mips > 0u) ? mips : 1u;
+    out.format = fmt;
+    out.data_offset = 128u;
+    return true;
+}
+
+bool RsxTextureManager::DecodeDdsBaseToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                             size_t dst_size, DdsHeaderInfo& out_info) {
+    if (!dst || !ParseDdsHeader(data, size, out_info)) return false;
+
+    const uint64_t w = out_info.width;
+    const uint64_t h = out_info.height;
+    const uint64_t needed_dst = w * h * 4u;
+    if (needed_dst == 0u || needed_dst > dst_size) return false;
+
+    const uint8_t* payload = data + out_info.data_offset;
+    const size_t avail = size - out_info.data_offset;
+    const uint64_t bx = (w + 3u) / 4u;
+    const uint64_t by = (h + 3u) / 4u;
+
+    switch (out_info.format) {
+        case RsxTextureFormat::COMPRESSED_DXT1:
+            if (avail < bx * by * 8u) return false;
+            return DecodeDxt1ToRgba8(payload, dst, out_info.width, out_info.height);
+        case RsxTextureFormat::COMPRESSED_DXT23:
+            if (avail < bx * by * 16u) return false;
+            return DecodeDxt23ToRgba8(payload, dst, out_info.width, out_info.height);
+        case RsxTextureFormat::COMPRESSED_DXT45:
+            if (avail < bx * by * 16u) return false;
+            return DecodeDxt45ToRgba8(payload, dst, out_info.width, out_info.height);
+        case RsxTextureFormat::A8R8G8B8:
+            if (avail < needed_dst) return false;
+            ConvertArgbToRgba8(payload, dst, static_cast<uint32_t>(w * h));
+            return true;
+        default:
+            return false;
+    }
+}
+
 } // namespace rpcs3_wasm::rsx

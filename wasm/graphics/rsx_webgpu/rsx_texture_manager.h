@@ -109,6 +109,17 @@ public:
     static bool DecodeTgaToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
                                  size_t dst_size, TgaHeaderInfo& out_info);
 
+    struct DdsHeaderInfo {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t mipmaps = 1;
+        RsxTextureFormat format = RsxTextureFormat::A8R8G8B8;
+        uint32_t data_offset = 128u;
+    };
+    static bool ParseDdsHeader(const uint8_t* data, size_t size, DdsHeaderInfo& out);
+    static bool DecodeDdsBaseToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                     size_t dst_size, DdsHeaderInfo& out_info);
+
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
 
