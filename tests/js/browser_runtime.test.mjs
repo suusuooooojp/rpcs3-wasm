@@ -147,6 +147,122 @@ async function main() {
         check(html.includes(marker), `index.html contains ${marker}`);
     }
 
+    // 8. Streaming ISO9660 (virtual 2 GiB sparse image) + PARAM.SFO parser
+    {
+        const { Iso9660StreamReader, parseParamSfo, ISO_SECTOR_SIZE } = await import('../../web/js/iso9660_stream.js');
+        const writeLe32 = (b, o, v) => { b[o] = v & 0xFF; b[o + 1] = (v >>> 8) & 0xFF; b[o + 2] = (v >>> 16) & 0xFF; b[o + 3] = (v >>> 24) & 0xFF; };
+        const writeLe16 = (b, o, v) => { b[o] = v & 0xFF; b[o + 1] = (v >>> 8) & 0xFF; };
+        const sectors = new Map();
+        const setSector = (lba, data) => sectors.set(lba, data);
+        const mkSec = () => new Uint8Array(ISO_SECTOR_SIZE);
+        const addRec = (buf, pos, lba, sz, flags, id) => {
+            let len = 33 + id.length;
+            if (len & 1) len++;
+            buf[pos] = len;
+            writeLe32(buf, pos + 2, lba);
+            writeLe32(buf, pos + 10, sz);
+            buf[pos + 25] = flags;
+            buf[pos + 32] = id.length;
+            for (let i = 0; i < id.length; i++) buf[pos + 33 + i] = id.charCodeAt(i);
+            return pos + len;
+        };
+
+        // PVD (sector 16)
+        const pvd = mkSec();
+        pvd[0] = 0x01;
+        pvd.set([0x43, 0x44, 0x30, 0x30, 0x31, 0x01], 1);
+        const vol = 'STREAM_TEST_ISO';
+        pvd.fill(0x20, 40, 72);
+        for (let i = 0; i < vol.length; i++) pvd[40 + i] = vol.charCodeAt(i);
+        pvd[156] = 34;
+        writeLe32(pvd, 158, 18);
+        writeLe32(pvd, 166, ISO_SECTOR_SIZE);
+        setSector(16, pvd);
+
+        // Minimal PARAM.SFO: TITLE="My Homebrew", TITLE_ID="HOME00001"
+        const sfo = new Uint8Array(128);
+        sfo.set([0x00, 0x50, 0x53, 0x46], 0);
+        writeLe32(sfo, 4, 0x00000101);
+        writeLe32(sfo, 8, 52);  // keyTableStart
+        writeLe32(sfo, 12, 72); // dataTableStart
+        writeLe32(sfo, 16, 2);  // 2 entries
+        // entry 0: TITLE
+        writeLe16(sfo, 20, 0); writeLe16(sfo, 22, 0x0204); writeLe32(sfo, 24, 12); writeLe32(sfo, 28, 16); writeLe32(sfo, 32, 0);
+        // entry 1: TITLE_ID
+        writeLe16(sfo, 36, 6); writeLe16(sfo, 38, 0x0204); writeLe32(sfo, 40, 10); writeLe32(sfo, 44, 16); writeLe32(sfo, 48, 16);
+        const enc = new TextEncoder();
+        sfo.set(enc.encode('TITLE\0TITLE_ID\0'), 52);
+        sfo.set(enc.encode('My Homebrew\0'), 72);
+        sfo.set(enc.encode('HOME00001\0'), 88);
+
+        const sfoSec = mkSec();
+        sfoSec.set(sfo, 0);
+        setSector(21, sfoSec);
+
+        const ebootBytes = new Uint8Array([0x7F, 0x45, 0x4C, 0x46, 0x02, 0x02, 0x01, 0x00]);
+        const ebootSec = mkSec();
+        ebootSec.set(ebootBytes, 0);
+        setSector(22, ebootSec);
+
+        // Root dir (18) -> PS3_GAME (19)
+        const rootDir = mkSec();
+        let p = 0;
+        p = addRec(rootDir, p, 18, ISO_SECTOR_SIZE, 0x02, '\0');
+        p = addRec(rootDir, p, 18, ISO_SECTOR_SIZE, 0x02, '\x01');
+        addRec(rootDir, p, 19, ISO_SECTOR_SIZE, 0x02, 'PS3_GAME');
+        setSector(18, rootDir);
+
+        // PS3_GAME (19) -> PARAM.SFO;1 (21), USRDIR (20)
+        const gameDir = mkSec();
+        p = 0;
+        p = addRec(gameDir, p, 19, ISO_SECTOR_SIZE, 0x02, '\0');
+        p = addRec(gameDir, p, 18, ISO_SECTOR_SIZE, 0x02, '\x01');
+        p = addRec(gameDir, p, 21, sfo.byteLength, 0x00, 'PARAM.SFO;1');
+        addRec(gameDir, p, 20, ISO_SECTOR_SIZE, 0x02, 'USRDIR');
+        setSector(19, gameDir);
+
+        // USRDIR (20) -> EBOOT.BIN;1 (22)
+        const usrDir = mkSec();
+        p = 0;
+        p = addRec(usrDir, p, 20, ISO_SECTOR_SIZE, 0x02, '\0');
+        p = addRec(usrDir, p, 19, ISO_SECTOR_SIZE, 0x02, '\x01');
+        addRec(usrDir, p, 22, ebootBytes.byteLength, 0x00, 'EBOOT.BIN;1');
+        setSector(20, usrDir);
+
+        // Sparse virtual 2 GiB file handle
+        const sparse2GiB = {
+            size: 2 * 1024 * 1024 * 1024,
+            slice(start, end) {
+                return {
+                    async arrayBuffer() {
+                        const out = new Uint8Array(end - start);
+                        for (let off = start; off < end; ) {
+                            const lba = Math.floor(off / ISO_SECTOR_SIZE);
+                            const inSec = off % ISO_SECTOR_SIZE;
+                            const take = Math.min(ISO_SECTOR_SIZE - inSec, end - off);
+                            const sec = sectors.get(lba);
+                            if (sec) out.set(sec.subarray(inSec, inSec + take), off - start);
+                            off += take;
+                        }
+                        return out.buffer;
+                    }
+                };
+            }
+        };
+
+        const reader = new Iso9660StreamReader(sparse2GiB);
+        await reader.parse();
+        check(reader.volumeId === 'STREAM_TEST_ISO', 'Iso9660StreamReader parses VolumeId from virtual 2 GiB ISO');
+        check(reader.totalBytesRead < 64 * 1024, 'Iso9660StreamReader reads < 64 KiB on virtual 2 GiB ISO');
+        const parsedSfo = await reader.readParamSfo();
+        check(parsedSfo && parsedSfo.TITLE === 'My Homebrew' && parsedSfo.TITLE_ID === 'HOME00001', 'parseParamSfo extracts TITLE and TITLE_ID');
+        const boot = reader.findBootExecutable();
+        check(boot && boot.path === 'PS3_GAME/USRDIR/EBOOT.BIN', 'Iso9660StreamReader locates EBOOT.BIN without ;1');
+        const readBoot = await reader.readFile(boot);
+        check(readBoot.byteLength === ebootBytes.byteLength && readBoot[0] === 0x7F, 'Iso9660StreamReader reads EBOOT.BIN slice accurately');
+        check(parseParamSfo(new Uint8Array([1, 2, 3, 4])) === null, 'parseParamSfo rejects invalid magic');
+    }
+
     console.log(`=== rpcs3-wasm JS Tests: ${passed} passed, 0 failed ===`);
 }
 

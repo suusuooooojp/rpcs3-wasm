@@ -1,6 +1,7 @@
 import { AudioManager } from './audio_manager.js';
 import { EmulatorHost } from './emulator_host.js';
 import { InputManager } from './input_manager.js';
+import { Iso9660StreamReader } from './iso9660_stream.js';
 import { MemoryMonitor, formatMB } from './memory_monitor.js';
 import { StorageManager } from './storage_manager.js';
 import { WebGpuRenderer } from './webgpu_renderer.js';
@@ -284,19 +285,73 @@ el('file-picker').addEventListener('change', async (e) => {
     const lowerName = file.name.toLowerCase();
     const isElf = lowerName.endsWith('.elf') || lowerName.endsWith('.self');
     const isIso = lowerName.endsWith('.iso') || lowerName.endsWith('.iso.dec');
-    const MAX_ISO_BYTES = 512 * 1024 * 1024;
-    if (isIso && file.size > MAX_ISO_BYTES) {
-        log(`ISO image too large for in-browser loading (${formatMB(file.size)} > 512 MB cap). Commercial disc images are not supported.`, 'warn');
+
+    if (isIso) {
+        try {
+            const reader = new Iso9660StreamReader(file);
+            await reader.parse();
+            const sfo = await reader.readParamSfo();
+            const title = (sfo && sfo.TITLE) ? String(sfo.TITLE) : (reader.volumeId || file.name);
+            const serial = (sfo && sfo.TITLE_ID) ? String(sfo.TITLE_ID) : 'HOMEBREW';
+            const fw = (sfo && sfo.PS3_SYSTEM_VER) ? String(sfo.PS3_SYSTEM_VER) : '-';
+            log(`Opened ISO9660 (streamed ${formatMB(reader.totalBytesRead)} of ${formatMB(file.size)}): ${title} [${serial}] (${reader.entries.length} entries)`, 'ok');
+
+            const boot = reader.findBootExecutable();
+            if (!boot) {
+                log(`No boot executable (PS3_GAME/USRDIR/EBOOT.BIN or *.elf) found in ${file.name}.`, 'err');
+                e.target.value = '';
+                return;
+            }
+
+            const exeBytes = await reader.readFile(boot);
+            await storage.saveFile(file.name, exeBytes, {
+                type: 'ISO Boot',
+                category: 'ISO',
+                title,
+                serial,
+                firmware: fw
+            });
+            games = await storage.listFiles();
+            renderGames();
+
+            if (host.initialized) {
+                // Mount small ISO files under /dev_bdvd/ (16 MB per file, 64 MB total cap)
+                const MAX_MOUNT_FILE = 16 * 1024 * 1024;
+                const MAX_MOUNT_TOTAL = 64 * 1024 * 1024;
+                let mountedTotal = 0;
+                for (const entry of reader.entries) {
+                    if (entry.isDir || entry.size > MAX_MOUNT_FILE) continue;
+                    if (mountedTotal + entry.size > MAX_MOUNT_TOTAL) break;
+                    const data = entry.path === boot.path
+                        ? exeBytes
+                        : await reader.readFile(entry, MAX_MOUNT_FILE);
+                    host.mountVfsFile(`/dev_bdvd/${entry.path}`, data);
+                    mountedTotal += data.byteLength;
+                }
+
+                host.clearTty();
+                el('tty-pane').textContent = '';
+                const res = host.loadElf(exeBytes);
+                if (res.ok) {
+                    log(`Loaded unencrypted ${boot.path} from ${file.name} (${formatMB(exeBytes.byteLength)}). Press Play to execute.`, 'ok');
+                } else {
+                    log(`ISO boot failed (${boot.path}): ${res.error}`, res.isEncryptedSelf ? 'warn' : 'err');
+                }
+            }
+        } catch (err) {
+            log(`ISO parse error: ${err?.message || err}`, 'err');
+        }
         e.target.value = '';
         return;
     }
+
     const bytes = new Uint8Array(await file.arrayBuffer());
-    await storage.saveFile(file.name, bytes, { type: 'User File', category: isElf ? 'ELF' : (isIso ? 'ISO' : 'Disc/PKG') });
+    await storage.saveFile(file.name, bytes, { type: 'User File', category: isElf ? 'ELF' : 'Disc/PKG' });
     games = await storage.listFiles();
     renderGames();
     log(`Mounted user file into ${storage.backend}: ${file.name} (${formatMB(file.size)})`, 'ok');
 
-    if (host.initialized && !isIso) {
+    if (host.initialized) {
         host.mountVfsFile(`/dev_hdd0/${file.name}`, bytes);
     }
 
@@ -308,15 +363,6 @@ el('file-picker').addEventListener('change', async (e) => {
             log(`ELF64 loaded into PPU memory: ${file.name}. Press Play to execute.`, 'ok');
         } else {
             log(`ELF load failed: ${res.error}`, res.isEncryptedSelf ? 'warn' : 'err');
-        }
-    } else if (isIso && host.initialized) {
-        host.clearTty();
-        el('tty-pane').textContent = '';
-        const res = host.loadIso(bytes);
-        if (res.ok) {
-            log(`Unencrypted ISO9660 loaded into /dev_bdvd and PPU memory: ${file.name}. Press Play to execute.`, 'ok');
-        } else {
-            log(`ISO load failed: ${res.error}`, res.isEncryptedSelf ? 'warn' : 'err');
         }
     }
     e.target.value = '';
