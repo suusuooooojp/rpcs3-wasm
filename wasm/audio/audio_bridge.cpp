@@ -85,8 +85,8 @@ uint32_t AudioBridge::PullFrames(float* out_stereo, uint32_t requested_frames) {
         const uint32_t idx1 = (count_ > 1) ? ((read_pos_ + 1) % capacity_frames_) : idx0;
         const float frac = static_cast<float>(resample_phase_);
 
-        out_stereo[i * 2 + 0] = buffer_[idx0 * 2 + 0] * (1.0f - frac) + buffer_[idx1 * 2 + 0] * frac;
-        out_stereo[i * 2 + 1] = buffer_[idx0 * 2 + 1] * (1.0f - frac) + buffer_[idx1 * 2 + 1] * frac;
+        out_stereo[i * 2 + 0] = (buffer_[idx0 * 2 + 0] * (1.0f - frac) + buffer_[idx1 * 2 + 0] * frac) * master_volume_;
+        out_stereo[i * 2 + 1] = (buffer_[idx0 * 2 + 1] * (1.0f - frac) + buffer_[idx1 * 2 + 1] * frac) * master_volume_;
         produced++;
 
         resample_phase_ += step;

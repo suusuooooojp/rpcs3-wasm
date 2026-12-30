@@ -1,3 +1,9 @@
+## [1.80.0-wasm] — 2026-12-30
+- **Phase D — `AudioBridge` Master Volume Fix & RSX LRU Eviction Conformance (`1.76–1.80.0-wasm`)**:
+  - **Audio Bug Fix (`1.80`)**: Fixed `AudioBridge::PullFrames()` in `wasm/audio/audio_bridge.cpp` so resampled stereo output samples are properly scaled by `master_volume_` (previously stored and clamped by `SetMasterVolume()` but never applied during playback).
+  - **Conformance (`1.80`)**: Added `test_phase180_audio_volume_and_lru_eviction()` verifying `master_volume_` scaling/muting/clamping (`[0.0, 1.0]`) and `RsxTextureManager::EvictLRU()` oldest-first eviction + clean re-upload.
+- **Verified**: ST C++ **1172 passed, 0 failed** (`PPU 33.64 MIPS, SPU 27.59 MIPS`, **0 ST warnings**); PT C++ **1179 passed, 0 failed** (`PPU 35.92 MIPS, SPU 28.03 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.75.0-wasm] — 2026-12-30
 - **Phase D Kickoff — Cross-Subsystem Conformance Audit & Zero-Warning ST Build (`1.71–1.75.0-wasm`)**:
   - **Conformance Audit (`1.75`)**: Added `test_phase175_conformance_audit()` verifying PPU/SPU reset & context-switch invariants (`bb_hits_`, `hot_blocks_detected`, `decrementer_running`, LL/SC reservation clearing), HLE unique NID floor (`>= 150`), `RsxTextureManager::Clear()` byte/entry accounting, and `kMemoryLimitBytes <= 2.3 GB`.

@@ -5625,6 +5625,54 @@ static void test_phase175_conformance_audit() {
     }
 }
 
+static void test_phase180_audio_volume_and_lru_eviction() {
+    // 1. AudioBridge master_volume_ scaling & clamping
+    {
+        AudioBridge audio(64u);
+        audio.SetOutputSampleRate(48000u);
+        const float in_samples[4] = {0.8f, -0.6f, 0.4f, -0.2f};
+        float out_samples[4] = {};
+
+        audio.SetMasterVolume(0.5f);
+        CHECK(audio.MasterVolume() == 0.5f, "P180 MasterVolume set to 0.5");
+        CHECK(audio.PushFrames(in_samples, 2u) == 2u, "P180 PushFrames accepted 2 frames");
+        CHECK(audio.PullFrames(out_samples, 2u) == 2u, "P180 PullFrames produced 2 frames");
+        CHECK(std::fabs(out_samples[0] - 0.4f) < 1e-5f && std::fabs(out_samples[1] - (-0.3f)) < 1e-5f,
+              "P180 PullFrames scales stereo samples by master_volume_=0.5");
+
+        audio.SetMasterVolume(0.0f);
+        audio.PushFrames(in_samples, 1u);
+        audio.PullFrames(out_samples, 1u);
+        CHECK(out_samples[0] == 0.0f && out_samples[1] == 0.0f,
+              "P180 master_volume_=0 mutes output");
+
+        audio.SetMasterVolume(2.5f);
+        CHECK(audio.MasterVolume() == 1.0f, "P180 MasterVolume clamps >1.0 to 1.0");
+        audio.SetMasterVolume(-1.0f);
+        CHECK(audio.MasterVolume() == 0.0f, "P180 MasterVolume clamps <0.0 to 0.0");
+    }
+
+    // 2. RsxTextureManager LRU eviction order & re-upload
+    {
+        rsx::RsxTextureManager tex;
+        tex.RegisterTexture(0x1000u, 8u, 8u, 1u, rsx::RsxTextureFormat::A8R8G8B8, 1u); // oldest
+        tex.RegisterTexture(0x2000u, 8u, 8u, 1u, rsx::RsxTextureFormat::A8R8G8B8, 5u);
+        tex.RegisterTexture(0x3000u, 8u, 8u, 1u, rsx::RsxTextureFormat::A8R8G8B8, 9u); // newest
+        CHECK(tex.EnsureUploaded(0x1000u, 1u, true) &&
+                  tex.EnsureUploaded(0x2000u, 5u, true) &&
+                  tex.EnsureUploaded(0x3000u, 9u, true),
+              "P180 three textures uploaded");
+        const uint64_t one_tex_bytes = tex.Find(0x1000u)->estimated_bytes;
+        const uint64_t freed = tex.EvictLRU(one_tex_bytes);
+        CHECK(freed >= one_tex_bytes, "P180 EvictLRU freed at least one texture");
+        CHECK(!tex.Find(0x1000u)->uploaded && tex.Find(0x2000u)->uploaded && tex.Find(0x3000u)->uploaded,
+              "P180 EvictLRU evicted oldest entry (0x1000) first");
+        CHECK(tex.EnsureUploaded(0x1000u, 10u, true) && tex.Find(0x1000u)->uploaded,
+              "P180 evicted texture re-uploads cleanly");
+        tex.Clear();
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5747,6 +5795,7 @@ int main() {
     test_phase165_dds_container_decoder();
     test_phase170_phase_c_close();
     test_phase175_conformance_audit();
+    test_phase180_audio_volume_and_lru_eviction();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
