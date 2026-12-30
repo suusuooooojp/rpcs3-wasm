@@ -393,6 +393,7 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         case SYS_PPU_THREAD_EXIT: {
             ppu.trap_reason = PpuTrapReason::Halted;
             ppu.trap_info = static_cast<uint32_t>(ppu.gpr[3]);
+            scheduler_.MarkExited(caller_tid);
             std::lock_guard<std::mutex> lock(threads_mu_);
             auto it = threads_.find(caller_tid);
             if (it != threads_.end()) {
@@ -414,6 +415,10 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
                 std::lock_guard<std::mutex> lock(threads_mu_);
                 threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false, 0, stack_sz ? stack_sz : 0x10000u, {}};
             }
+            PpuState init_ctx{};
+            init_ctx.cia = static_cast<uint32_t>(entry);
+            init_ctx.gpr[3] = arg;
+            scheduler_.AddThread(tid, prio, init_ctx);
             if (mem && out_id_addr + 8 <= mem_size) write_be64(mem + out_id_addr, tid);
             return CELL_OK;
         }
@@ -606,9 +611,18 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
         }
 
         case SYS_PPU_THREAD_YIELD:
-        case SYS_TIMER_USLEEP:
-        case SYS_TIMER_SLEEP:
+            scheduler_.Yield(sched_clock_us_.load());
             return CELL_OK;
+        case SYS_TIMER_USLEEP: {
+            const uint64_t now = sched_clock_us_.load();
+            scheduler_.SleepThreadUntil(caller_tid, now + ppu.gpr[3]);
+            return CELL_OK;
+        }
+        case SYS_TIMER_SLEEP: {
+            const uint64_t now = sched_clock_us_.load();
+            scheduler_.SleepThreadUntil(caller_tid, now + (ppu.gpr[3] * 1000000ULL));
+            return CELL_OK;
+        }
 
         case SYS_SEMAPHORE_CREATE: {
             const uint32_t id_addr = static_cast<uint32_t>(ppu.gpr[3]);

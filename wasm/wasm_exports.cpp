@@ -1,5 +1,6 @@
 #include "audio/audio_bridge.h"
 #include "cpu/ppu_interpreter.h"
+#include "cpu/ppu_jit_ir.h"
 #include "cpu/spu_interpreter.h"
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
@@ -26,6 +27,7 @@ namespace {
 
 struct EmulatorInstance {
     std::unique_ptr<rpcs3_wasm::PpuInterpreter> ppu;
+    std::unique_ptr<rpcs3_wasm::PpuJitIr> ppu_jit;
     std::unique_ptr<rpcs3_wasm::SpuInterpreter> spu;
     std::unique_ptr<rpcs3_wasm::rsx::RsxWebGpuBackend> rsx;
     std::unique_ptr<rpcs3_wasm::AudioBridge> audio;
@@ -53,6 +55,7 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
     }
     rpcs3_wasm::MemoryBudget::Instance().Reset();
     inst.ppu = std::make_unique<rpcs3_wasm::PpuInterpreter>(main_mem_bytes ? main_mem_bytes : 4u * 1024u * 1024u);
+    inst.ppu_jit = std::make_unique<rpcs3_wasm::PpuJitIr>();
     inst.spu = std::make_unique<rpcs3_wasm::SpuInterpreter>();
     inst.spu->AttachMainMemory(inst.ppu->MemoryData(), inst.ppu->MemorySize());
     inst.rsx = std::make_unique<rpcs3_wasm::rsx::RsxWebGpuBackend>();
@@ -103,6 +106,7 @@ WASM_EXPORT void rpcs3_wasm_reset() {
     auto& inst = GetInstance();
     if (!inst.initialized) return;
     inst.ppu->Reset();
+    if (inst.ppu_jit) inst.ppu_jit->Clear();
     inst.spu->Reset();
     inst.rsx->Reset();
     inst.audio->Clear();
@@ -152,7 +156,14 @@ WASM_EXPORT uint64_t rpcs3_wasm_step_ppu(uint64_t max_insns) {
     if (!inst.initialized) return 0;
     uint64_t total = 0;
     while (total < max_insns) {
-        const uint64_t ran = inst.ppu->RunBasicBlock(max_insns - total);
+        const uint32_t entry_pc = inst.ppu->State().cia;
+        uint64_t ran = 0;
+        if (inst.ppu_jit &&
+            inst.ppu->BasicBlockHitCount(entry_pc) >= rpcs3_wasm::PpuInterpreter::kHotBlockThreshold) {
+            ran = inst.ppu_jit->Execute(*inst.ppu, max_insns - total);
+        } else {
+            ran = inst.ppu->RunBasicBlock(max_insns - total);
+        }
         total += ran;
         const auto trap = inst.ppu->State().trap_reason;
         if (trap == rpcs3_wasm::PpuTrapReason::Halted ||
@@ -208,9 +219,22 @@ WASM_EXPORT uint32_t rpcs3_wasm_ppu_get_trap_info() {
     return inst.ppu->State().trap_info;
 }
 
+WASM_EXPORT uint64_t rpcs3_wasm_ppu_get_jit_insns() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.ppu_jit) return 0;
+    return inst.ppu_jit->Stats().jit_insns_executed;
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_ppu_get_jit_blocks() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.ppu_jit) return 0;
+    return static_cast<uint32_t>(inst.ppu_jit->CachedBlockCount());
+}
+
 WASM_EXPORT int rpcs3_wasm_ppu_write_be32(uint32_t addr, uint32_t value) {
     auto& inst = GetInstance();
     if (!inst.initialized) return -1;
+    if (inst.ppu_jit) inst.ppu_jit->InvalidateRange(addr, 4u);
     return inst.ppu->WriteBe32(addr, value) ? 0 : -1;
 }
 
@@ -268,6 +292,7 @@ WASM_EXPORT int rpcs3_wasm_load_elf(const uint8_t* data, uint32_t size) {
     }
     inst.last_error.clear();
     inst.ppu->Reset();
+    if (inst.ppu_jit) inst.ppu_jit->Clear();
     inst.lv2->Reset();
     const auto res = rpcs3_wasm::Elf64Loader::LoadIntoPpu(*inst.ppu, data, size);
     if (!res.success) {
@@ -285,6 +310,7 @@ WASM_EXPORT int rpcs3_wasm_load_iso(const uint8_t* data, uint32_t size) {
     }
     inst.last_error.clear();
     inst.ppu->Reset();
+    if (inst.ppu_jit) inst.ppu_jit->Clear();
     inst.lv2->Reset();
 
     rpcs3_wasm::Iso9660Reader reader;

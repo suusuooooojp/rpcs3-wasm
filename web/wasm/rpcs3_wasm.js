@@ -1206,7 +1206,7 @@ async function createWasm() {
   
       // Only cache full string reads (when maxBytesToRead is omitted).
       // We use `== null` here since its shorter than `=== undefined`
-      var useCache = maxBytesToRead == null && ptr >= 65536 && ptr < 130517;
+      var useCache = maxBytesToRead == null && ptr >= 65536 && ptr < 130629;
       if (useCache) {
         var rtn = UTF8ToString_cache[ptr];
         if (rtn != null) {
@@ -1788,6 +1788,8 @@ var _rpcs3_wasm_ppu_get_gpr = Module['_rpcs3_wasm_ppu_get_gpr'] = makeInvalidEar
 var _rpcs3_wasm_ppu_get_cia = Module['_rpcs3_wasm_ppu_get_cia'] = makeInvalidEarlyAccess('_rpcs3_wasm_ppu_get_cia');
 var _rpcs3_wasm_ppu_get_trap_reason = Module['_rpcs3_wasm_ppu_get_trap_reason'] = makeInvalidEarlyAccess('_rpcs3_wasm_ppu_get_trap_reason');
 var _rpcs3_wasm_ppu_get_trap_info = Module['_rpcs3_wasm_ppu_get_trap_info'] = makeInvalidEarlyAccess('_rpcs3_wasm_ppu_get_trap_info');
+var _rpcs3_wasm_ppu_get_jit_insns = Module['_rpcs3_wasm_ppu_get_jit_insns'] = makeInvalidEarlyAccess('_rpcs3_wasm_ppu_get_jit_insns');
+var _rpcs3_wasm_ppu_get_jit_blocks = Module['_rpcs3_wasm_ppu_get_jit_blocks'] = makeInvalidEarlyAccess('_rpcs3_wasm_ppu_get_jit_blocks');
 var _rpcs3_wasm_ppu_write_be32 = Module['_rpcs3_wasm_ppu_write_be32'] = makeInvalidEarlyAccess('_rpcs3_wasm_ppu_write_be32');
 var _rpcs3_wasm_ppu_read_be32 = Module['_rpcs3_wasm_ppu_read_be32'] = makeInvalidEarlyAccess('_rpcs3_wasm_ppu_read_be32');
 var _rpcs3_wasm_update_pad = Module['_rpcs3_wasm_update_pad'] = makeInvalidEarlyAccess('_rpcs3_wasm_update_pad');
@@ -1853,6 +1855,8 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['rpcs3_wasm_ppu_get_cia'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_ppu_get_cia');
   assert(typeof wasmExports['rpcs3_wasm_ppu_get_trap_reason'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_ppu_get_trap_reason');
   assert(typeof wasmExports['rpcs3_wasm_ppu_get_trap_info'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_ppu_get_trap_info');
+  assert(typeof wasmExports['rpcs3_wasm_ppu_get_jit_insns'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_ppu_get_jit_insns');
+  assert(typeof wasmExports['rpcs3_wasm_ppu_get_jit_blocks'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_ppu_get_jit_blocks');
   assert(typeof wasmExports['rpcs3_wasm_ppu_write_be32'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_ppu_write_be32');
   assert(typeof wasmExports['rpcs3_wasm_ppu_read_be32'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_ppu_read_be32');
   assert(typeof wasmExports['rpcs3_wasm_update_pad'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_update_pad');
@@ -1915,6 +1919,8 @@ function assignWasmExports(wasmExports) {
   _rpcs3_wasm_ppu_get_cia = Module['_rpcs3_wasm_ppu_get_cia'] = createExportWrapper('rpcs3_wasm_ppu_get_cia', wasmExports['rpcs3_wasm_ppu_get_cia'], 0);
   _rpcs3_wasm_ppu_get_trap_reason = Module['_rpcs3_wasm_ppu_get_trap_reason'] = createExportWrapper('rpcs3_wasm_ppu_get_trap_reason', wasmExports['rpcs3_wasm_ppu_get_trap_reason'], 0);
   _rpcs3_wasm_ppu_get_trap_info = Module['_rpcs3_wasm_ppu_get_trap_info'] = createExportWrapper('rpcs3_wasm_ppu_get_trap_info', wasmExports['rpcs3_wasm_ppu_get_trap_info'], 0);
+  _rpcs3_wasm_ppu_get_jit_insns = Module['_rpcs3_wasm_ppu_get_jit_insns'] = createExportWrapper('rpcs3_wasm_ppu_get_jit_insns', wasmExports['rpcs3_wasm_ppu_get_jit_insns'], 0);
+  _rpcs3_wasm_ppu_get_jit_blocks = Module['_rpcs3_wasm_ppu_get_jit_blocks'] = createExportWrapper('rpcs3_wasm_ppu_get_jit_blocks', wasmExports['rpcs3_wasm_ppu_get_jit_blocks'], 0);
   _rpcs3_wasm_ppu_write_be32 = Module['_rpcs3_wasm_ppu_write_be32'] = createExportWrapper('rpcs3_wasm_ppu_write_be32', wasmExports['rpcs3_wasm_ppu_write_be32'], 2);
   _rpcs3_wasm_ppu_read_be32 = Module['_rpcs3_wasm_ppu_read_be32'] = createExportWrapper('rpcs3_wasm_ppu_read_be32', wasmExports['rpcs3_wasm_ppu_read_be32'], 1);
   _rpcs3_wasm_update_pad = Module['_rpcs3_wasm_update_pad'] = createExportWrapper('rpcs3_wasm_update_pad', wasmExports['rpcs3_wasm_update_pad'], 10);

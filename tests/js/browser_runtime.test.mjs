@@ -142,6 +142,18 @@ async function main() {
               typeof mod._rpcs3_wasm_ppu_get_trap_info === 'function',
               'WASM exports PPU CIA/trap diagnostics');
         check(mod._rpcs3_wasm_ppu_get_trap_reason() === 0, 'WASM initial PPU trap_reason is None (0)');
+        check(typeof mod._rpcs3_wasm_ppu_get_jit_insns === 'function' &&
+              typeof mod._rpcs3_wasm_ppu_get_jit_blocks === 'function',
+              'WASM exports PPU JIT stats getters');
+        // Verify live auto-promotion to PpuJitIr on a hot loop at PC=0x0 (reset starts CIA=0)
+        mod._rpcs3_wasm_reset();
+        mod._rpcs3_wasm_ppu_write_be32(0x0000, ((14 << 26) | (3 << 21) | (3 << 16) | 1) >>> 0); // addi r3, r3, 1
+        mod._rpcs3_wasm_ppu_write_be32(0x0004, ((18 << 26) | (0x03FFFFFC)) >>> 0);              // b -4 (to 0x0)
+        mod._rpcs3_wasm_step_ppu(500n);
+        check(Number(mod._rpcs3_wasm_ppu_get_jit_insns()) > 0 &&
+              mod._rpcs3_wasm_ppu_get_jit_blocks() >= 1,
+              'WASM _rpcs3_wasm_step_ppu auto-promotes hot basic block to PpuJitIr');
+        mod._rpcs3_wasm_reset();
     } else {
         console.log('[WARN] web/wasm/rpcs3_wasm.js not present; skipped WASM load check');
     }

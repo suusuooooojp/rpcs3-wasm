@@ -6126,6 +6126,66 @@ static void test_phase210_four_pillars() {
     }
 }
 
+static void test_phase215_full_path_integration() {
+    // 1. Lv2Bridge -> Lv2PriorityScheduler wiring
+    {
+        Lv2Bridge lv2;
+        PpuState st{};
+        std::vector<uint8_t> mem(0x20000u, 0u);
+        st.gpr[3] = 0x1000u; // out_id_addr
+        st.gpr[4] = 0x4000u; // entry
+        st.gpr[5] = 0x77u;   // arg
+        st.gpr[6] = 600u;    // priority
+        st.gpr[7] = 0x10000u;
+        st.gpr[8] = 1u;      // joinable
+        CHECK(lv2.HandleSyscall(st, mem.data(), static_cast<uint32_t>(mem.size()), 52u) == 0,
+              "P215 SYS_PPU_THREAD_CREATE succeeds");
+        Lv2SchedEntry e;
+        CHECK(lv2.Scheduler().GetEntry(2u, e) && e.priority == 600 && e.ctx.cia == 0x4000u,
+              "P215 created thread registered in Lv2PriorityScheduler");
+
+        CHECK(lv2.HandleSyscall(st, mem.data(), static_cast<uint32_t>(mem.size()), 43u) == 0 &&
+                  lv2.Scheduler().ActiveTid() == 2u,
+              "P215 SYS_PPU_THREAD_YIELD selects thread via scheduler");
+
+        Lv2Bridge::SetCurrentThreadId(2u);
+        st.gpr[3] = 500u; // usec
+        CHECK(lv2.HandleSyscall(st, mem.data(), static_cast<uint32_t>(mem.size()), 141u) == 0 &&
+                  lv2.Scheduler().GetEntry(2u, e) && e.state == Lv2SchedState::Sleeping,
+              "P215 SYS_TIMER_USLEEP marks thread Sleeping in scheduler");
+
+        lv2.HandleSyscall(st, mem.data(), static_cast<uint32_t>(mem.size()), 41u);
+        CHECK(lv2.Scheduler().GetEntry(2u, e) && e.state == Lv2SchedState::Exited,
+              "P215 SYS_PPU_THREAD_EXIT marks thread Exited in scheduler");
+        lv2.Reset();
+        CHECK(lv2.Scheduler().RunnableCount() == 0u, "P215 Lv2Bridge Reset clears scheduler");
+    }
+
+    // 2. HleModuleRegistry -> HleGcmFifoState & HleSpursScheduler wiring
+    {
+        HleModuleRegistry hle;
+        hle.RegisterCoreModules();
+        bool ok = false;
+        hle.Invoke("cellGcmSys", 0xDC09357Eu, 2u, 0, 0, 0, ok); // cellGcmSetFlip(buf_id=2)
+        CHECK(ok && hle.GcmFifo().PendingFlipCount() == 1u && hle.GcmFifo().FlipStatus() == 1u,
+              "P215 cellGcmSetFlip queues into HleGcmFifoState");
+        CHECK(hle.Invoke("cellGcmSys", 0x72A577CEu, 0, 0, 0, 0, ok) == 1 && ok,
+              "P215 cellGcmGetFlipStatus reports pending flip");
+        hle.Invoke("cellGcmSys", 0xB2E761D4u, 0, 0, 0, 0, ok); // cellGcmResetFlipStatus
+        CHECK(ok && hle.GcmFifo().PendingFlipCount() == 0u && hle.GcmFifo().FlipStatus() == 0u,
+              "P215 cellGcmResetFlipStatus drains HleGcmFifoState flip queue");
+
+        hle.Invoke("cellSpurs", 0xACFC8DBCu, 0, 0, 0, 0, ok); // cellSpursInitialize
+        CHECK(ok, "P215 cellSpursInitialize succeeds");
+        hle.Invoke("cellSpurs", 0x82275C1Cu, 0, 0, 3u, 0, ok); // cellSpursCreateTaskset(prio=3)
+        CHECK(ok && hle.SpursScheduler().WorkloadCount() == 1u,
+              "P215 cellSpursCreateTaskset registers workload in HleSpursScheduler");
+        hle.Invoke("cellSpurs", 0xCA4C4600u, 0, 0, 0, 0, ok); // cellSpursFinalize
+        CHECK(ok && hle.SpursScheduler().WorkloadCount() == 0u,
+              "P215 cellSpursFinalize resets HleSpursScheduler");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -6253,6 +6313,7 @@ int main() {
     test_phase200_final_architecture_audit();
     test_phase205_iso9660_loader();
     test_phase210_four_pillars();
+    test_phase215_full_path_integration();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

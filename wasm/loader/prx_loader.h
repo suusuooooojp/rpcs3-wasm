@@ -1,5 +1,7 @@
 #pragma once
 
+#include "loader/hle_subsystems.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -83,6 +85,10 @@ public:
 
     size_t RegisteredCount() const { return entries_.size(); }
     const std::vector<std::string>& UnresolvedLog() const { return unresolved_log_; }
+    HleGcmFifoState& GcmFifo() { return gcm_fifo_; }
+    const HleGcmFifoState& GcmFifo() const { return gcm_fifo_; }
+    HleSpursScheduler& SpursScheduler() { return spurs_sched_; }
+    const HleSpursScheduler& SpursScheduler() const { return spurs_sched_; }
 
 private:
     struct Entry {
@@ -97,6 +103,8 @@ private:
     std::unordered_map<uint32_t, uint64_t> sysutil_callbacks_;
     bool gcm_flip_pending_ = false;
     uint32_t gcm_flip_mode_ = 0;
+    HleGcmFifoState gcm_fifo_;
+    HleSpursScheduler spurs_sched_;
     bool audio_initialized_ = false;
     uint32_t next_audio_port_ = 0;
     bool pad_initialized_ = false;

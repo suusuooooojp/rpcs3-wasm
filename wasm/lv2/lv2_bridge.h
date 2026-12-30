@@ -2,6 +2,7 @@
 
 #include "cpu/ppu_interpreter.h"
 #include "cpu/spu_interpreter.h"
+#include "lv2/lv2_scheduler.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -129,6 +130,8 @@ public:
     bool LoadThreadContext(uint64_t tid, PpuState& out) const;
     bool SwitchThreadContext(uint64_t from_tid, uint64_t to_tid, PpuState& active_state);
     uint64_t ThreadContextSwitchCount() const { return ctx_switch_count_.load(); }
+    Lv2PriorityScheduler& Scheduler() { return scheduler_; }
+    const Lv2PriorityScheduler& Scheduler() const { return scheduler_; }
 
     int64_t HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size, uint64_t syscall_num);
 
@@ -145,6 +148,8 @@ private:
     std::atomic<uint64_t> next_thread_id_{2};
     std::atomic<uint32_t> next_fd_{3};
     std::atomic<uint64_t> ctx_switch_count_{0};
+    std::atomic<uint64_t> sched_clock_us_{0};
+    Lv2PriorityScheduler scheduler_;
 
     mutable std::mutex threads_mu_;
     std::condition_variable threads_cv_;

@@ -138,6 +138,8 @@ void HleModuleRegistry::RegisterCoreModules() {
     RegisterFunction("cellGcmSys", 0xB2E761D4u, "cellGcmResetFlipStatus",
                      [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
                          gcm_flip_pending_ = false;
+                         HleGcmFifoState::FlipEntry fe;
+                         while (gcm_fifo_.CompleteNextFlip(fe)) {}
                          return 0;
                      });
 
@@ -219,8 +221,9 @@ void HleModuleRegistry::RegisterCoreModules() {
     RegisterFunction("cellGcmSys", 0x15BAE46Bu, "cellGcmGetTiledPitchSize",
                      [](uint64_t size, uint64_t, uint64_t, uint64_t) -> int64_t { return static_cast<int64_t>((size + 0xFFu) & ~0xFFu); });
     RegisterFunction("cellGcmSys", 0xDC09357Eu, "cellGcmSetFlip",
-                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                     [this](uint64_t buf_id, uint64_t, uint64_t, uint64_t) -> int64_t {
                          gcm_flip_pending_ = true;
+                         gcm_fifo_.QueueFlip(static_cast<uint32_t>(buf_id), gcm_flip_mode_);
                          return 0;
                      });
 
@@ -344,22 +347,26 @@ void HleModuleRegistry::RegisterCoreModules() {
     // cellSpurs (stateful init/finalize lifecycle)
     auto spurs_initialized = std::make_shared<bool>(false);
     RegisterFunction("cellSpurs", 0xACFC8DBCu, "cellSpursInitialize",
-                     [spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                     [this, spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
                          if (*spurs_initialized) return static_cast<int64_t>(0x80410703LL); // CELL_SPURS_CORE_ERROR_BUSY
                          *spurs_initialized = true;
+                         spurs_sched_.Reset();
                          return 0;
                      });
     RegisterFunction("cellSpurs", 0xCA4C4600u, "cellSpursFinalize",
-                     [spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                     [this, spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
                          if (!*spurs_initialized) return static_cast<int64_t>(0x80410702LL); // CELL_SPURS_CORE_ERROR_STAT
                          *spurs_initialized = false;
+                         spurs_sched_.Reset();
                          return 0;
                      });
     RegisterFunction("cellSpurs", 0xAA6269A8u, "cellSpursAttributeInitialize",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellSpurs", 0x82275C1Cu, "cellSpursCreateTaskset",
-                     [spurs_initialized](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
-                         return *spurs_initialized ? 0 : static_cast<int64_t>(0x80410702LL);
+                     [this, spurs_initialized](uint64_t, uint64_t, uint64_t prio, uint64_t) -> int64_t {
+                         if (!*spurs_initialized) return static_cast<int64_t>(0x80410702LL);
+                         spurs_sched_.AddWorkload("taskset", static_cast<uint8_t>(prio & 0xFu));
+                         return 0;
                      });
     RegisterFunction("cellSpurs", 0x9F72ADD3u, "cellSpursShutdownTaskset",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
