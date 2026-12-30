@@ -6186,6 +6186,61 @@ static void test_phase215_full_path_integration() {
     }
 }
 
+static void test_phase220_audit_fixes() {
+    // 1. PpuJitIr SMC invalidation (stw overwriting compiled instruction in same range)
+    {
+        PpuInterpreter ppu(0x20000u);
+        auto w32 = [&](uint32_t addr, uint32_t insn) {
+            auto* m = ppu.MemoryData();
+            m[addr + 0] = static_cast<uint8_t>((insn >> 24) & 0xFFu);
+            m[addr + 1] = static_cast<uint8_t>((insn >> 16) & 0xFFu);
+            m[addr + 2] = static_cast<uint8_t>((insn >> 8) & 0xFFu);
+            m[addr + 3] = static_cast<uint8_t>(insn & 0xFFu);
+        };
+        const uint32_t base = 0x1000u;
+        // 0x1000: stw r4, 0(r5)   -> opcode 36, rS=4, rA=5, d=0
+        // 0x1004: addi r3, r0, 1  -> overwritten to addi r3, r0, 42 (0x3860002A)
+        // 0x1008: sc              -> 0x44000002 (halts block)
+        w32(base + 0u, (36u << 26) | (4u << 21) | (5u << 16) | 0u);
+        w32(base + 4u, (14u << 26) | (3u << 21) | (0u << 16) | 1u);
+        w32(base + 8u, 0x44000002u);
+
+        ppu.State().cia = base;
+        ppu.State().gpr[3] = 0u;
+        ppu.State().gpr[4] = 0x3860002Au; // addi r3, r0, 42
+        ppu.State().gpr[5] = base + 4u;
+
+        PpuJitIr jit;
+        CHECK(jit.CompileBlock(ppu, base), "P220 PpuJitIr compiles SMC block");
+        CHECK(jit.CachedBlockCount() == 1u, "P220 PpuJitIr has 1 cached block before SMC");
+        jit.Execute(ppu, 16u);
+        CHECK(jit.CachedBlockCount() == 0u, "P220 PpuJitIr invalidates block on stw into code range");
+        // Finish executing the overwritten instruction at 0x1004 via interpreter
+        ppu.RunBasicBlock(4u);
+        CHECK(ppu.State().gpr[3] == 42u, "P220 overwritten instruction executes new value (42)");
+    }
+
+    // 2. Lv2Bridge auto-registers main thread (tid=1) when first worker is created
+    {
+        Lv2Bridge lv2;
+        PpuState st{};
+        std::vector<uint8_t> mem(0x20000u, 0u);
+        st.gpr[3] = 0x1000u;
+        st.gpr[4] = 0x4000u;
+        st.gpr[5] = 0u;
+        st.gpr[6] = 1000u; // same priority as main thread for round-robin
+        st.gpr[7] = 0x10000u;
+        st.gpr[8] = 1u;
+        CHECK(lv2.HandleSyscall(st, mem.data(), static_cast<uint32_t>(mem.size()), 52u) == 0,
+              "P220 SYS_PPU_THREAD_CREATE succeeds");
+        Lv2SchedEntry main_e, worker_e;
+        CHECK(lv2.Scheduler().GetEntry(1u, main_e) && main_e.priority == 1000,
+              "P220 main thread tid=1 auto-registered in Lv2PriorityScheduler");
+        CHECK(lv2.Scheduler().GetEntry(2u, worker_e) && worker_e.priority == 1000,
+              "P220 worker thread tid=2 registered in Lv2PriorityScheduler");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -6314,6 +6369,7 @@ int main() {
     test_phase205_iso9660_loader();
     test_phase210_four_pillars();
     test_phase215_full_path_integration();
+    test_phase220_audit_fixes();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

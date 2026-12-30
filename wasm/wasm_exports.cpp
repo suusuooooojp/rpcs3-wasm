@@ -38,12 +38,33 @@ struct EmulatorInstance {
     std::string last_wgsl;
     std::string last_tty;
     std::string last_error;
+    uint64_t sched_clock_us = 0;
     bool initialized = false;
 };
 
 EmulatorInstance& GetInstance() {
     static EmulatorInstance inst;
     return inst;
+}
+
+int64_t DispatchGuestSyscall(EmulatorInstance& inst, rpcs3_wasm::PpuState& s,
+                             uint8_t* mem, uint32_t mem_size, uint64_t num) {
+    // Dedicated guest -> HLE NID bridge syscall: r11=0xFFFF0000, r3=mod_name_ptr, r4=nid, r5..r8=args
+    if (num == 0xFFFF0000ULL && inst.hle && mem) {
+        const uint32_t name_addr = static_cast<uint32_t>(s.gpr[3]);
+        std::string mod_name;
+        for (uint32_t i = 0; i < 128u && (name_addr + i) < mem_size; ++i) {
+            const char ch = static_cast<char>(mem[name_addr + i]);
+            if (ch == '\0') break;
+            mod_name.push_back(ch);
+        }
+        bool resolved = false;
+        const int64_t ret = inst.hle->Invoke(
+            mod_name, static_cast<uint32_t>(s.gpr[4]),
+            s.gpr[5], s.gpr[6], s.gpr[7], s.gpr[8], resolved);
+        return resolved ? ret : -38LL; // CELL_ENOSYS
+    }
+    return inst.lv2->HandleSyscall(s, mem, mem_size, num);
 }
 
 } // namespace
@@ -74,7 +95,7 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
     });
 
     inst.ppu->SetSyscallHandler([&inst](rpcs3_wasm::PpuState& s, uint64_t num) -> int64_t {
-        return inst.lv2->HandleSyscall(s, inst.ppu->MemoryData(), inst.ppu->MemorySize(), num);
+        return DispatchGuestSyscall(inst, s, inst.ppu->MemoryData(), inst.ppu->MemorySize(), num);
     });
 
     inst.lv2->SetGuestThreadRunner([&inst](uint64_t tid, uint64_t entry, uint64_t arg,
@@ -86,7 +107,7 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
         thread_ppu.State().gpr[3] = arg;
         thread_ppu.SetSyscallHandler([&inst, mem, mem_size, tid](rpcs3_wasm::PpuState& s, uint64_t num) -> int64_t {
             rpcs3_wasm::Lv2Bridge::SetCurrentThreadId(tid);
-            return inst.lv2->HandleSyscall(s, mem, mem_size, num);
+            return DispatchGuestSyscall(inst, s, mem, mem_size, num);
         });
         thread_ppu.Run(1'000'000ULL);
         return thread_ppu.State().trap_reason == rpcs3_wasm::PpuTrapReason::Halted
@@ -114,6 +135,8 @@ WASM_EXPORT void rpcs3_wasm_reset() {
     inst.lv2->Reset();
     inst.prx->Clear();
     inst.hle->Clear();
+    inst.hle->RegisterCoreModules();
+    inst.sched_clock_us = 0;
     inst.last_tty.clear();
 }
 
@@ -156,15 +179,39 @@ WASM_EXPORT uint64_t rpcs3_wasm_step_ppu(uint64_t max_insns) {
     if (!inst.initialized) return 0;
     uint64_t total = 0;
     while (total < max_insns) {
+        auto* sched = inst.lv2 ? &inst.lv2->Scheduler() : nullptr;
+        const bool has_sched = sched && (sched->RunnableCount() > 0 || sched->ActiveTid() != 0);
+        const uint64_t remaining = max_insns - total;
+        const uint64_t slice = has_sched ? std::min<uint64_t>(remaining, 1024) : remaining;
+        const uint64_t prev_tid = has_sched
+            ? (sched->ActiveTid() != 0 ? sched->ActiveTid() : rpcs3_wasm::Lv2Bridge::CurrentThreadId())
+            : 0;
+
         const uint32_t entry_pc = inst.ppu->State().cia;
         uint64_t ran = 0;
         if (inst.ppu_jit &&
             inst.ppu->BasicBlockHitCount(entry_pc) >= rpcs3_wasm::PpuInterpreter::kHotBlockThreshold) {
-            ran = inst.ppu_jit->Execute(*inst.ppu, max_insns - total);
+            ran = inst.ppu_jit->Execute(*inst.ppu, slice);
         } else {
-            ran = inst.ppu->RunBasicBlock(max_insns - total);
+            ran = inst.ppu->RunBasicBlock(slice);
         }
         total += ran;
+
+        bool switched = false;
+        if (has_sched) {
+            const uint64_t elapsed = ran > 0 ? ran : 1;
+            inst.sched_clock_us += elapsed;
+            const uint64_t next_tid = sched->Tick(inst.sched_clock_us, elapsed);
+            if (next_tid != 0 && next_tid != prev_tid) {
+                sched->SwitchContext(prev_tid, next_tid, inst.ppu->State());
+                rpcs3_wasm::Lv2Bridge::SetCurrentThreadId(next_tid);
+                switched = true;
+            }
+        }
+        if (switched) {
+            continue;
+        }
+
         const auto trap = inst.ppu->State().trap_reason;
         if (trap == rpcs3_wasm::PpuTrapReason::Halted ||
             trap == rpcs3_wasm::PpuTrapReason::TrapInstruction ||
@@ -361,7 +408,11 @@ WASM_EXPORT int rpcs3_wasm_load_prx(const uint8_t* data, uint32_t size, uint32_t
 WASM_EXPORT int rpcs3_wasm_unload_prx(uint32_t handle) {
     auto& inst = GetInstance();
     if (!inst.initialized || !inst.prx) return -1;
-    return inst.prx->UnloadModule(handle, inst.ppu->MemoryData(), inst.ppu->MemorySize()) ? 0 : -1;
+    const bool ok = inst.prx->UnloadModule(handle, inst.ppu->MemoryData(), inst.ppu->MemorySize());
+    if (ok && inst.ppu_jit) {
+        inst.ppu_jit->Clear();
+    }
+    return ok ? 0 : -1;
 }
 
 WASM_EXPORT uint32_t rpcs3_wasm_prx_get_loaded_count() {
@@ -374,6 +425,12 @@ WASM_EXPORT uint32_t rpcs3_wasm_hle_get_unresolved_count() {
     auto& inst = GetInstance();
     if (!inst.initialized || !inst.hle) return 0;
     return static_cast<uint32_t>(inst.hle->UnresolvedLog().size());
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_hle_get_registered_count() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.hle) return 0;
+    return static_cast<uint32_t>(inst.hle->RegisteredCount());
 }
 
 WASM_EXPORT const char* rpcs3_wasm_get_last_error() {

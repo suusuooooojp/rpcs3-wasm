@@ -88,6 +88,8 @@ public:
 
 private:
     std::unordered_map<uint32_t, PpuCompiledBlock> cache_;
+    uint32_t min_code_addr_ = 0xFFFFFFFFu;
+    uint32_t max_code_addr_ = 0;
     PpuJitStats stats_;
 };
 

@@ -190,6 +190,8 @@ const PpuCompiledBlock* PpuJitIr::CompileBlock(const PpuInterpreter& ppu, uint32
     }
     if (cache_.size() >= kMaxCachedBlocks) {
         cache_.clear();
+        min_code_addr_ = 0xFFFFFFFFu;
+        max_code_addr_ = 0;
         stats_.invalidations++;
     }
 
@@ -223,9 +225,13 @@ const PpuCompiledBlock* PpuJitIr::CompileBlock(const PpuInterpreter& ppu, uint32
     }
     if (blk.ops.empty()) return nullptr;
     blk.end_pc = pc;
+    const uint32_t blk_start = blk.entry_pc;
+    const uint32_t blk_end = blk.end_pc;
 
     auto [inserted, ok] = cache_.emplace(entry_pc, std::move(blk));
     if (!ok) return nullptr;
+    if (blk_start < min_code_addr_) min_code_addr_ = blk_start;
+    if (blk_end > max_code_addr_) max_code_addr_ = blk_end;
     stats_.compiled_blocks++;
     return &inserted->second;
 }
@@ -399,6 +405,10 @@ uint64_t PpuJitIr::Execute(PpuInterpreter& ppu, uint64_t max_insns) {
         if (ea >= mem_size) { st.trap_reason = PpuTrapReason::MemoryFault; st.trap_info = ea; goto L_BlockDone; }
         mem[ea] = static_cast<uint8_t>(st.gpr[op.rd] & 0xFFu);
         st.cia = op.pc + 4u;
+        if (ea < max_code_addr_ && (ea + 1u) > min_code_addr_ && InvalidateRange(ea, 1u) > 0u) {
+            executed++; st.executed_instructions++; stats_.jit_insns_executed++;
+            return executed;
+        }
         JIT_NEXT();
     }
     L_Lwz: {
@@ -415,6 +425,10 @@ uint64_t PpuJitIr::Execute(PpuInterpreter& ppu, uint64_t max_insns) {
         if (ea + 4u > mem_size) { st.trap_reason = PpuTrapReason::MemoryFault; st.trap_info = ea; goto L_BlockDone; }
         WriteBe32Raw(mem, ea, static_cast<uint32_t>(st.gpr[op.rd]));
         st.cia = op.pc + 4u;
+        if (ea < max_code_addr_ && (ea + 4u) > min_code_addr_ && InvalidateRange(ea, 4u) > 0u) {
+            executed++; st.executed_instructions++; stats_.jit_insns_executed++;
+            return executed;
+        }
         JIT_NEXT();
     }
     L_Ld: {
@@ -431,6 +445,10 @@ uint64_t PpuJitIr::Execute(PpuInterpreter& ppu, uint64_t max_insns) {
         if (ea + 8u > mem_size) { st.trap_reason = PpuTrapReason::MemoryFault; st.trap_info = ea; goto L_BlockDone; }
         WriteBe64Raw(mem, ea, st.gpr[op.rd]);
         st.cia = op.pc + 4u;
+        if (ea < max_code_addr_ && (ea + 8u) > min_code_addr_ && InvalidateRange(ea, 8u) > 0u) {
+            executed++; st.executed_instructions++; stats_.jit_insns_executed++;
+            return executed;
+        }
         JIT_NEXT();
     }
     L_BranchUncond: {
@@ -463,7 +481,7 @@ uint64_t PpuJitIr::Execute(PpuInterpreter& ppu, uint64_t max_insns) {
     }
     L_FallbackStep: {
         st.cia = ops[i].pc;
-        if (!ppu.Step()) goto L_BlockDone;
+        if (!ppu.Step()) return executed;
         executed++;
         stats_.fallback_steps++;
         goto L_BlockDone;
@@ -496,12 +514,18 @@ size_t PpuJitIr::InvalidateRange(uint32_t addr, uint32_t size) {
             ++it;
         }
     }
+    if (cache_.empty()) {
+        min_code_addr_ = 0xFFFFFFFFu;
+        max_code_addr_ = 0;
+    }
     stats_.invalidations += removed;
     return removed;
 }
 
 void PpuJitIr::Clear() {
     cache_.clear();
+    min_code_addr_ = 0xFFFFFFFFu;
+    max_code_addr_ = 0;
     stats_ = {};
 }
 

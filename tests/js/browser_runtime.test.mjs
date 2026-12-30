@@ -280,6 +280,105 @@ async function main() {
         check(parseParamSfo(new Uint8Array([1, 2, 3, 4])) === null, 'parseParamSfo rejects invalid magic');
     }
 
+    // Verify reset() preserves registered core HLE modules and guest PPC64 sc -> HLE stub works
+    {
+        const wasmFactory = (await import('../../web/wasm/rpcs3_wasm.js')).default;
+        const mod = await wasmFactory();
+        mod._rpcs3_wasm_init(4 * 1024 * 1024, 0);
+        const beforeReset = mod._rpcs3_wasm_hle_get_registered_count();
+        check(beforeReset >= 150, `HLE registered count before reset >= 150 (got ${beforeReset})`);
+        mod._rpcs3_wasm_reset();
+        const afterReset = mod._rpcs3_wasm_hle_get_registered_count();
+        check(afterReset >= 150 && afterReset === beforeReset, `HLE registered count preserved after reset() (got ${afterReset})`);
+
+        // Build a minimal big-endian PPC64 ELF that invokes HLE cellGcmSys via sc (r11 = 0xFFFF0000):
+        //   1. cellGcmSetFlip(0xDC09357E) with buf_id=2 -> queues flip
+        //   2. cellGcmGetFlipStatus(0x72A577CE) -> returns 1 in r3
+        //   3. Saves return value in r20, then SYS_PPU_THREAD_EXIT (r11=41)
+        const base = 0x10000;
+        const strOff = 0x200; // module name at base + 0x200
+        const code = [];
+        const emit = (w) => code.push(w >>> 0);
+        const lis = (rt, imm16) => (15 << 26) | (rt << 21) | (0 << 16) | (imm16 & 0xFFFF);
+        const ori = (ra, rs, imm16) => (24 << 26) | (rs << 21) | (ra << 16) | (imm16 & 0xFFFF);
+        const addi = (rt, ra, imm16) => (14 << 26) | (rt << 21) | (ra << 16) | (imm16 & 0xFFFF);
+        const SC = 0x44000002;
+
+        // r11 = 0x00000000FFFF0000 (HLE dispatch sentinel; clear sign-extended upper 32 bits)
+        emit(lis(11, 0xFFFF));
+        emit(0x796B0020); // clrldi r11, r11, 32
+        // r3 = base + strOff ("cellGcmSys")
+        emit(lis(3, ((base + strOff) >>> 16) & 0xFFFF));
+        emit(ori(3, 3, (base + strOff) & 0xFFFF));
+        // r4 = 0xDC09357E (cellGcmSetFlip)
+        emit(lis(4, 0xDC09));
+        emit(ori(4, 4, 0x357E));
+        // r5 = 2 (buf_id)
+        emit(addi(5, 0, 2));
+        emit(SC);
+
+        // Second call: cellGcmGetFlipStatus (0x72A577CE)
+        emit(lis(11, 0xFFFF));
+        emit(0x796B0020); // clrldi r11, r11, 32
+        emit(lis(3, ((base + strOff) >>> 16) & 0xFFFF));
+        emit(ori(3, 3, (base + strOff) & 0xFFFF));
+        emit(lis(4, 0x72A5));
+        emit(ori(4, 4, 0x77CE));
+        emit(SC);
+
+        // Save r3 -> r20 (addi r20, r3, 0)
+        emit(addi(20, 3, 0));
+        // SYS_PPU_THREAD_EXIT (r11 = 41)
+        emit(addi(11, 0, 41));
+        emit(SC);
+
+        const segSize = 0x300;
+        const ehdrSize = 64;
+        const phdrSize = 56;
+        const fileOff = ehdrSize + phdrSize;
+        const elf = new Uint8Array(fileOff + segSize);
+        const dv = new DataView(elf.buffer);
+        // ELF64 BE magic + header
+        elf[0] = 0x7F; elf[1] = 0x45; elf[2] = 0x4C; elf[3] = 0x46;
+        elf[4] = 2; elf[5] = 2; elf[6] = 1; elf[7] = 0x66;
+        dv.setUint16(16, 2, false);   // ET_EXEC
+        dv.setUint16(18, 21, false);  // EM_PPC64
+        dv.setUint32(20, 1, false);
+        dv.setBigUint64(24, BigInt(base), false); // e_entry
+        dv.setBigUint64(32, BigInt(ehdrSize), false); // e_phoff
+        dv.setUint16(52, ehdrSize, false);
+        dv.setUint16(54, phdrSize, false);
+        dv.setUint16(56, 1, false);   // e_phnum
+
+        // PT_LOAD program header
+        dv.setUint32(ehdrSize + 0, 1, false);
+        dv.setUint32(ehdrSize + 4, 5, false); // PF_R | PF_X
+        dv.setBigUint64(ehdrSize + 8, BigInt(fileOff), false);
+        dv.setBigUint64(ehdrSize + 16, BigInt(base), false);
+        dv.setBigUint64(ehdrSize + 24, BigInt(base), false);
+        dv.setBigUint64(ehdrSize + 32, BigInt(segSize), false);
+        dv.setBigUint64(ehdrSize + 40, BigInt(segSize), false);
+        dv.setBigUint64(ehdrSize + 48, 0x1000n, false);
+
+        for (let i = 0; i < code.length; i++) {
+            dv.setUint32(fileOff + i * 4, code[i], false);
+        }
+        const modName = 'cellGcmSys\0';
+        for (let i = 0; i < modName.length; i++) {
+            elf[fileOff + strOff + i] = modName.charCodeAt(i);
+        }
+
+        const ptr = mod._malloc(elf.length);
+        mod.HEAPU8.set(elf, ptr);
+        const rc = mod._rpcs3_wasm_load_elf(ptr, elf.length);
+        mod._free(ptr);
+        check(rc === 0, `load_elf for guest HLE sc test succeeded (rc=${rc})`);
+        const steps = Number(mod._rpcs3_wasm_step_ppu(64n));
+        check(steps > 0, `step_ppu executed guest HLE sc program (steps=${steps})`);
+        const flipStatus = Number(mod._rpcs3_wasm_ppu_get_gpr(20));
+        check(flipStatus === 1, `guest sc cellGcmSetFlip -> cellGcmGetFlipStatus returned 1 (got ${flipStatus})`);
+    }
+
     console.log(`=== rpcs3-wasm JS Tests: ${passed} passed, 0 failed ===`);
 }
 

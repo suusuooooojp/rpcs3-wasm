@@ -296,6 +296,7 @@ void Lv2Bridge::Reset() {
         std::lock_guard<std::mutex> lock(diag_mu_);
         unimplemented_.clear();
     }
+    scheduler_.Reset();
 }
 
 void Lv2Bridge::MountFile(const std::string& vfs_path, const std::vector<uint8_t>& data) {
@@ -414,6 +415,12 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             {
                 std::lock_guard<std::mutex> lock(threads_mu_);
                 threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false, 0, stack_sz ? stack_sz : 0x10000u, {}};
+            }
+            Lv2SchedEntry existing_main;
+            if (!scheduler_.GetEntry(1u, existing_main)) {
+                PpuState main_ctx = ppu;
+                main_ctx.reservation_valid = false;
+                scheduler_.AddThread(1u, 1000, main_ctx);
             }
             PpuState init_ctx{};
             init_ctx.cia = static_cast<uint32_t>(entry);
