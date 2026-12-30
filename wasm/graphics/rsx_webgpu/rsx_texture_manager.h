@@ -87,6 +87,17 @@ public:
                                               uint32_t origin_x, uint32_t origin_y,
                                               uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 
+    struct BmpHeaderInfo {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint16_t bpp = 0;
+        uint32_t data_offset = 0;
+        bool top_down = false;
+    };
+    static bool ParseBmpHeader(const uint8_t* data, size_t size, BmpHeaderInfo& out);
+    static bool DecodeBmpToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                 size_t dst_size, BmpHeaderInfo& out_info);
+
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
 

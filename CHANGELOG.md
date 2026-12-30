@@ -1,3 +1,9 @@
+## [1.55.0-wasm] — 2026-12-30
+- **Phase C — Pure-C++ 24/32-bit BMP Decoder & Media/Font HLE NID Expansion (`1.51–1.55.0-wasm`)**:
+  - **RSX / Assets (`1.51`)**: Added `RsxTextureManager::ParseBmpHeader()` (`BmpHeaderInfo`) and `DecodeBmpToRgba8()` supporting uncompressed `BI_RGB` 24-bit BGR and 32-bit BGRA BMPs, bottom-up & top-down (negative height) rows, 4-byte row padding, and overflow-safe bounds checks.
+  - **HLE (`1.52`)**: Registered 4 additional NIDs in `HleModuleRegistry` (`cellPngDecReadHeader` `0x9CCDCC95`, `cellJpgDecReadHeader` `0x6D9EBCCF`, `cellFontOpenFontset` `0xA83D6D90`, `cellFontCloseFont` `0x26D0E860` — **142 NIDs / 30 modules**).
+- **Verified**: ST C++ **1128 passed, 0 failed** (`PPU 33.53 MIPS, SPU 27.43 MIPS`); PT C++ **1135 passed, 0 failed** (`PPU 36.08 MIPS, SPU 25.51 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.50.0-wasm] — 2026-12-29
 - **Phase C Midpoint — Multi-Line ASCII Text Blitter & SPU `RunBasicBlock` (`1.46–1.50.0-wasm`)**:
   - **RSX / Font Groundwork (`1.46`)**: Added `RsxTextureManager::RasterizeAsciiStringRgba8()` wrapping `RasterizeAsciiGlyphRgba8()` with newline advance (9 px line height), horizontal/vertical clip bounds, and drawn-glyph count return.

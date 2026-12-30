@@ -2,6 +2,7 @@
 #include "platform/memory_budget.h"
 
 #include <algorithm>
+#include <climits>
 #include <vector>
 
 namespace rpcs3_wasm::rsx {
@@ -674,6 +675,71 @@ uint32_t RsxTextureManager::RasterizeAsciiStringRgba8(const char* text, uint8_t*
         cx += 8u;
     }
     return drawn;
+}
+
+bool RsxTextureManager::ParseBmpHeader(const uint8_t* data, size_t size, BmpHeaderInfo& out) {
+    out = BmpHeaderInfo{};
+    // Minimum BMP header: 14B BITMAPFILEHEADER + 40B BITMAPINFOHEADER = 54 bytes
+    if (!data || size < 54u) return false;
+    if (data[0] != 'B' || data[1] != 'M') return false;
+
+    auto rd16 = [](const uint8_t* p) -> uint16_t {
+        return static_cast<uint16_t>(uint16_t(p[0]) | (uint16_t(p[1]) << 8));
+    };
+    auto rd32 = [](const uint8_t* p) -> uint32_t {
+        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    };
+
+    const uint32_t data_offset = rd32(data + 10);
+    const uint32_t dib_size = rd32(data + 14);
+    if (dib_size < 40u || data_offset < 54u || data_offset > size) return false;
+
+    const int32_t raw_w = static_cast<int32_t>(rd32(data + 18));
+    const int32_t raw_h = static_cast<int32_t>(rd32(data + 22));
+    const uint16_t planes = rd16(data + 26);
+    const uint16_t bpp = rd16(data + 28);
+    const uint32_t compression = rd32(data + 30);
+
+    if (planes != 1u || compression != 0u) return false; // BI_RGB only
+    if (bpp != 24u && bpp != 32u) return false;
+    if (raw_w <= 0 || raw_h == 0 || raw_h == INT32_MIN) return false;
+
+    out.width = static_cast<uint32_t>(raw_w);
+    out.top_down = (raw_h < 0);
+    out.height = static_cast<uint32_t>(out.top_down ? -raw_h : raw_h);
+    out.bpp = bpp;
+    out.data_offset = data_offset;
+    return true;
+}
+
+bool RsxTextureManager::DecodeBmpToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                         size_t dst_size, BmpHeaderInfo& out_info) {
+    if (!dst || !ParseBmpHeader(data, size, out_info)) return false;
+
+    const uint64_t w = out_info.width;
+    const uint64_t h = out_info.height;
+    const uint64_t needed_dst = w * h * 4u;
+    if (needed_dst == 0u || needed_dst > dst_size) return false;
+
+    const uint64_t bytes_per_px = (out_info.bpp == 32u) ? 4u : 3u;
+    const uint64_t src_stride = ((w * bytes_per_px) + 3u) & ~uint64_t(3u);
+    const uint64_t src_end = uint64_t(out_info.data_offset) + src_stride * h;
+    if (src_end > size) return false;
+
+    for (uint32_t y = 0; y < out_info.height; ++y) {
+        const uint32_t src_row_idx = out_info.top_down ? y : (out_info.height - 1u - y);
+        const uint8_t* src_row = data + out_info.data_offset + uint64_t(src_row_idx) * src_stride;
+        uint8_t* dst_row = dst + uint64_t(y) * w * 4u;
+        for (uint32_t x = 0; x < out_info.width; ++x) {
+            const uint8_t* sp = src_row + x * bytes_per_px;
+            uint8_t* dp = dst_row + x * 4u;
+            dp[0] = sp[2]; // R
+            dp[1] = sp[1]; // G
+            dp[2] = sp[0]; // B
+            dp[3] = (out_info.bpp == 32u) ? sp[3] : 255u; // A
+        }
+    }
+    return true;
 }
 
 } // namespace rpcs3_wasm::rsx

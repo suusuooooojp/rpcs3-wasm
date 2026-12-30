@@ -5358,6 +5358,72 @@ static void test_phase150_text_blitter_and_spu_run_bb() {
           "P150 SPU RunBasicBlock respects max_instructions=1");
 }
 
+static void test_phase155_bmp_decoder_and_media_nids() {
+    auto write_le16 = [](uint8_t* p, uint16_t v) {
+        p[0] = static_cast<uint8_t>(v & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto write_le32 = [](uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    };
+
+    // 1. 2x2 24-bit bottom-up BMP (row stride = 8 bytes with 2 bytes padding)
+    std::vector<uint8_t> bmp24(54u + 16u, 0u);
+    bmp24[0] = 'B'; bmp24[1] = 'M';
+    write_le32(bmp24.data() + 10, 54u);
+    write_le32(bmp24.data() + 14, 40u);
+    write_le32(bmp24.data() + 18, 2u);
+    write_le32(bmp24.data() + 22, 2u);
+    write_le16(bmp24.data() + 26, 1u);
+    write_le16(bmp24.data() + 28, 24u);
+    // Bottom row (y=1): blue (0,0,255), green (0,255,0)
+    bmp24[54] = 255u; bmp24[55] = 0u; bmp24[56] = 0u;
+    bmp24[57] = 0u;   bmp24[58] = 255u; bmp24[59] = 0u;
+    // Top row (y=0): red (255,0,0), white (255,255,255)
+    bmp24[62] = 0u;   bmp24[63] = 0u;   bmp24[64] = 255u;
+    bmp24[65] = 255u; bmp24[66] = 255u; bmp24[67] = 255u;
+
+    uint8_t rgba[16] = {};
+    rsx::RsxTextureManager::BmpHeaderInfo info;
+    CHECK(rsx::RsxTextureManager::DecodeBmpToRgba8(bmp24.data(), bmp24.size(), rgba, sizeof(rgba), info),
+          "P155 24-bit bottom-up BMP decoded");
+    CHECK(info.width == 2u && info.height == 2u && info.bpp == 24u && !info.top_down,
+          "P155 BMP header metadata exact");
+    CHECK(rgba[0] == 255u && rgba[1] == 0u && rgba[2] == 0u && rgba[3] == 255u &&
+              rgba[8] == 0u && rgba[9] == 0u && rgba[10] == 255u && rgba[11] == 255u,
+          "P155 bottom-up BGR->RGBA row flip accurate");
+
+    // 2. 1x2 32-bit top-down BMP (negative height)
+    std::vector<uint8_t> bmp32(54u + 8u, 0u);
+    bmp32[0] = 'B'; bmp32[1] = 'M';
+    write_le32(bmp32.data() + 10, 54u);
+    write_le32(bmp32.data() + 14, 40u);
+    write_le32(bmp32.data() + 18, 1u);
+    write_le32(bmp32.data() + 22, static_cast<uint32_t>(-2));
+    write_le16(bmp32.data() + 26, 1u);
+    write_le16(bmp32.data() + 28, 32u);
+    // y=0 BGRA = (10, 20, 30, 40)
+    bmp32[54] = 10u; bmp32[55] = 20u; bmp32[56] = 30u; bmp32[57] = 40u;
+    CHECK(rsx::RsxTextureManager::DecodeBmpToRgba8(bmp32.data(), bmp32.size(), rgba, sizeof(rgba), info) &&
+              info.top_down && rgba[0] == 30u && rgba[1] == 20u && rgba[2] == 10u && rgba[3] == 40u,
+          "P155 32-bit top-down BMP preserves alpha and order");
+
+    // Reject truncated / wrong magic
+    CHECK(!rsx::RsxTextureManager::ParseBmpHeader(bmp24.data(), 10u, info),
+          "P155 rejects truncated BMP");
+
+    // 3. New media/font HLE NIDs registered in HleModuleRegistry
+    HleModuleRegistry hle;
+    hle.RegisterCoreModules();
+    CHECK(hle.HasFunction("cellPngDec", 0x9CCDCC95u), "P155 cellPngDecReadHeader registered");
+    CHECK(hle.HasFunction("cellJpgDec", 0x6D9EBCCFu), "P155 cellJpgDecReadHeader registered");
+    CHECK(hle.HasFunction("cellFont", 0xA83D6D90u), "P155 cellFontOpenFontset registered");
+    CHECK(hle.HasFunction("cellFont", 0x26D0E860u), "P155 cellFontCloseFont registered");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5475,6 +5541,7 @@ int main() {
     test_phase140_jpeg_sof_and_spu_hot_bb();
     test_phase145_font_raster_and_ppu_run_bb();
     test_phase150_text_blitter_and_spu_run_bb();
+    test_phase155_bmp_decoder_and_media_nids();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

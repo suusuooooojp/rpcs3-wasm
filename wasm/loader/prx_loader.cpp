@@ -266,6 +266,8 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellPngDec", 0xD2BC5BFD, "cellPngDecOpen",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellPngDec", 0x9CCDCC95u, "cellPngDecReadHeader",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellPngDec", 0x5B3D1FF1u, "cellPngDecClose",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
@@ -274,11 +276,17 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellJpgDec", 0xD8EA91F8u, "cellJpgDecDestroy",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellJpgDec", 0x6D9EBCCFu, "cellJpgDecReadHeader",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
     // cellFont
     RegisterFunction("cellFont", 0x7A0A83C4u, "cellFontInitLibrary",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellFont", 0xFF0A39A1u, "cellFontEndLibrary",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFont", 0xA83D6D90u, "cellFontOpenFontset",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFont", 0x26D0E860u, "cellFontCloseFont",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 
     // cellNetCtl (stateful init lifecycle)
