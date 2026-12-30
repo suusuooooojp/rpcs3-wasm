@@ -76,3 +76,17 @@ Executed immediately in this cycle:
 ### Phase D (`1.71–2.00`): Broad Unencrypted Architecture Parity
 - Complete PPU/SPU/LV2/RSX conformance test suite cross-checked against upstream RPCS3 pinned commit `127867be7ace3eb40b2bdc0ac0b2e75bfedce18b`.
 - Real-time 60 FPS WebGPU rendering & low-latency AudioWorklet tuning within browser memory budgets (`< 2.3 GB`).
+
+---
+
+## 5. Measured Progress Snapshot (`1.00.0-wasm` → `1.75.0-wasm`)
+
+| Metric | `1.00.0-wasm` (`2a0bf7a`) | `1.75.0-wasm` |
+| --- | ---: | ---: |
+| WASM Core Size | `10,849 LOC` | **`12,479 LOC`** |
+| PPU Opcode `case` Branches | `237` | **`253`** (+ `MTFSB0`/`MTFSB1`, sticky `FPSCR`, 128B atomic reservation epoch, `RunBasicBlock`, BB profiler) |
+| SPU `SPUOpcodes.h` Coverage | `199/199 (100.0%)` | **`199/199 (100.0%)`** (+ decrementer `SPU_EVENT_TM`, signal OR/overwrite, `MFC_TAG_UPDATE_EVENT`, `RunBasicBlock`, BB profiler) |
+| LV2 `case SYS_*` Handlers | `100` | **`130`** (0 warnings) |
+| HLE Registered Unique NIDs | `81` / `20` modules | **`150` unique** / **`30` modules** |
+| RSX / WebGPU | `60` `NV4097_*` | **`68` `NV4097_*`** (+ `PipelineKey`, Morton deswizzle, DXT1/23/45, mipmaps, PNG/JPEG/BMP/TGA/DDS, 8×8 glyph & string blitter) |
+| ST / PT / JS / Chrome 159 E2E Tests | `988 / 995 / 51 / 18` | **`1161 / 1168 / 51 / 18`** (0 failed, 0 ST warnings) |

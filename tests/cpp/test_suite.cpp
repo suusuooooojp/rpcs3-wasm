@@ -5568,6 +5568,63 @@ static void test_phase170_phase_c_close() {
           "P170 short SCE\\0 buffer detected and rejected (no DRM bypass)");
 }
 
+static void test_phase175_conformance_audit() {
+    // 1. PPU reset & context-switch invariants
+    {
+        PpuInterpreter ppu(0x10000u);
+        ppu.Reset();
+        auto& st = ppu.State();
+        ppu.WriteBe32(0x1000u, (14u << 26) | (3u << 21) | (0u << 16) | 1u);
+        st.cia = 0x1000u;
+        st.reservation_valid = true;
+        st.reservation_addr = 0x2000u;
+        ppu.RunBasicBlock(1u);
+        CHECK(ppu.BasicBlockHitCount(0x1000u) == 1u, "P175 PPU BB profiler recorded entry");
+        PpuState saved, next{};
+        next.cia = 0x1000u;
+        ppu.SwitchContext(saved, next);
+        CHECK(!ppu.State().reservation_valid, "P175 PPU SwitchContext clears LL/SC reservation");
+        ppu.Reset();
+        CHECK(ppu.BasicBlockHitCount(0x1000u) == 0u && ppu.State().hot_blocks_detected == 0u,
+              "P175 PPU Reset clears BB profiler and hot block count");
+    }
+
+    // 2. SPU reset invariant
+    {
+        SpuInterpreter spu;
+        spu.Reset();
+        spu.WriteLsBe32(0x00u, (0x1Cu << 24) | (1u << 14) | (3u << 7) | 3u);
+        spu.State().pc = 0x00u;
+        spu.RunBasicBlock(1u);
+        CHECK(spu.BasicBlockHitCount(0x00u) == 1u, "P175 SPU BB profiler recorded entry");
+        spu.Reset();
+        CHECK(spu.BasicBlockHitCount(0x00u) == 0u && spu.State().hot_blocks_detected == 0u &&
+                  !spu.State().decrementer_running,
+              "P175 SPU Reset clears BB profiler and decrementer_running");
+    }
+
+    // 3. HLE unique NID floor (>= 150) & RSX texture manager clear invariant
+    {
+        HleModuleRegistry hle;
+        hle.RegisterCoreModules();
+        CHECK(hle.RegisteredCount() >= 150u, "P175 HLE unique NID floor >= 150 maintained");
+
+        rsx::RsxTextureManager tex;
+        tex.RegisterTexture(0x1000u, 16u, 16u, 1u, rsx::RsxTextureFormat::A8R8G8B8, 1u);
+        tex.EnsureUploaded(0x1000u, 1u, false);
+        CHECK(tex.UploadedBytes() > 0u, "P175 RSX texture uploaded bytes tracked");
+        tex.Clear();
+        CHECK(tex.UploadedBytes() == 0u && tex.EntryCount() == 0u,
+              "P175 RSX texture Clear zeroes bytes and entries");
+    }
+
+    // 4. MemoryBudget hard cap <= 2.3 GB
+    {
+        CHECK(kMemoryLimitBytes <= 2'300'000'000ULL && kMemoryEvictThreshold < kMemoryLimitBytes,
+              "P175 MemoryBudget hard cap <= 2.3 GB and evict threshold below limit");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5689,6 +5746,7 @@ int main() {
     test_phase160_tga_decoder_and_150_nids();
     test_phase165_dds_container_decoder();
     test_phase170_phase_c_close();
+    test_phase175_conformance_audit();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

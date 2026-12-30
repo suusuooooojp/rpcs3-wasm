@@ -1,3 +1,10 @@
+## [1.75.0-wasm] — 2026-12-30
+- **Phase D Kickoff — Cross-Subsystem Conformance Audit & Zero-Warning ST Build (`1.71–1.75.0-wasm`)**:
+  - **Conformance Audit (`1.75`)**: Added `test_phase175_conformance_audit()` verifying PPU/SPU reset & context-switch invariants (`bb_hits_`, `hot_blocks_detected`, `decrementer_running`, LL/SC reservation clearing), HLE unique NID floor (`>= 150`), `RsxTextureManager::Clear()` byte/entry accounting, and `kMemoryLimitBytes <= 2.3 GB`.
+  - **Code Quality (`1.75`)**: Fixed `-Wmissing-field-initializers` warning for `Lv2Thread::name` in `wasm/lv2/lv2_bridge.cpp` (achieving **0 warnings** in the ST WASM build).
+  - **Roadmap (`1.75`)**: Recorded measured Phase D baseline (`12,479 LOC` up from `10,849 LOC` at `1.00.0-wasm`) in `docs/COMPATIBILITY_ROADMAP_V2.md`.
+- **Verified**: ST C++ **1161 passed, 0 failed** (`PPU 32.25 MIPS, SPU 27.60 MIPS`); PT C++ **1168 passed, 0 failed** (`PPU 35.96 MIPS, SPU 26.39 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.70.0-wasm] — 2026-12-30
 - **Phase C Closing Milestone — Unified Image Container Auto-Detector & Asset Dispatcher (`1.66–1.70.0-wasm`)**:
   - **RSX / Assets (`1.70`)**: Added `RsxTextureManager::ImageContainer`, `DetectImageContainer()` (PNG, JPEG, BMP, TGA, DDS, Unknown), and `DecodeContainerToRgba8()` auto-dispatching BMP, TGA, and DDS base levels into RGBA8.

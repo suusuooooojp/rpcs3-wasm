@@ -412,7 +412,7 @@ int64_t Lv2Bridge::HandleSyscall(PpuState& ppu, uint8_t* mem, uint32_t mem_size,
             const uint64_t tid = next_thread_id_.fetch_add(1);
             {
                 std::lock_guard<std::mutex> lock(threads_mu_);
-                threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false, 0, stack_sz ? stack_sz : 0x10000u};
+                threads_[tid] = Lv2Thread{tid, entry, arg, (flags & 1u) != 0, false, 0, prio, false, 0, stack_sz ? stack_sz : 0x10000u, {}};
             }
             if (mem && out_id_addr + 8 <= mem_size) write_be64(mem + out_id_addr, tid);
             return CELL_OK;
