@@ -90,12 +90,71 @@ export class EmulatorHost {
         );
     }
 
-    stepFrame(padState) {
-        if (!this.initialized) return 0;
+    stepFrame(padState, opts = {}) {
+        if (!this.initialized) return { frame: 0, ppuExecuted: 0, spuExecuted: 0, trapReason: 0, trapInfo: 0, cia: 0, halted: false };
         if (padState) this.updatePad(0, padState);
-        this.module._rpcs3_wasm_step_ppu(256n);
-        this.module._rpcs3_wasm_step_spu(128n);
-        return Number(this.module._rpcs3_wasm_rsx_end_frame());
+
+        const maxPpu = opts.maxPpu ?? 65536;
+        const maxSpu = opts.maxSpu ?? 16384;
+        const budgetMs = opts.budgetMs ?? 10.0;
+        const ppuSlice = 4096n;
+        const spuSlice = 2048n;
+        const t0 = performance.now();
+
+        let ppuRan = 0;
+        let spuRan = 0;
+        let trapReason = 0;
+        let trapInfo = 0;
+
+        while (ppuRan < maxPpu && (performance.now() - t0) < budgetMs) {
+            const ran = Number(this.module._rpcs3_wasm_step_ppu(ppuSlice));
+            ppuRan += ran;
+            trapReason = this.getPpuTrapReason();
+            if (trapReason === 2 || trapReason === 3 || trapReason === 4 || trapReason === 6 || ran === 0) {
+                trapInfo = this.getPpuTrapInfo();
+                break;
+            }
+            if (spuRan < maxSpu) {
+                spuRan += Number(this.module._rpcs3_wasm_step_spu(spuSlice));
+            }
+        }
+
+        const frame = Number(this.module._rpcs3_wasm_rsx_end_frame());
+        const halted = trapReason === 2 || trapReason === 3 || trapReason === 4 || trapReason === 6;
+        return {
+            frame,
+            ppuExecuted: ppuRan,
+            spuExecuted: spuRan,
+            trapReason,
+            trapInfo,
+            cia: this.getPpuCia(),
+            halted
+        };
+    }
+
+    getPpuCia() {
+        return (this.initialized && this.module._rpcs3_wasm_ppu_get_cia)
+            ? (this.module._rpcs3_wasm_ppu_get_cia() >>> 0) : 0;
+    }
+
+    getPpuTrapReason() {
+        return (this.initialized && this.module._rpcs3_wasm_ppu_get_trap_reason)
+            ? (this.module._rpcs3_wasm_ppu_get_trap_reason() >>> 0) : 0;
+    }
+
+    getPpuTrapInfo() {
+        return (this.initialized && this.module._rpcs3_wasm_ppu_get_trap_info)
+            ? (this.module._rpcs3_wasm_ppu_get_trap_info() >>> 0) : 0;
+    }
+
+    getPpuExecuted() {
+        return (this.initialized && this.module._rpcs3_wasm_ppu_get_executed)
+            ? Number(this.module._rpcs3_wasm_ppu_get_executed()) : 0;
+    }
+
+    getSpuExecuted() {
+        return (this.initialized && this.module._rpcs3_wasm_spu_get_executed)
+            ? Number(this.module._rpcs3_wasm_spu_get_executed()) : 0;
     }
 
     runQuickSelfTest() {
@@ -129,6 +188,7 @@ export class EmulatorHost {
                 error: this.getString(this.module._rpcs3_wasm_get_last_error())
             };
         }
+        this.lastLoadedElf = new Uint8Array(uint8Bytes);
         return { ok: true };
     }
 

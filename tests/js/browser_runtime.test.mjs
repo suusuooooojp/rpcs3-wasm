@@ -137,6 +137,11 @@ async function main() {
         mod._free(prxPtr);
         check(prxRc === -2, 'WASM _rpcs3_wasm_load_prx explicitly rejects encrypted SPRX/SELF (-2)');
         check(mod._rpcs3_wasm_unload_prx(999) === -1, 'WASM _rpcs3_wasm_unload_prx returns -1 for unknown handle');
+        check(typeof mod._rpcs3_wasm_ppu_get_cia === 'function' &&
+              typeof mod._rpcs3_wasm_ppu_get_trap_reason === 'function' &&
+              typeof mod._rpcs3_wasm_ppu_get_trap_info === 'function',
+              'WASM exports PPU CIA/trap diagnostics');
+        check(mod._rpcs3_wasm_ppu_get_trap_reason() === 0, 'WASM initial PPU trap_reason is None (0)');
     } else {
         console.log('[WARN] web/wasm/rpcs3_wasm.js not present; skipped WASM load check');
     }

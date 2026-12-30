@@ -150,19 +150,62 @@ WASM_EXPORT uint32_t rpcs3_wasm_get_hw_concurrency() {
 WASM_EXPORT uint64_t rpcs3_wasm_step_ppu(uint64_t max_insns) {
     auto& inst = GetInstance();
     if (!inst.initialized) return 0;
-    return inst.ppu->Run(max_insns);
+    uint64_t total = 0;
+    while (total < max_insns) {
+        const uint64_t ran = inst.ppu->RunBasicBlock(max_insns - total);
+        total += ran;
+        const auto trap = inst.ppu->State().trap_reason;
+        if (trap == rpcs3_wasm::PpuTrapReason::Halted ||
+            trap == rpcs3_wasm::PpuTrapReason::TrapInstruction ||
+            trap == rpcs3_wasm::PpuTrapReason::UnimplementedOpcode ||
+            trap == rpcs3_wasm::PpuTrapReason::MemoryFault ||
+            ran == 0) {
+            break;
+        }
+    }
+    return total;
 }
 
 WASM_EXPORT uint64_t rpcs3_wasm_step_spu(uint64_t max_insns) {
     auto& inst = GetInstance();
     if (!inst.initialized) return 0;
-    return inst.spu->Run(max_insns);
+    uint64_t total = 0;
+    while (total < max_insns) {
+        const uint64_t ran = inst.spu->RunBasicBlock(max_insns - total);
+        total += ran;
+        const auto stop = inst.spu->State().stop_reason;
+        if (stop == rpcs3_wasm::SpuStopReason::StopSignal ||
+            stop == rpcs3_wasm::SpuStopReason::UnimplementedOpcode ||
+            stop == rpcs3_wasm::SpuStopReason::DmaFault ||
+            ran == 0) {
+            break;
+        }
+    }
+    return total;
 }
 
 WASM_EXPORT uint64_t rpcs3_wasm_ppu_get_gpr(uint32_t idx) {
     auto& inst = GetInstance();
     if (!inst.initialized || idx >= 32) return 0;
     return inst.ppu->State().gpr[idx];
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_ppu_get_cia() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.ppu->State().cia;
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_ppu_get_trap_reason() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return static_cast<uint32_t>(inst.ppu->State().trap_reason);
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_ppu_get_trap_info() {
+    auto& inst = GetInstance();
+    if (!inst.initialized) return 0;
+    return inst.ppu->State().trap_info;
 }
 
 WASM_EXPORT int rpcs3_wasm_ppu_write_be32(uint32_t addr, uint32_t value) {

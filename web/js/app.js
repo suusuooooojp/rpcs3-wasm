@@ -114,16 +114,44 @@ function setRunningUi(isRunning) {
     el('status-text').textContent = isRunning ? 'Running' : 'Stopped';
 }
 
+const TRAP_LABELS = {
+    0: 'None',
+    1: 'Syscall',
+    2: 'TrapInstruction',
+    3: 'UnimplementedOpcode',
+    4: 'MemoryFault',
+    5: 'BudgetStop',
+    6: 'Halted (Exit)'
+};
+
 function startLoop() {
     if (running) return;
     audio.resume().catch(() => {});
     setRunningUi(true);
-    log('Emulation loop started (RSX WebGPU + PPU/SPU Interpreters).', 'ok');
+    log('Emulation loop started (RSX WebGPU + RunBasicBlock PPU/SPU, adaptive 10ms/frame budget).', 'ok');
+
+    let framesThisSec = 0;
+    let insnsThisSec = 0;
+    let lastStatTs = performance.now();
 
     const tick = () => {
         if (!running) return;
         const pad = input.pollPad(0);
-        host.stepFrame(pad);
+        const step = host.stepFrame(pad);
+        framesThisSec++;
+        insnsThisSec += step.ppuExecuted;
+
+        const now = performance.now();
+        if (now - lastStatTs >= 500) {
+            const dt = (now - lastStatTs) / 1000;
+            const fps = (framesThisSec / dt).toFixed(1);
+            const mips = ((insnsThisSec / dt) / 1e6).toFixed(2);
+            el('status-text').textContent = `Running · ${fps} FPS · ${mips} MIPS`;
+            framesThisSec = 0;
+            insnsThisSec = 0;
+            lastStatTs = now;
+        }
+
         const tty = host.getTty();
         if (tty) el('tty-pane').textContent = tty;
         if (audio.workletNode) {
@@ -135,19 +163,28 @@ function startLoop() {
             const clearColor = host.getRsxClearColor();
             renderer.renderDraws(draws, clearColor);
         }
+
+        if (step.halted) {
+            const label = TRAP_LABELS[step.trapReason] || `Code ${step.trapReason}`;
+            const lvl = step.trapReason === 6 ? 'ok' : 'warn';
+            log(`Guest stopped: ${label} at CIA=0x${step.cia.toString(16).toUpperCase()} (info=0x${step.trapInfo.toString(16).toUpperCase()}, total PPU=${host.getPpuExecuted()})`, lvl);
+            stopLoop(true);
+            return;
+        }
+
         rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
 }
 
-function stopLoop() {
+function stopLoop(silent = false) {
     running = false;
     if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
     }
     setRunningUi(false);
-    log('Emulation stopped.', 'warn');
+    if (!silent) log('Emulation stopped.', 'warn');
 }
 
 function handleAction(action) {
@@ -160,7 +197,21 @@ function handleAction(action) {
         case 'play': running ? stopLoop() : startLoop(); break;
         case 'pause':
         case 'stop': stopLoop(); break;
-        case 'restart': stopLoop(); host.reset(); startLoop(); break;
+        case 'restart':
+            stopLoop(true);
+            host.reset();
+            if (host.lastLoadedElf) {
+                const res = host.loadElf(host.lastLoadedElf);
+                if (res.ok) {
+                    host.clearTty();
+                    el('tty-pane').textContent = '';
+                    log('Reloaded executable and restarted emulation.', 'ok');
+                } else {
+                    log(`Restart reload failed: ${res.error}`, 'err');
+                }
+            }
+            startLoop();
+            break;
         case 'view-list':
             viewMode = 'list';
             el('btn-view-list').classList.add('active');
