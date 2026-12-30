@@ -163,6 +163,15 @@ std::string RsxShaderTranslator::EmitInstruction(
                   ", (" + s0 + ").xy)";
             break;
         }
+        case RsxShaderOp::SUB: rhs = "(" + s0 + " - " + s1 + ")"; break;
+        case RsxShaderOp::SFL: rhs = "vec4<f32>(0.0)"; break;
+        case RsxShaderOp::STR: rhs = "vec4<f32>(1.0)"; break;
+        case RsxShaderOp::ABS: rhs = "abs(" + s0 + ")"; break;
+        case RsxShaderOp::NRM: rhs = "vec4<f32>(normalize((" + s0 + ").xyz), 1.0)"; break;
+        case RsxShaderOp::DDX: rhs = "dpdx(" + s0 + ")"; break;
+        case RsxShaderOp::DDY: rhs = "dpdy(" + s0 + ")"; break;
+        case RsxShaderOp::PK4UB: rhs = "vec4<f32>(bitcast<f32>(pack4x8unorm(" + s0 + ")))"; break;
+        case RsxShaderOp::UP4UB: rhs = "unpack4x8unorm(bitcast<u32>((" + s0 + ").x))"; break;
         case RsxShaderOp::TXP: {
             if (std::find(textures.begin(), textures.end(), insn.tex_unit) == textures.end()) {
                 textures.push_back(insn.tex_unit);
@@ -391,10 +400,18 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawVertexProgram(const std::
                 case 0x09: insn.op = RsxShaderOp::MAX; insn.num_src = 2; break;
                 case 0x0A: insn.op = RsxShaderOp::SLT; insn.num_src = 2; break;
                 case 0x0B: insn.op = RsxShaderOp::SGE; insn.num_src = 2; break;
+                case 0x0C: insn.op = RsxShaderOp::SFL; insn.num_src = 0; break;
                 case 0x0D: insn.op = RsxShaderOp::FLR; insn.num_src = 1; break;
                 case 0x0E: insn.op = RsxShaderOp::FRC; insn.num_src = 1; break;
                 case 0x0F: insn.op = RsxShaderOp::SEQ; insn.num_src = 2; break;
                 case 0x10: insn.op = RsxShaderOp::SNE; insn.num_src = 2; break;
+                case 0x11: insn.op = RsxShaderOp::STR; insn.num_src = 0; break;
+                case 0x12: insn.op = RsxShaderOp::SGT; insn.num_src = 2; break;
+                case 0x13: insn.op = RsxShaderOp::SLE; insn.num_src = 2; break;
+                case 0x14: insn.op = RsxShaderOp::DST; insn.num_src = 2; break;
+                case 0x15: insn.op = RsxShaderOp::SSG; insn.num_src = 1; break;
+                case 0x16: insn.op = RsxShaderOp::SUB; insn.num_src = 2; break;
+                case 0x17: insn.op = RsxShaderOp::ABS; insn.num_src = 1; break;
                 default:   insn.op = RsxShaderOp::UNSUPPORTED; break;
             }
             ir.push_back(insn);
@@ -421,6 +438,8 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawVertexProgram(const std::
                 case 0x08: insn.op = RsxShaderOp::SIN; insn.num_src = 1; break;
                 case 0x09: insn.op = RsxShaderOp::COS; insn.num_src = 1; break;
                 case 0x0A: insn.op = RsxShaderOp::LIT; insn.num_src = 1; break;
+                case 0x0B: insn.op = RsxShaderOp::ABS; insn.num_src = 1; break;
+                case 0x0C: insn.op = RsxShaderOp::SSG; insn.num_src = 1; break;
                 default:   insn.op = RsxShaderOp::UNSUPPORTED; break;
             }
             ir.push_back(insn);
@@ -489,22 +508,42 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawFragmentProgram(const std
             case 0x05: insn.op = RsxShaderOp::DP3; insn.num_src = 2; break;
             case 0x06: insn.op = RsxShaderOp::DP4; insn.num_src = 2; break;
             case 0x07: insn.op = RsxShaderOp::DST; insn.num_src = 2; break;
+            case 0x08: insn.op = RsxShaderOp::SUB; insn.num_src = 2; break;
             case 0x09: insn.op = RsxShaderOp::MIN; insn.num_src = 2; break;
             case 0x0A: insn.op = RsxShaderOp::MAX; insn.num_src = 2; break;
             case 0x0B: insn.op = RsxShaderOp::SLT; insn.num_src = 2; break;
             case 0x0C: insn.op = RsxShaderOp::SGE; insn.num_src = 2; break;
             case 0x0E: insn.op = RsxShaderOp::RCP; insn.num_src = 1; break;
             case 0x0F: insn.op = RsxShaderOp::RSQ; insn.num_src = 1; break;
+            case 0x10: insn.op = RsxShaderOp::SEQ; insn.num_src = 2; break;
+            case 0x11: insn.op = RsxShaderOp::SGT; insn.num_src = 2; break;
+            case 0x12: insn.op = RsxShaderOp::SLE; insn.num_src = 2; break;
+            case 0x13: insn.op = RsxShaderOp::SNE; insn.num_src = 2; break;
+            case 0x14: insn.op = RsxShaderOp::SFL; insn.num_src = 0; break;
+            case 0x15: insn.op = RsxShaderOp::STR; insn.num_src = 0; break;
             case 0x17: insn.op = RsxShaderOp::TEX; insn.num_src = 1; break;
             case 0x18: insn.op = RsxShaderOp::TXP; insn.num_src = 1; break;
             case 0x19: insn.op = RsxShaderOp::TXB; insn.num_src = 1; break;
             case 0x20: insn.op = RsxShaderOp::KIL; insn.num_src = 1; break;
+            case 0x21: insn.op = RsxShaderOp::EX2; insn.num_src = 1; break;
+            case 0x22: insn.op = RsxShaderOp::LG2; insn.num_src = 1; break;
+            case 0x23: insn.op = RsxShaderOp::LIT; insn.num_src = 1; break;
+            case 0x24: insn.op = RsxShaderOp::DDX; insn.num_src = 1; break;
             case 0x25: insn.op = RsxShaderOp::FLR; insn.num_src = 1; break;
             case 0x26: insn.op = RsxShaderOp::FRC; insn.num_src = 1; break;
+            case 0x27: insn.op = RsxShaderOp::DDY; insn.num_src = 1; break;
             case 0x28: insn.op = RsxShaderOp::RSQ; insn.num_src = 1; break;
+            case 0x29: insn.op = RsxShaderOp::TXL; insn.num_src = 1; break;
             case 0x2A: insn.op = RsxShaderOp::LRP; insn.num_src = 3; break;
+            case 0x2B: insn.op = RsxShaderOp::POW; insn.num_src = 2; break;
             case 0x2C: insn.op = RsxShaderOp::COS; insn.num_src = 1; break;
             case 0x2D: insn.op = RsxShaderOp::SIN; insn.num_src = 1; break;
+            case 0x2E: insn.op = RsxShaderOp::PK4UB; insn.num_src = 1; break;
+            case 0x2F: insn.op = RsxShaderOp::UP4UB; insn.num_src = 1; break;
+            case 0x30: insn.op = RsxShaderOp::DPH; insn.num_src = 2; break;
+            case 0x31: insn.op = RsxShaderOp::NRM; insn.num_src = 1; break;
+            case 0x32: insn.op = RsxShaderOp::ABS; insn.num_src = 1; break;
+            case 0x33: insn.op = RsxShaderOp::SSG; insn.num_src = 1; break;
             default:
                 insn.op = RsxShaderOp::UNSUPPORTED;
                 break;

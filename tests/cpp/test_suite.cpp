@@ -12,6 +12,7 @@
 #include "lv2/lv2_scheduler.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
+#include "platform/ps3_memory_map.h"
 
 #include <atomic>
 #include <chrono>
@@ -6296,6 +6297,120 @@ static void test_phase225_prx_stubs_and_multithread_sched() {
     CHECK(hle.StubCount() == 0u, "P225 HleModuleRegistry::Clear resets stub table");
 }
 
+static void test_phase230_five_pillars() {
+    // 1. 256MB XDR + 256MB GDDR3 lazy-paged RSX VRAM pool & address translator
+    {
+        RsxVramPool vram;
+        CHECK(vram.TotalSize() == 256u * 1024u * 1024u, "P230 RsxVramPool exposes full 256 MiB");
+        uint32_t val = 0xDEADBEEFu;
+        CHECK(vram.ReadBe32(0x0FFFF000u, val) && val == 0u && vram.AllocatedPageCount() == 0u,
+              "P230 reading untouched VRAM page returns 0 without allocating");
+        CHECK(vram.WriteBe32(0x0FFFF000u, 0xCAFEBABEu) && vram.AllocatedPageCount() == 1u,
+              "P230 writing near top of 256 MiB VRAM lazily allocates only 1 MiB page");
+        CHECK(vram.ReadBe32(0x0FFFF000u, val) && val == 0xCAFEBABEu,
+              "P230 VRAM round-trip read matches written value");
+        vram.Clear();
+        CHECK(vram.AllocatedPageCount() == 0u, "P230 RsxVramPool::Clear releases all pages");
+
+        Ps3AddressTranslator xlat;
+        uint32_t off = 0;
+        bool is_local = false;
+        CHECK(xlat.AddressToOffset(kPs3RsxLocalBase + 0x12340u, off, is_local) &&
+                  is_local && off == 0x12340u,
+              "P230 AddressToOffset maps RSX local VRAM 0xC0000000+");
+        CHECK(xlat.MapMainMemory(0x01000000u, 0x00100000u, 0x00200000u) &&
+                  xlat.AddressToOffset(0x01005000u, off, is_local) &&
+                  !is_local && off == 0x00105000u,
+              "P230 AddressToOffset maps main RAM via cellGcmMapMainMemory");
+    }
+
+    // 2. Expanded NV4097 FP shader opcodes (SUB, ABS, NRM, DDX, DDY, SFL, STR, PK4UB, UP4UB)
+    {
+        rsx::RsxShaderTranslator tr;
+        std::vector<uint32_t> fp;
+        auto push_fp = [&](uint32_t op, uint32_t dst, bool end) {
+            fp.push_back((op << 24) | ((dst & 0x3Fu) << 1) | (0xFu << 9) | (end ? 1u : 0u));
+            fp.push_back((1u << 0) | (0u << 2) | (0xE4u << 9)); // input 0 .xyzw
+            fp.push_back((1u << 0) | (1u << 2) | (0xE4u << 9)); // input 1 .xyzw
+            fp.push_back(0u);
+        };
+        push_fp(0x08u, 1u, false); // SUB
+        push_fp(0x32u, 2u, false); // ABS
+        push_fp(0x31u, 3u, false); // NRM
+        push_fp(0x24u, 4u, false); // DDX
+        push_fp(0x27u, 5u, false); // DDY
+        push_fp(0x14u, 6u, false); // SFL
+        push_fp(0x15u, 7u, false); // STR
+        push_fp(0x2Eu, 8u, false); // PK4UB
+        push_fp(0x2Fu, 0u, true);  // UP4UB -> out
+        const auto res = tr.TranslateRawFragmentProgram(fp);
+        CHECK(res.errors.empty() &&
+                  res.wgsl.find("normalize(") != std::string::npos &&
+                  res.wgsl.find("dpdx(") != std::string::npos &&
+                  res.wgsl.find("dpdy(") != std::string::npos &&
+                  res.wgsl.find("pack4x8unorm(") != std::string::npos &&
+                  res.wgsl.find("unpack4x8unorm(") != std::string::npos,
+              "P230 expanded NV4097 FP ops translate cleanly to WGSL");
+    }
+
+    // 3. Expanded PS3 GCM texture formats
+    {
+        uint8_t dst[4] = {};
+        const uint8_t a1r5g5b5[2] = {0xFCu, 0x00u}; // A=1, R=31, G=0, B=0
+        CHECK(rsx::RsxTextureManager::DecodeToRgba8(rsx::RsxTextureFormat::A1R5G5B5, a1r5g5b5, dst, 1u, 1u) &&
+                  dst[0] == 255u && dst[1] == 0u && dst[2] == 0u && dst[3] == 255u,
+              "P230 A1R5G5B5 decodes to RGBA8");
+        const uint8_t a4r4g4b4[2] = {0xF0u, 0xF0u}; // A=15, R=0, G=15, B=0
+        CHECK(rsx::RsxTextureManager::DecodeToRgba8(rsx::RsxTextureFormat::A4R4G4B4, a4r4g4b4, dst, 1u, 1u) &&
+                  dst[0] == 0u && dst[1] == 255u && dst[2] == 0u && dst[3] == 255u,
+              "P230 A4R4G4B4 decodes to RGBA8");
+        const uint8_t r5g5b5a1[2] = {0x00u, 0x3Fu}; // R=0, G=0, B=31, A=1
+        CHECK(rsx::RsxTextureManager::DecodeToRgba8(rsx::RsxTextureFormat::R5G5B5A1, r5g5b5a1, dst, 1u, 1u) &&
+                  dst[0] == 0u && dst[1] == 0u && dst[2] == 255u && dst[3] == 255u,
+              "P230 R5G5B5A1 decodes to RGBA8");
+        const uint8_t a8b8g8r8[4] = {0xAAu, 0x11u, 0x22u, 0x33u};
+        CHECK(rsx::RsxTextureManager::DecodeToRgba8(rsx::RsxTextureFormat::A8B8G8R8, a8b8g8r8, dst, 1u, 1u) &&
+                  dst[0] == 0x33u && dst[1] == 0x22u && dst[2] == 0x11u && dst[3] == 0xAAu,
+              "P230 A8B8G8R8 decodes to RGBA8");
+        rsx::RsxTextureManager tm;
+        tm.RegisterTexture(0x1000u, 4u, 4u, 1u, rsx::RsxTextureFormat::D16, 1u);
+        tm.RegisterTexture(0x2000u, 4u, 4u, 1u, rsx::RsxTextureFormat::X32_FLOAT, 1u);
+        CHECK(tm.EnsureUploaded(0x1000u, 1u, false) && tm.Find(0x1000u)->webgpu_format == "depth16unorm" &&
+                  tm.EnsureUploaded(0x2000u, 1u, false) && tm.Find(0x2000u)->webgpu_format == "r32float",
+              "P230 D16 and X32_FLOAT map to correct WebGPU formats");
+    }
+
+    // 4. Real SPU job execution through HleSpursScheduler::DispatchNextJob()
+    {
+        std::vector<uint8_t> main_mem(0x10000u, 0u);
+        // SPU stop 0x2100 instruction (opcode 0x000 << 21 | 0x2100) big-endian at main_mem[0x1000]
+        const uint32_t stop_insn = 0x00002100u;
+        main_mem[0x1000u + 0u] = static_cast<uint8_t>((stop_insn >> 24) & 0xFFu);
+        main_mem[0x1000u + 1u] = static_cast<uint8_t>((stop_insn >> 16) & 0xFFu);
+        main_mem[0x1000u + 2u] = static_cast<uint8_t>((stop_insn >> 8) & 0xFFu);
+        main_mem[0x1000u + 3u] = static_cast<uint8_t>(stop_insn & 0xFFu);
+
+        SpuInterpreter spu;
+        HleSpursScheduler spurs;
+        const uint32_t wid = spurs.AddWorkload("real_spu_job", 2u);
+        CHECK(spurs.SetJobImage(wid, 0x1000u, 4u, 0x100u, 0x100u, 0x55AAu),
+              "P230 SPURS SetJobImage succeeds");
+        spurs.SignalReady(wid, 1u);
+        uint32_t stop_code = 0u;
+        const uint32_t ran_id = spurs.DispatchNextJob(spu, main_mem.data(),
+                                                      static_cast<uint32_t>(main_mem.size()), 16u, stop_code);
+        CHECK(ran_id == wid && stop_code == 0x2100u && spu.State().gpr[3].u32[0] == 0x55AAu,
+              "P230 SPURS DispatchNextJob loads and executes real SPU job binary in 256 KiB LS");
+    }
+
+    // 5. Expanded cell* HLE registry (>= 175 unique NIDs)
+    {
+        HleModuleRegistry hle;
+        hle.RegisterCoreModules();
+        CHECK(hle.RegisteredCount() >= 175u, "P230 HleModuleRegistry registers >= 175 unique PS3 NIDs");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -6426,6 +6541,7 @@ int main() {
     test_phase215_full_path_integration();
     test_phase220_audit_fixes();
     test_phase225_prx_stubs_and_multithread_sched();
+    test_phase230_five_pillars();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -8,15 +8,23 @@ namespace rpcs3_wasm::rsx {
 
 enum class RsxTextureFormat : uint32_t {
     B8 = 0x81,
+    A1R5G5B5 = 0x82,
+    A4R4G4B4 = 0x83,
+    R5G6B5 = 0x84,
     A8R8G8B8 = 0x85,
     COMPRESSED_DXT1 = 0x86,
     COMPRESSED_DXT23 = 0x87,
     COMPRESSED_DXT45 = 0x88,
     G8B8 = 0x8B,
-    R5G6B5 = 0x84,
-    D24S8 = 0x9A,
+    D16 = 0x90,
+    W32_Z32_Y32_X32_FLOAT = 0x94,
     W16_Z16_Y16_X16_FLOAT = 0x95,
-    W32_Z32_Y32_X32_FLOAT = 0x94
+    D1R5G5B5 = 0x96,
+    R5G5B5A1 = 0x97,
+    A8B8G8R8 = 0x98,
+    D24S8 = 0x9A,
+    HILO8 = 0x9B,
+    X32_FLOAT = 0x9C
 };
 
 struct RsxTextureEntry {

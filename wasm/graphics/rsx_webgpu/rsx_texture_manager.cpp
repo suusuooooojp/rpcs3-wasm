@@ -25,7 +25,13 @@ uint64_t RsxTextureManager::EstimateBytes(uint32_t w, uint32_t h, uint32_t mips,
     switch (fmt) {
         case RsxTextureFormat::B8: bpp = 1; break;
         case RsxTextureFormat::G8B8:
-        case RsxTextureFormat::R5G6B5: bpp = 2; break;
+        case RsxTextureFormat::A1R5G5B5:
+        case RsxTextureFormat::A4R4G4B4:
+        case RsxTextureFormat::R5G6B5:
+        case RsxTextureFormat::D16:
+        case RsxTextureFormat::D1R5G5B5:
+        case RsxTextureFormat::R5G5B5A1:
+        case RsxTextureFormat::HILO8: bpp = 2; break;
         case RsxTextureFormat::W16_Z16_Y16_X16_FLOAT: bpp = 8; break;
         case RsxTextureFormat::W32_Z32_Y32_X32_FLOAT: bpp = 16; break;
         default: bpp = 4; break;
@@ -77,7 +83,14 @@ bool RsxTextureManager::EnsureUploaded(uint32_t offset, uint64_t frame, bool sup
             e.webgpu_format = "r8unorm";
             break;
         case RsxTextureFormat::G8B8:
+        case RsxTextureFormat::HILO8:
             e.webgpu_format = "rg8unorm";
+            break;
+        case RsxTextureFormat::D16:
+            e.webgpu_format = "depth16unorm";
+            break;
+        case RsxTextureFormat::X32_FLOAT:
+            e.webgpu_format = "r32float";
             break;
         case RsxTextureFormat::W16_Z16_Y16_X16_FLOAT:
             e.webgpu_format = "rgba16float";
@@ -88,7 +101,11 @@ bool RsxTextureManager::EnsureUploaded(uint32_t offset, uint64_t frame, bool sup
         case RsxTextureFormat::D24S8:
             e.webgpu_format = "depth24plus-stencil8";
             break;
+        case RsxTextureFormat::A1R5G5B5:
+        case RsxTextureFormat::A4R4G4B4:
         case RsxTextureFormat::R5G6B5:
+        case RsxTextureFormat::D1R5G5B5:
+        case RsxTextureFormat::R5G5B5A1:
             e.webgpu_format = "rgba8unorm";
             e.needs_cpu_decode = true;
             break;
@@ -432,7 +449,8 @@ bool RsxTextureManager::DecodeToRgba8(RsxTextureFormat fmt, const uint8_t* src, 
             }
             return true;
         }
-        case RsxTextureFormat::G8B8: {
+        case RsxTextureFormat::G8B8:
+        case RsxTextureFormat::HILO8: {
             for (uint32_t i = 0; i < pixel_count; ++i) {
                 const uint8_t g = src[i * 2u + 0u];
                 const uint8_t b = src[i * 2u + 1u];
@@ -440,6 +458,62 @@ bool RsxTextureManager::DecodeToRgba8(RsxTextureFormat fmt, const uint8_t* src, 
                 dst[o + 0u] = 0u;
                 dst[o + 1u] = g;
                 dst[o + 2u] = b;
+                dst[o + 3u] = 255u;
+            }
+            return true;
+        }
+        case RsxTextureFormat::A1R5G5B5:
+        case RsxTextureFormat::D1R5G5B5: {
+            const bool has_alpha = (fmt == RsxTextureFormat::A1R5G5B5);
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint16_t p = (uint16_t(src[i * 2u]) << 8) | uint16_t(src[i * 2u + 1u]);
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = static_cast<uint8_t>((((p >> 10) & 0x1Fu) * 255u) / 31u);
+                dst[o + 1u] = static_cast<uint8_t>((((p >> 5) & 0x1Fu) * 255u) / 31u);
+                dst[o + 2u] = static_cast<uint8_t>(((p & 0x1Fu) * 255u) / 31u);
+                dst[o + 3u] = has_alpha ? ((p & 0x8000u) ? 255u : 0u) : 255u;
+            }
+            return true;
+        }
+        case RsxTextureFormat::R5G5B5A1: {
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint16_t p = (uint16_t(src[i * 2u]) << 8) | uint16_t(src[i * 2u + 1u]);
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = static_cast<uint8_t>((((p >> 11) & 0x1Fu) * 255u) / 31u);
+                dst[o + 1u] = static_cast<uint8_t>((((p >> 6) & 0x1Fu) * 255u) / 31u);
+                dst[o + 2u] = static_cast<uint8_t>((((p >> 1) & 0x1Fu) * 255u) / 31u);
+                dst[o + 3u] = (p & 1u) ? 255u : 0u;
+            }
+            return true;
+        }
+        case RsxTextureFormat::A4R4G4B4: {
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint16_t p = (uint16_t(src[i * 2u]) << 8) | uint16_t(src[i * 2u + 1u]);
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = static_cast<uint8_t>(((p >> 8) & 0xFu) * 17u);
+                dst[o + 1u] = static_cast<uint8_t>(((p >> 4) & 0xFu) * 17u);
+                dst[o + 2u] = static_cast<uint8_t>((p & 0xFu) * 17u);
+                dst[o + 3u] = static_cast<uint8_t>(((p >> 12) & 0xFu) * 17u);
+            }
+            return true;
+        }
+        case RsxTextureFormat::A8B8G8R8: {
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = src[o + 3u];
+                dst[o + 1u] = src[o + 2u];
+                dst[o + 2u] = src[o + 1u];
+                dst[o + 3u] = src[o + 0u];
+            }
+            return true;
+        }
+        case RsxTextureFormat::D16: {
+            for (uint32_t i = 0; i < pixel_count; ++i) {
+                const uint8_t hi = src[i * 2u];
+                const uint32_t o = i * 4u;
+                dst[o + 0u] = hi;
+                dst[o + 1u] = hi;
+                dst[o + 2u] = hi;
                 dst[o + 3u] = 255u;
             }
             return true;

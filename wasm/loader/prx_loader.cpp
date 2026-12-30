@@ -657,6 +657,94 @@ void HleModuleRegistry::RegisterCoreModules() {
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
     RegisterFunction("cellPad", 0x6BC09C61u, "cellPadGetRawData",
                      [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Additional cellGcmSys tile/zcull/io/vblank control APIs
+    RegisterFunction("cellGcmSys", 0xD9B7653Eu, "cellGcmUnbindTile",
+                     [gcm_tiles](uint64_t idx, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (idx >= gcm_tiles->size()) return static_cast<int64_t>(0x802100FFLL);
+                         (*gcm_tiles)[idx] = false;
+                         return 0;
+                     });
+    RegisterFunction("cellGcmSys", 0xA75640E8u, "cellGcmUnbindZcull",
+                     [gcm_zcull](uint64_t idx, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         if (idx >= gcm_zcull->size()) return static_cast<int64_t>(0x802100FFLL);
+                         (*gcm_zcull)[idx] = false;
+                         return 0;
+                     });
+    RegisterFunction("cellGcmSys", 0xA41EF7E8u, "cellGcmSetFlipImmediate",
+                     [this](uint64_t buf_id, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         gcm_flip_pending_ = true;
+                         gcm_fifo_.QueueFlip(static_cast<uint32_t>(buf_id));
+                         return 0;
+                     });
+    RegisterFunction("cellGcmSys", 0xA547ADDEu, "cellGcmMapMainMemory",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0xD0B1D189u, "cellGcmSetDefaultCommandBuffer",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0xA53D12AEu, "cellGcmSetDisplayBuffer",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellGcmSys", 0x9BA451E4u, "cellGcmSetDefaultFifoSize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // Additional cellSpurs & cellSync APIs
+    RegisterFunction("cellSpurs", 0xAA6269A8u, "cellSpursAttributeInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x1D46FEDFu, "cellSpursInitializeWithAttribute",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x39C173FBu, "cellSpursGetNumSpuThread",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x80A29E27u, "cellSpursSetPriorities",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0xA789E631u, "cellSpursEventFlagWait",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0xF5507729u, "cellSpursEventFlagSet",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x4AC7BAE4u, "cellSpursEventFlagClear",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x84D2F6D5u, "cellSpursBarrierInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0xA839A4D9u, "cellSpursCreateTask",
+                     [this](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t {
+                         return static_cast<int64_t>(spurs_sched_.AddWorkload("spurs_task", 8u));
+                     });
+    RegisterFunction("cellSpurs", 0x738E40E6u, "cellSpursJoinTaskset",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSpurs", 0x9F72ADD3u, "cellSpursJoinWorkload",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0xA9072DEEu, "cellSyncMutexInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x1BB675C2u, "cellSyncMutexLock",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0xD06918C4u, "cellSyncMutexTryLock",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x91F2B7B0u, "cellSyncMutexUnlock",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x07254FDBu, "cellSyncBarrierInitialize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x35F21355u, "cellSyncBarrierNotify",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellSync", 0x6C272124u, "cellSyncBarrierWait",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+
+    // cellResc resolution scaler & cellFs extra APIs
+    RegisterFunction("cellResc", 0x518EE6A6u, "cellRescInit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellResc", 0x2EA94661u, "cellRescExit",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellResc", 0xE8F3E64Bu, "cellRescSetDisplayMode",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellResc", 0x10DB6204u, "cellRescSetBufferAddress",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellResc", 0x6D9C761Au, "cellRescSetConvertAndFlip",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0x171F4F76u, "cellFsSetIoBufferFromDefaultContainer",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0xA895DFD6u, "cellFsTruncate",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0xB1840B53u, "cellFsGetFreeSize",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
+    RegisterFunction("cellFs", 0x9C096E6Du, "cellFsFsync",
+                     [](uint64_t, uint64_t, uint64_t, uint64_t) -> int64_t { return 0; });
 }
 
 void HleModuleRegistry::Clear() {

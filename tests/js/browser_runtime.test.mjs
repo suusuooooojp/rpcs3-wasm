@@ -556,6 +556,23 @@ async function main() {
         check(r21 === 0x22220042, `main thread observed worker's shared memory write in r21 (0x${r21.toString(16)})`);
     }
 
+    // E2E Test C: Real 256 MiB XDR Main RAM + 256 MiB GDDR3 RSX Local VRAM configuration
+    {
+        const wasmFactory = (await import('../../web/wasm/rpcs3_wasm.js')).default;
+        const mod = await wasmFactory();
+        const rc = mod._rpcs3_wasm_init_ps3_256mb(0);
+        check(rc === 0, `rpcs3_wasm_init_ps3_256mb returns 0 (got ${rc})`);
+        const mainSize = mod._rpcs3_wasm_get_main_ram_size() >>> 0;
+        const vramSize = mod._rpcs3_wasm_get_rsx_vram_size() >>> 0;
+        check(mainSize === 256 * 1024 * 1024, `main RAM is 256 MiB (got ${mainSize})`);
+        check(vramSize === 256 * 1024 * 1024, `RSX VRAM is 256 MiB (got ${vramSize})`);
+        check(mod._rpcs3_wasm_rsx_vram_write_be32(0x0FFFF000, 0xCAFEBABE) === 0, 'RSX VRAM write near 256 MiB boundary succeeds');
+        const readBack = mod._rpcs3_wasm_rsx_vram_read_be32(0x0FFFF000) >>> 0;
+        check(readBack === 0xCAFEBABE, `RSX VRAM read near 256 MiB boundary matches (got 0x${readBack.toString(16)})`);
+        const hleCount = mod._rpcs3_wasm_hle_get_registered_count();
+        check(hleCount >= 175, `HLE registered unique NID count >= 175 (got ${hleCount})`);
+    }
+
     console.log(`=== rpcs3-wasm JS Tests: ${passed} passed, 0 failed ===`);
 }
 

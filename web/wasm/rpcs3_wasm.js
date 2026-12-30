@@ -1206,7 +1206,7 @@ async function createWasm() {
   
       // Only cache full string reads (when maxBytesToRead is omitted).
       // We use `== null` here since its shorter than `=== undefined`
-      var useCache = maxBytesToRead == null && ptr >= 65536 && ptr < 130661;
+      var useCache = maxBytesToRead == null && ptr >= 65536 && ptr < 139445;
       if (useCache) {
         var rtn = UTF8ToString_cache[ptr];
         if (rtn != null) {
@@ -1774,6 +1774,11 @@ function checkIncomingModuleAPI() {
 
 // Imports from the Wasm binary.
 var _rpcs3_wasm_init = Module['_rpcs3_wasm_init'] = makeInvalidEarlyAccess('_rpcs3_wasm_init');
+var _rpcs3_wasm_init_ps3_256mb = Module['_rpcs3_wasm_init_ps3_256mb'] = makeInvalidEarlyAccess('_rpcs3_wasm_init_ps3_256mb');
+var _rpcs3_wasm_get_main_ram_size = Module['_rpcs3_wasm_get_main_ram_size'] = makeInvalidEarlyAccess('_rpcs3_wasm_get_main_ram_size');
+var _rpcs3_wasm_get_rsx_vram_size = Module['_rpcs3_wasm_get_rsx_vram_size'] = makeInvalidEarlyAccess('_rpcs3_wasm_get_rsx_vram_size');
+var _rpcs3_wasm_rsx_vram_write_be32 = Module['_rpcs3_wasm_rsx_vram_write_be32'] = makeInvalidEarlyAccess('_rpcs3_wasm_rsx_vram_write_be32');
+var _rpcs3_wasm_rsx_vram_read_be32 = Module['_rpcs3_wasm_rsx_vram_read_be32'] = makeInvalidEarlyAccess('_rpcs3_wasm_rsx_vram_read_be32');
 var _rpcs3_wasm_reset = Module['_rpcs3_wasm_reset'] = makeInvalidEarlyAccess('_rpcs3_wasm_reset');
 var _rpcs3_wasm_get_memory_limit_bytes = Module['_rpcs3_wasm_get_memory_limit_bytes'] = makeInvalidEarlyAccess('_rpcs3_wasm_get_memory_limit_bytes');
 var _rpcs3_wasm_get_total_tracked_bytes = Module['_rpcs3_wasm_get_total_tracked_bytes'] = makeInvalidEarlyAccess('_rpcs3_wasm_get_total_tracked_bytes');
@@ -1844,6 +1849,11 @@ var wasmMemory = makeInvalidEarlyAccess('wasmMemory');
 
 function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['rpcs3_wasm_init'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_init');
+  assert(typeof wasmExports['rpcs3_wasm_init_ps3_256mb'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_init_ps3_256mb');
+  assert(typeof wasmExports['rpcs3_wasm_get_main_ram_size'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_get_main_ram_size');
+  assert(typeof wasmExports['rpcs3_wasm_get_rsx_vram_size'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_get_rsx_vram_size');
+  assert(typeof wasmExports['rpcs3_wasm_rsx_vram_write_be32'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_rsx_vram_write_be32');
+  assert(typeof wasmExports['rpcs3_wasm_rsx_vram_read_be32'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_rsx_vram_read_be32');
   assert(typeof wasmExports['rpcs3_wasm_reset'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_reset');
   assert(typeof wasmExports['rpcs3_wasm_get_memory_limit_bytes'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_get_memory_limit_bytes');
   assert(typeof wasmExports['rpcs3_wasm_get_total_tracked_bytes'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_get_total_tracked_bytes');
@@ -1911,6 +1921,11 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['memory'] !== 'undefined', 'missing Wasm export: memory');
   assert(typeof wasmExports['__indirect_function_table'] !== 'undefined', 'missing Wasm export: __indirect_function_table');
   _rpcs3_wasm_init = Module['_rpcs3_wasm_init'] = createExportWrapper('rpcs3_wasm_init', wasmExports['rpcs3_wasm_init'], 2);
+  _rpcs3_wasm_init_ps3_256mb = Module['_rpcs3_wasm_init_ps3_256mb'] = createExportWrapper('rpcs3_wasm_init_ps3_256mb', wasmExports['rpcs3_wasm_init_ps3_256mb'], 1);
+  _rpcs3_wasm_get_main_ram_size = Module['_rpcs3_wasm_get_main_ram_size'] = createExportWrapper('rpcs3_wasm_get_main_ram_size', wasmExports['rpcs3_wasm_get_main_ram_size'], 0);
+  _rpcs3_wasm_get_rsx_vram_size = Module['_rpcs3_wasm_get_rsx_vram_size'] = createExportWrapper('rpcs3_wasm_get_rsx_vram_size', wasmExports['rpcs3_wasm_get_rsx_vram_size'], 0);
+  _rpcs3_wasm_rsx_vram_write_be32 = Module['_rpcs3_wasm_rsx_vram_write_be32'] = createExportWrapper('rpcs3_wasm_rsx_vram_write_be32', wasmExports['rpcs3_wasm_rsx_vram_write_be32'], 2);
+  _rpcs3_wasm_rsx_vram_read_be32 = Module['_rpcs3_wasm_rsx_vram_read_be32'] = createExportWrapper('rpcs3_wasm_rsx_vram_read_be32', wasmExports['rpcs3_wasm_rsx_vram_read_be32'], 1);
   _rpcs3_wasm_reset = Module['_rpcs3_wasm_reset'] = createExportWrapper('rpcs3_wasm_reset', wasmExports['rpcs3_wasm_reset'], 0);
   _rpcs3_wasm_get_memory_limit_bytes = Module['_rpcs3_wasm_get_memory_limit_bytes'] = createExportWrapper('rpcs3_wasm_get_memory_limit_bytes', wasmExports['rpcs3_wasm_get_memory_limit_bytes'], 0);
   _rpcs3_wasm_get_total_tracked_bytes = Module['_rpcs3_wasm_get_total_tracked_bytes'] = createExportWrapper('rpcs3_wasm_get_total_tracked_bytes', wasmExports['rpcs3_wasm_get_total_tracked_bytes'], 0);

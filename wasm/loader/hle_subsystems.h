@@ -110,13 +110,25 @@ public:
         Finished,
     };
 
+    struct SpuJobImage {
+        bool valid = false;
+        uint32_t entry_pc = 0;
+        uint32_t main_addr = 0;
+        uint32_t size = 0;
+        uint32_t ls_load_addr = 0;
+        uint64_t arg = 0;
+    };
+
     struct Workload {
         uint32_t id = 0;
         std::string name;
         uint8_t priority = 8; // 0 = highest, 15 = lowest
         uint32_t ready_count = 0;
         uint32_t completed_runs = 0;
+        uint32_t last_stop_code = 0;
+        uint64_t last_insns = 0;
         WorkloadState state = WorkloadState::Idle;
+        SpuJobImage job;
     };
 
     void Reset() {
@@ -135,6 +147,14 @@ public:
         return id;
     }
 
+    bool SetJobImage(uint32_t id, uint32_t main_addr, uint32_t size,
+                     uint32_t ls_load_addr, uint32_t entry_pc, uint64_t arg = 0) {
+        auto it = workloads_.find(id);
+        if (it == workloads_.end() || size == 0 || (ls_load_addr + size) > 256u * 1024u) return false;
+        it->second.job = SpuJobImage{true, entry_pc, main_addr, size, ls_load_addr, arg};
+        return true;
+    }
+
     bool SignalReady(uint32_t id, uint32_t count = 1u) {
         auto it = workloads_.find(id);
         if (it == workloads_.end()) return false;
@@ -147,17 +167,41 @@ public:
 
     // Pick and run the highest-priority ready workload (returns workload ID or 0).
     uint32_t DispatchNext() {
-        Workload* best = nullptr;
-        for (auto& [_, w] : workloads_) {
-            if (w.state != WorkloadState::Ready || w.ready_count == 0u) continue;
-            if (!best || w.priority < best->priority ||
-                (w.priority == best->priority && w.id < best->id)) {
-                best = &w;
-            }
-        }
+        Workload* best = FindBestReady();
         if (!best) return 0u;
         best->state = WorkloadState::Running;
         best->ready_count--;
+        best->completed_runs++;
+        best->state = (best->ready_count > 0u) ? WorkloadState::Ready : WorkloadState::Finished;
+        return best->id;
+    }
+
+    // Execute the highest-priority ready SPURS workload as a real SPU job inside 256 KiB LS.
+    // Copies job binary from main_mem -> SPU Local Store, sets r3=arg, runs SpuInterpreter,
+    // returns workload ID (0 if none ready).
+    template <typename SpuT>
+    uint32_t DispatchNextJob(SpuT& spu, uint8_t* main_mem, uint32_t main_mem_size,
+                             uint64_t max_insns, uint32_t& out_stop_code) {
+        out_stop_code = 0;
+        Workload* best = FindBestReady();
+        if (!best) return 0u;
+        best->state = WorkloadState::Running;
+        best->ready_count--;
+
+        if (best->job.valid && main_mem &&
+            static_cast<uint64_t>(best->job.main_addr) + best->job.size <= main_mem_size) {
+            spu.Reset();
+            spu.AttachMainMemory(main_mem, main_mem_size);
+            spu.LoadLocalStore(best->job.ls_load_addr, main_mem + best->job.main_addr, best->job.size);
+            spu.State().pc = best->job.entry_pc;
+            spu.State().gpr[3].u32[0] = static_cast<uint32_t>(best->job.arg & 0xFFFFFFFFu);
+            spu.State().gpr[3].u32[1] = static_cast<uint32_t>((best->job.arg >> 32) & 0xFFFFFFFFu);
+            const uint64_t ran = spu.Run(max_insns);
+            best->last_insns = ran;
+            best->last_stop_code = spu.State().stop_code;
+            out_stop_code = best->last_stop_code;
+        }
+
         best->completed_runs++;
         best->state = (best->ready_count > 0u) ? WorkloadState::Ready : WorkloadState::Finished;
         return best->id;
@@ -173,6 +217,17 @@ public:
     size_t WorkloadCount() const { return workloads_.size(); }
 
 private:
+    Workload* FindBestReady() {
+        Workload* best = nullptr;
+        for (auto& [_, w] : workloads_) {
+            if (w.state != WorkloadState::Ready || w.ready_count == 0u) continue;
+            if (!best || w.priority < best->priority ||
+                (w.priority == best->priority && w.id < best->id)) {
+                best = &w;
+            }
+        }
+        return best;
+    }
     uint32_t next_id_ = 1;
     std::unordered_map<uint32_t, Workload> workloads_;
 };

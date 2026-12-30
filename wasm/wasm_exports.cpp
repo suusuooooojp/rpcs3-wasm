@@ -10,6 +10,7 @@
 #include "lv2/lv2_bridge.h"
 #include "platform/memory_budget.h"
 #include "platform/platform_runtime.h"
+#include "platform/ps3_memory_map.h"
 
 #include <cstdint>
 #include <cstring>
@@ -35,6 +36,8 @@ struct EmulatorInstance {
     std::unique_ptr<rpcs3_wasm::Lv2Bridge> lv2;
     std::unique_ptr<rpcs3_wasm::PrxLoader> prx;
     std::unique_ptr<rpcs3_wasm::HleModuleRegistry> hle;
+    std::unique_ptr<rpcs3_wasm::RsxVramPool> rsx_vram;
+    std::unique_ptr<rpcs3_wasm::Ps3AddressTranslator> addr_map;
     std::string last_wgsl;
     std::string last_tty;
     std::string last_error;
@@ -97,6 +100,8 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
     inst.prx = std::make_unique<rpcs3_wasm::PrxLoader>();
     inst.hle = std::make_unique<rpcs3_wasm::HleModuleRegistry>();
     inst.hle->RegisterCoreModules();
+    inst.rsx_vram = std::make_unique<rpcs3_wasm::RsxVramPool>();
+    inst.addr_map = std::make_unique<rpcs3_wasm::Ps3AddressTranslator>();
 
     inst.lv2->SetTtyCallback([&inst](const std::string& msg) {
         inst.last_tty += msg;
@@ -134,6 +139,35 @@ WASM_EXPORT int rpcs3_wasm_init(uint32_t main_mem_bytes, int webgpu_available) {
     return 0;
 }
 
+WASM_EXPORT int rpcs3_wasm_init_ps3_256mb(int webgpu_available) {
+    return rpcs3_wasm_init(rpcs3_wasm::kPs3MainRamSize, webgpu_available);
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_get_main_ram_size() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.ppu) return 0;
+    return inst.ppu->MemorySize();
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_get_rsx_vram_size() {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.rsx_vram) return 0;
+    return inst.rsx_vram->TotalSize();
+}
+
+WASM_EXPORT int rpcs3_wasm_rsx_vram_write_be32(uint32_t offset, uint32_t value) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.rsx_vram) return -1;
+    return inst.rsx_vram->WriteBe32(offset, value) ? 0 : -1;
+}
+
+WASM_EXPORT uint32_t rpcs3_wasm_rsx_vram_read_be32(uint32_t offset) {
+    auto& inst = GetInstance();
+    if (!inst.initialized || !inst.rsx_vram) return 0;
+    uint32_t out = 0;
+    return inst.rsx_vram->ReadBe32(offset, out) ? out : 0;
+}
+
 WASM_EXPORT void rpcs3_wasm_reset() {
     auto& inst = GetInstance();
     if (!inst.initialized) return;
@@ -147,6 +181,8 @@ WASM_EXPORT void rpcs3_wasm_reset() {
     inst.prx->Clear();
     inst.hle->Clear();
     inst.hle->RegisterCoreModules();
+    if (inst.rsx_vram) inst.rsx_vram->Clear();
+    if (inst.addr_map) inst.addr_map->Reset();
     inst.sched_clock_us = 0;
     inst.last_tty.clear();
 }
