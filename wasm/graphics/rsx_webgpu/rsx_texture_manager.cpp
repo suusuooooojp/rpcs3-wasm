@@ -881,4 +881,60 @@ bool RsxTextureManager::DecodeDdsBaseToRgba8(const uint8_t* data, size_t size, u
     }
 }
 
+RsxTextureManager::ImageContainer RsxTextureManager::DetectImageContainer(const uint8_t* data, size_t size) {
+    if (!data || size < 4u) return ImageContainer::Unknown;
+    if (size >= 8u &&
+        data[0] == 0x89u && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' &&
+        data[4] == 0x0Du && data[5] == 0x0Au && data[6] == 0x1Au && data[7] == 0x0Au) {
+        return ImageContainer::Png;
+    }
+    if (data[0] == 0xFFu && data[1] == 0xD8u) {
+        return ImageContainer::Jpeg;
+    }
+    if (data[0] == 'B' && data[1] == 'M') {
+        return ImageContainer::Bmp;
+    }
+    if (data[0] == 'D' && data[1] == 'D' && data[2] == 'S' && data[3] == ' ') {
+        return ImageContainer::Dds;
+    }
+    TgaHeaderInfo tga;
+    if (ParseTgaHeader(data, size, tga)) {
+        return ImageContainer::Tga;
+    }
+    return ImageContainer::Unknown;
+}
+
+bool RsxTextureManager::DecodeContainerToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                               size_t dst_size, uint32_t& out_w, uint32_t& out_h,
+                                               ImageContainer& out_container) {
+    out_w = 0u;
+    out_h = 0u;
+    out_container = DetectImageContainer(data, size);
+    switch (out_container) {
+        case ImageContainer::Bmp: {
+            BmpHeaderInfo info;
+            if (!DecodeBmpToRgba8(data, size, dst, dst_size, info)) return false;
+            out_w = info.width;
+            out_h = info.height;
+            return true;
+        }
+        case ImageContainer::Tga: {
+            TgaHeaderInfo info;
+            if (!DecodeTgaToRgba8(data, size, dst, dst_size, info)) return false;
+            out_w = info.width;
+            out_h = info.height;
+            return true;
+        }
+        case ImageContainer::Dds: {
+            DdsHeaderInfo info;
+            if (!DecodeDdsBaseToRgba8(data, size, dst, dst_size, info)) return false;
+            out_w = info.width;
+            out_h = info.height;
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
 } // namespace rpcs3_wasm::rsx

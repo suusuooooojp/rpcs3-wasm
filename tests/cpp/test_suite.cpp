@@ -5531,6 +5531,43 @@ static void test_phase165_dds_container_decoder() {
           "P165 rejects unknown DDS FourCC");
 }
 
+static void test_phase170_phase_c_close() {
+    using IC = rsx::RsxTextureManager::ImageContainer;
+
+    // 1. DetectImageContainer across all 5 supported headers + unknown
+    const uint8_t png_sig[8] = {0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au};
+    const uint8_t jpg_sig[4] = {0xFFu, 0xD8u, 0xFFu, 0xE0u};
+    const uint8_t bmp_sig[4] = {'B', 'M', 0u, 0u};
+    const uint8_t dds_sig[4] = {'D', 'D', 'S', ' '};
+    const uint8_t unk_sig[4] = {0xDEu, 0xADu, 0xBEu, 0xEFu};
+
+    CHECK(rsx::RsxTextureManager::DetectImageContainer(png_sig, sizeof(png_sig)) == IC::Png, "P170 detects PNG");
+    CHECK(rsx::RsxTextureManager::DetectImageContainer(jpg_sig, sizeof(jpg_sig)) == IC::Jpeg, "P170 detects JPEG");
+    CHECK(rsx::RsxTextureManager::DetectImageContainer(bmp_sig, sizeof(bmp_sig)) == IC::Bmp, "P170 detects BMP");
+    CHECK(rsx::RsxTextureManager::DetectImageContainer(dds_sig, sizeof(dds_sig)) == IC::Dds, "P170 detects DDS");
+    CHECK(rsx::RsxTextureManager::DetectImageContainer(unk_sig, sizeof(unk_sig)) == IC::Unknown, "P170 returns Unknown");
+
+    // 2. DecodeContainerToRgba8 auto-dispatches 1x1 32-bit TGA
+    std::vector<uint8_t> tga(18u + 4u, 0u);
+    tga[2] = 2u; tga[12] = 1u; tga[14] = 1u; tga[16] = 32u; tga[17] = 0x20u;
+    tga[18] = 5u; tga[19] = 15u; tga[20] = 25u; tga[21] = 255u; // BGRA
+    uint8_t rgba[4] = {};
+    uint32_t w = 0, h = 0;
+    IC detected = IC::Unknown;
+    CHECK(rsx::RsxTextureManager::DecodeContainerToRgba8(tga.data(), tga.size(), rgba, sizeof(rgba), w, h, detected),
+          "P170 DecodeContainerToRgba8 decodes TGA");
+    CHECK(detected == IC::Tga && w == 1u && h == 1u &&
+              rgba[0] == 25u && rgba[1] == 15u && rgba[2] == 5u && rgba[3] == 255u,
+          "P170 auto-decoded TGA metadata and RGBA exact");
+
+    // 3. Reject encrypted SCE\0 magic (no DRM bypass) including truncated <64B buffer
+    const uint8_t sce_short[16] = {'S', 'C', 'E', 0u, 0u, 0u, 0u, 2u};
+    PpuInterpreter ppu(0x10000u);
+    ElfLoadResult res = Elf64Loader::LoadIntoPpu(ppu, sce_short, sizeof(sce_short));
+    CHECK(Elf64Loader::IsSelfMagic(sce_short, sizeof(sce_short)) && !res.success && res.is_encrypted_self,
+          "P170 short SCE\\0 buffer detected and rejected (no DRM bypass)");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5651,6 +5688,7 @@ int main() {
     test_phase155_bmp_decoder_and_media_nids();
     test_phase160_tga_decoder_and_150_nids();
     test_phase165_dds_container_decoder();
+    test_phase170_phase_c_close();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

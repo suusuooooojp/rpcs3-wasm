@@ -1,3 +1,9 @@
+## [1.70.0-wasm] — 2026-12-30
+- **Phase C Closing Milestone — Unified Image Container Auto-Detector & Asset Dispatcher (`1.66–1.70.0-wasm`)**:
+  - **RSX / Assets (`1.70`)**: Added `RsxTextureManager::ImageContainer`, `DetectImageContainer()` (PNG, JPEG, BMP, TGA, DDS, Unknown), and `DecodeContainerToRgba8()` auto-dispatching BMP, TGA, and DDS base levels into RGBA8.
+  - **Regression (`1.70`)**: Added `test_phase170_phase_c_close()` covering all 5 container signatures, auto-dispatched TGA decode, and truncated `<64B` encrypted `SCE\0` rejection (`IsSelfMagic` + `!success` + `is_encrypted_self`, no DRM bypass).
+- **Verified**: ST C++ **1152 passed, 0 failed** (`PPU 33.94 MIPS, SPU 28.70 MIPS`); PT C++ **1159 passed, 0 failed** (`PPU 36.21 MIPS, SPU 25.10 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings**.
+
 ## [1.65.0-wasm] — 2026-12-30
 - **Phase C — DDS Container Header Parser & Base-Level Decoder (`1.61–1.65.0-wasm`)**:
   - **RSX / Assets (`1.61`)**: Added `RsxTextureManager::ParseDdsHeader()` (`DdsHeaderInfo`) and `DecodeDdsBaseToRgba8()` supporting `DXT1`, `DXT2`/`DXT3`, `DXT4`/`DXT5`, and uncompressed 32-bit `A8R8G8B8` DDS containers (`"DDS "` magic, `dwSize=124`, mipmap count clamping, strict payload bounds & FourCC validation) dispatching directly into our existing CPU block decoders.

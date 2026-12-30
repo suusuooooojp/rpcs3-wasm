@@ -120,6 +120,19 @@ public:
     static bool DecodeDdsBaseToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
                                      size_t dst_size, DdsHeaderInfo& out_info);
 
+    enum class ImageContainer : uint8_t {
+        Unknown = 0,
+        Png = 1,
+        Jpeg = 2,
+        Bmp = 3,
+        Tga = 4,
+        Dds = 5,
+    };
+    static ImageContainer DetectImageContainer(const uint8_t* data, size_t size);
+    static bool DecodeContainerToRgba8(const uint8_t* data, size_t size, uint8_t* dst,
+                                       size_t dst_size, uint32_t& out_w, uint32_t& out_h,
+                                       ImageContainer& out_container);
+
 private:
     uint64_t EstimateBytes(uint32_t w, uint32_t h, uint32_t mips, RsxTextureFormat fmt) const;
 
