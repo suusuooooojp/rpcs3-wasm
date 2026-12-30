@@ -117,14 +117,15 @@ const PipelineCacheEntry* RsxPipelineCache::Lookup(uint64_t key_hash, uint64_t f
 }
 
 bool RsxPipelineCache::Insert(const PipelineCacheEntry& entry) {
-    if (cache_.size() >= kMaxEntries) {
+    auto existing = cache_.find(entry.key_hash);
+    if (existing == cache_.end() && cache_.size() >= kMaxEntries) {
         EvictLRU(entry.byte_size > 0 ? entry.byte_size : 1024);
+        existing = cache_.find(entry.key_hash);
     }
     const uint64_t b = entry.vertex_wgsl.size() + entry.fragment_wgsl.size() + sizeof(PipelineCacheEntry);
     if (!MemoryBudget::Instance().TryReserve(MemoryCategory::EmulatorCache, b)) {
         return false;
     }
-    auto existing = cache_.find(entry.key_hash);
     if (existing != cache_.end()) {
         MemoryBudget::Instance().Release(MemoryCategory::EmulatorCache, existing->second.byte_size);
         cache_bytes_ -= existing->second.byte_size;

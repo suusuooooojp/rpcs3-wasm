@@ -5673,6 +5673,181 @@ static void test_phase180_audio_volume_and_lru_eviction() {
     }
 }
 
+static void test_phase190_input_and_pipeline_cache_conformance() {
+    // 1. InputBridge multi-pad isolation, pressed/released edges, rumble, DisconnectAll
+    {
+        InputBridge input;
+        CHECK(input.ConnectedCount() == 0u, "P190 initial connected pad count is 0");
+
+        PadState p0{};
+        p0.connected = true;
+        p0.rumble_supported = true;
+        p0.buttons = 0x0001u | 0x0004u;
+        p0.lx = 200u;
+        input.UpdatePad(0u, p0);
+
+        PadState p1{};
+        p1.connected = true;
+        p1.buttons = 0x0008u;
+        input.UpdatePad(1u, p1);
+
+        CHECK(input.ConnectedCount() == 2u, "P190 two pads connected");
+        CHECK(input.GetPressedEdges(0u) == (0x0001u | 0x0004u), "P190 pad0 initial pressed edges exact");
+        CHECK(input.GetReleasedEdges(0u) == 0u, "P190 pad0 initial released edges zero");
+        CHECK(input.GetPressedEdges(1u) == 0x0008u && input.GetPad(1u).lx == 128u,
+              "P190 pad1 isolated from pad0");
+
+        // Second update: release 0x0001, press 0x0010, keep 0x0004
+        p0.buttons = 0x0004u | 0x0010u;
+        input.UpdatePad(0u, p0);
+        CHECK(input.GetPressedEdges(0u) == 0x0010u, "P190 pad0 rising edge 0x0010");
+        CHECK(input.GetReleasedEdges(0u) == 0x0001u, "P190 pad0 falling edge 0x0001");
+
+        // Rumble isolation and bounds
+        input.SetRumble(0u, 120u, 240u);
+        input.SetRumble(InputBridge::kMaxPads + 3u, 99u, 99u); // out-of-range ignored
+        CHECK(input.GetRumbleSmall(0u) == 120u && input.GetRumbleLarge(0u) == 240u,
+              "P190 pad0 rumble motors stored");
+        CHECK(input.GetRumbleSmall(1u) == 0u && input.GetRumbleLarge(1u) == 0u,
+              "P190 pad1 rumble unaffected");
+
+        input.DisconnectAll();
+        CHECK(input.ConnectedCount() == 0u && input.GetRumbleSmall(0u) == 0u &&
+                  input.GetRumbleLarge(0u) == 0u && input.GetPad(0u).buttons == 0u,
+              "P190 DisconnectAll resets pads and rumble");
+    }
+
+    // 2. RsxPipelineCache hit/miss, hash sensitivity, LRU eviction, and in-place replacement (no eviction)
+    {
+        rsx::PipelineKey k1{};
+        k1.vp_hash = 0x1111u;
+        k1.fp_hash = 0x2222u;
+        k1.depth_test = true;
+        rsx::PipelineKey k2 = k1;
+        k2.depth_test = false;
+        CHECK(k1.ComputeHash() != k2.ComputeHash(),
+              "P190 PipelineKey::ComputeHash distinguishes depth_test");
+
+        rsx::RsxPipelineCache cache;
+        rsx::PipelineCacheEntry e{};
+        e.key_hash = k1.ComputeHash();
+        e.vertex_wgsl = "vs_main";
+        e.fragment_wgsl = "fs_main";
+        e.last_used_frame = 1u;
+        CHECK(cache.Lookup(e.key_hash, 1u) == nullptr && cache.Misses() == 1u,
+              "P190 initial cache lookup is a miss");
+        CHECK(cache.Insert(e) && cache.Size() == 1u, "P190 inserted entry 1");
+        CHECK(cache.Lookup(e.key_hash, 2u) != nullptr && cache.Hits() == 1u,
+              "P190 second lookup is a hit");
+
+        // Fill cache to kMaxEntries
+        for (size_t i = 1; i < rsx::RsxPipelineCache::kMaxEntries; ++i) {
+            rsx::PipelineCacheEntry fill{};
+            fill.key_hash = 0x100000ULL + i;
+            fill.vertex_wgsl = "v";
+            fill.fragment_wgsl = "f";
+            fill.last_used_frame = 10u + i;
+            cache.Insert(fill);
+        }
+        CHECK(cache.Size() == rsx::RsxPipelineCache::kMaxEntries,
+              "P190 cache filled to kMaxEntries (512)");
+
+        // In-place replacement of an existing key MUST NOT trigger LRU eviction
+        const uint64_t existing_key = 0x100000ULL + 5u;
+        rsx::PipelineCacheEntry updated{};
+        updated.key_hash = existing_key;
+        updated.vertex_wgsl = "v_updated";
+        updated.fragment_wgsl = "f_updated";
+        updated.last_used_frame = 999u;
+        CHECK(cache.Insert(updated), "P190 in-place update succeeded");
+        CHECK(cache.Size() == rsx::RsxPipelineCache::kMaxEntries,
+              "P190 in-place update at kMaxEntries did not evict another entry");
+        const auto* looked = cache.Lookup(existing_key, 1000u);
+        CHECK(looked != nullptr && looked->vertex_wgsl == "v_updated",
+              "P190 in-place updated payload preserved");
+
+        // Inserting a brand-new key at capacity triggers LRU eviction of oldest frame (k1, frame=2)
+        rsx::PipelineCacheEntry brand_new{};
+        brand_new.key_hash = 0x999999ULL;
+        brand_new.vertex_wgsl = "v_new";
+        brand_new.fragment_wgsl = "f_new";
+        brand_new.last_used_frame = 1001u;
+        CHECK(cache.Insert(brand_new) && cache.Lookup(0x999999ULL, 1001u) != nullptr,
+              "P190 new key inserted at capacity");
+        CHECK(cache.Lookup(e.key_hash, 1002u) == nullptr,
+              "P190 oldest entry evicted on new key insert");
+
+        cache.Clear();
+        CHECK(cache.Size() == 0u && cache.CacheBytes() == 0u,
+              "P190 Clear resets size and byte accounting");
+    }
+}
+
+static void test_phase200_final_architecture_audit() {
+    // Integrated Phase D close audit across PPU, SPU, HLE, RSX, and DRM-rejection invariants
+    // 1. PPU: MTFSB1/MTFSB0 + RunBasicBlock
+    {
+        PpuInterpreter ppu(0x10000u);
+        ppu.Reset();
+        // mtfsb1 2 (sets FPSCR FX bit 29 = 0x80000000? crbD=0 is MSB) -> set bit 31 (RN lsb) via mtfsb1 31
+        ppu.WriteBe32(0x1000u, (63u << 26) | (31u << 21) | (38u << 1)); // mtfsb1 31
+        ppu.WriteBe32(0x1004u, (63u << 26) | (31u << 21) | (70u << 1)); // mtfsb0 31
+        ppu.State().cia = 0x1000u;
+        ppu.RunBasicBlock(1u);
+        CHECK((ppu.State().fpscr & 0x1u) == 1u, "P200 PPU MTFSB1 sets FPSCR RN bit 31");
+        ppu.RunBasicBlock(1u);
+        CHECK((ppu.State().fpscr & 0x1u) == 0u, "P200 PPU MTFSB0 clears FPSCR RN bit 31");
+    }
+
+    // 2. SPU: RunBasicBlock + decrementer timer event + signal OR mode
+    {
+        SpuInterpreter spu;
+        spu.Reset();
+        spu.SetSignal1Mode(true); // OR mode
+        spu.WriteSignal1(0x01u);
+        spu.WriteSignal1(0x04u);
+        CHECK(spu.State().sig_notify1 == 0x05u, "P200 SPU signal1 OR mode accumulates bits");
+
+        // Write decrementer = 1 (WRCH SPU_WrDec = ch 7), then step 2 LNOPs
+        spu.State().gpr[3].u32[0] = 1u;
+        spu.WriteLsBe32(0x00u, (0x10Du << 21) | (7u << 7) | 3u); // wrch $ch7, $3
+        spu.WriteLsBe32(0x04u, (0x001u << 21));                 // lnop
+        spu.WriteLsBe32(0x08u, (0x001u << 21));                 // lnop
+        spu.State().pc = 0x00u;
+        spu.Step(); // wrch loads dec=1, does not tick on write cycle
+        spu.Step(); // dec ticks 1 -> 0
+        spu.Step(); // dec wraps 0 -> 0xFFFFFFFF, raises SPU_EVENT_TM (bit 5)
+        CHECK((spu.State().event_status & (1u << 5)) != 0u,
+              "P200 SPU decrementer underflow raises SPU_EVENT_TM (bit 5)");
+    }
+
+    // 3. HLE unique NID floor (>= 150) & RSX unified container + text blitter
+    {
+        HleModuleRegistry hle;
+        hle.RegisterCoreModules();
+        CHECK(hle.RegisteredCount() >= 150u, "P200 HLE unique NID count >= 150");
+
+        uint8_t fb[32u * 16u * 4u] = {};
+        const uint32_t drawn = rsx::RsxTextureManager::RasterizeAsciiStringRgba8(
+            "RPCS3\nWASM", fb, 32u, 16u, 0u, 0u, 0x00u, 0xFFu, 0x00u, 0xFFu);
+        CHECK(drawn > 0u, "P200 RSX ASCII string blitter renders pixels");
+
+        const uint8_t png_sig[8] = {0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au};
+        CHECK(rsx::RsxTextureManager::DetectImageContainer(png_sig, sizeof(png_sig)) ==
+                  rsx::RsxTextureManager::ImageContainer::Png,
+              "P200 RSX unified container detector identifies PNG");
+    }
+
+    // 4. Policy invariant: encrypted SCE\0 SELF/SPRX must ALWAYS be rejected
+    {
+        const uint8_t sce[8] = {'S', 'C', 'E', 0u, 0u, 0u, 0u, 2u};
+        PpuInterpreter ppu(0x10000u);
+        ElfLoadResult res = Elf64Loader::LoadIntoPpu(ppu, sce, sizeof(sce));
+        CHECK(Elf64Loader::IsSelfMagic(sce, sizeof(sce)) && !res.success && res.is_encrypted_self,
+              "P200 encrypted SCE\\0 rejected without DRM bypass");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5796,6 +5971,8 @@ int main() {
     test_phase170_phase_c_close();
     test_phase175_conformance_audit();
     test_phase180_audio_volume_and_lru_eviction();
+    test_phase190_input_and_pipeline_cache_conformance();
+    test_phase200_final_architecture_audit();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

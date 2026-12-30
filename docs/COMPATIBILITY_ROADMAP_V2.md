@@ -79,14 +79,17 @@ Executed immediately in this cycle:
 
 ---
 
-## 5. Measured Progress Snapshot (`1.00.0-wasm` → `1.75.0-wasm`)
+## 5. Measured Progress Snapshot (`1.00.0-wasm` → `2.00.0-wasm`, Phase A–D Complete)
 
-| Metric | `1.00.0-wasm` (`2a0bf7a`) | `1.75.0-wasm` |
+| Metric | `1.00.0-wasm` (`2a0bf7a`) | `2.00.0-wasm` (Phase D Close) |
 | --- | ---: | ---: |
-| WASM Core Size | `10,849 LOC` | **`12,479 LOC`** |
+| WASM Core Size | `10,849 LOC` | **`12,480 LOC`** |
 | PPU Opcode `case` Branches | `237` | **`253`** (+ `MTFSB0`/`MTFSB1`, sticky `FPSCR`, 128B atomic reservation epoch, `RunBasicBlock`, BB profiler) |
 | SPU `SPUOpcodes.h` Coverage | `199/199 (100.0%)` | **`199/199 (100.0%)`** (+ decrementer `SPU_EVENT_TM`, signal OR/overwrite, `MFC_TAG_UPDATE_EVENT`, `RunBasicBlock`, BB profiler) |
 | LV2 `case SYS_*` Handlers | `100` | **`130`** (0 warnings) |
 | HLE Registered Unique NIDs | `81` / `20` modules | **`150` unique** / **`30` modules** |
-| RSX / WebGPU | `60` `NV4097_*` | **`68` `NV4097_*`** (+ `PipelineKey`, Morton deswizzle, DXT1/23/45, mipmaps, PNG/JPEG/BMP/TGA/DDS, 8×8 glyph & string blitter) |
-| ST / PT / JS / Chrome 159 E2E Tests | `988 / 995 / 51 / 18` | **`1161 / 1168 / 51 / 18`** (0 failed, 0 ST warnings) |
+| RSX / WebGPU | `60` `NV4097_*` | **`68` `NV4097_*`** (+ `RsxPipelineCache` in-place LRU fix, `PipelineKey`, Morton deswizzle, DXT1/23/45, mipmaps, PNG/JPEG/BMP/TGA/DDS, 8×8 glyph & string blitter) |
+| Audio / Input | Basic ring & pad | `AudioBridge` `master_volume_` scaling fix; `InputBridge` multi-pad isolation, edges, rumble, `DisconnectAll()` |
+| ST / PT / JS / Chrome 159 E2E Tests | `988 / 995 / 51 / 18` | **`1201 / 1208 / 51 / 18`** (0 failed, 0 ST warnings) |
+
+> **Final Scope Statement**: Milestones Phase A–D (`1.00.0-wasm` → `2.00.0-wasm`) are complete for **core unencrypted PS3 ELF/homebrew architecture parity** inside the browser sandbox (with strict `SCE\0` rejection and zero DRM bypass). This does **not** represent full commercial PS3 game compatibility or 100% completion of upstream RPCS3.

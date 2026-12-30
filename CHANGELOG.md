@@ -1,3 +1,11 @@
+## [2.00.0-wasm] — 2026-12-30
+- **Phase D Closing Milestone — `RsxPipelineCache` Fix, Input/Cache Conformance & Final Architecture Audit (`1.85–2.00.0-wasm`)**:
+  - **RSX Bug Fix (`1.90`)**: Fixed `RsxPipelineCache::Insert()` in `wasm/graphics/rsx_webgpu/rsx_pipeline_cache.cpp` to look up `existing` before checking `cache_.size() >= kMaxEntries`, preventing unnecessary `EvictLRU()` eviction on in-place key updates at capacity.
+  - **Conformance (`1.90`)**: Added `test_phase190_input_and_pipeline_cache_conformance()` verifying `InputBridge` multi-pad isolation, pressed/released edges, rumble bounds, `DisconnectAll()`, and `RsxPipelineCache` hit/miss counters, `PipelineKey::ComputeHash()` sensitivity, LRU eviction, in-place replacement without eviction, and `Clear()`.
+  - **Phase D Final Audit (`2.00`)**: Added `test_phase200_final_architecture_audit()` integrating cross-subsystem checks for PPU (`MTFSB1`/`MTFSB0`, `RunBasicBlock`), SPU (`SPU_EVENT_TM`, signal OR mode), HLE (`>= 150` unique NIDs), RSX (unified container detection & ASCII string blitter), and encrypted `SCE\0` rejection (no DRM bypass).
+  - **Scope Note**: Completes Phase A–D milestones for core unencrypted PS3 ELF/homebrew architecture parity (`12,480 LOC`), **not** full commercial PS3 game compatibility or 100% parity with upstream RPCS3.
+- **Verified**: ST C++ **1201 passed, 0 failed** (`PPU 32.26 MIPS, SPU 30.79 MIPS`, **0 ST warnings**); PT C++ **1208 passed, 0 failed** (`PPU 36.77 MIPS, SPU 26.32 MIPS`); JS **51 passed, 0 failed**; Chrome 159 CDP E2E **18 passed, 0 failed, 0 warnings** (`ver="2.00.0-wasm"`, `selfRc=-2`).
+
 ## [1.80.0-wasm] — 2026-12-30
 - **Phase D — `AudioBridge` Master Volume Fix & RSX LRU Eviction Conformance (`1.76–1.80.0-wasm`)**:
   - **Audio Bug Fix (`1.80`)**: Fixed `AudioBridge::PullFrames()` in `wasm/audio/audio_bridge.cpp` so resampled stereo output samples are properly scaled by `master_volume_` (previously stored and clamped by `SetMasterVolume()` but never applied during playback).
