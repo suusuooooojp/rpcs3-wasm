@@ -4,6 +4,7 @@
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
 #include "loader/elf_loader.h"
+#include "loader/iso9660_loader.h"
 #include "loader/prx_loader.h"
 #include "lv2/lv2_bridge.h"
 #include "platform/memory_budget.h"
@@ -5848,6 +5849,163 @@ static void test_phase200_final_architecture_audit() {
     }
 }
 
+static void test_phase205_iso9660_loader() {
+    auto write_le32 = [](uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        p[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    };
+    auto write_be16 = [](uint8_t* p, uint16_t v) {
+        p[0] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[1] = static_cast<uint8_t>(v & 0xFFu);
+    };
+    auto write_be32 = [](uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+        p[1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        p[2] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        p[3] = static_cast<uint8_t>(v & 0xFFu);
+    };
+    auto write_be64 = [&](uint8_t* p, uint64_t v) {
+        write_be32(p, static_cast<uint32_t>(v >> 32));
+        write_be32(p + 4, static_cast<uint32_t>(v & 0xFFFFFFFFu));
+    };
+    auto append_dir_rec = [&](std::vector<uint8_t>& iso, size_t& pos,
+                              uint32_t lba, uint32_t sz, uint8_t flags,
+                              const std::string& id) {
+        uint8_t rec_len = static_cast<uint8_t>(33 + id.size());
+        if (rec_len & 1u) ++rec_len;
+        iso[pos] = rec_len;
+        write_le32(&iso[pos + 2], lba);
+        write_be32(&iso[pos + 6], lba);
+        write_le32(&iso[pos + 10], sz);
+        write_be32(&iso[pos + 14], sz);
+        iso[pos + 25] = flags;
+        iso[pos + 32] = static_cast<uint8_t>(id.size());
+        std::memcpy(&iso[pos + 33], id.data(), id.size());
+        pos += rec_len;
+    };
+
+    auto make_minimal_iso = [&](const std::vector<uint8_t>& eboot_bytes, bool include_boot) {
+        constexpr uint32_t kSec = Iso9660Reader::kSectorSize;
+        // Sectors: 16=PVD, 17=VDST, 18=root dir, 19=PS3_GAME, 20=USRDIR, 21+=EBOOT.BIN
+        const uint32_t eboot_secs = static_cast<uint32_t>((eboot_bytes.size() + kSec - 1u) / kSec);
+        const uint32_t total_secs = 21u + (include_boot ? std::max(1u, eboot_secs) : 1u);
+        std::vector<uint8_t> iso(static_cast<size_t>(total_secs) * kSec, 0u);
+
+        // Sector 16: PVD
+        uint8_t* pvd = &iso[16u * kSec];
+        pvd[0] = 0x01u;
+        std::memcpy(pvd + 1, "CD001", 5);
+        pvd[6] = 0x01u;
+        const std::string vol = "HOMEBREW_ISO";
+        std::memset(pvd + 40, ' ', 32);
+        std::memcpy(pvd + 40, vol.data(), vol.size());
+        pvd[156] = 34u;
+        write_le32(pvd + 158, 18u);
+        write_be32(pvd + 162, 18u);
+        write_le32(pvd + 166, kSec);
+        write_be32(pvd + 170, kSec);
+
+        // Sector 17: Terminator
+        uint8_t* term = &iso[17u * kSec];
+        term[0] = 0xFFu;
+        std::memcpy(term + 1, "CD001", 5);
+        term[6] = 0x01u;
+
+        // Sector 18: root dir -> PS3_GAME
+        size_t pos = 18u * kSec;
+        append_dir_rec(iso, pos, 18u, kSec, 0x02u, std::string(1, '\0'));
+        append_dir_rec(iso, pos, 18u, kSec, 0x02u, std::string(1, '\1'));
+        append_dir_rec(iso, pos, 19u, kSec, 0x02u, "PS3_GAME");
+
+        // Sector 19: PS3_GAME -> USRDIR
+        pos = 19u * kSec;
+        append_dir_rec(iso, pos, 19u, kSec, 0x02u, std::string(1, '\0'));
+        append_dir_rec(iso, pos, 18u, kSec, 0x02u, std::string(1, '\1'));
+        append_dir_rec(iso, pos, 20u, kSec, 0x02u, "USRDIR");
+
+        // Sector 20: USRDIR -> EBOOT.BIN;1
+        pos = 20u * kSec;
+        append_dir_rec(iso, pos, 20u, kSec, 0x02u, std::string(1, '\0'));
+        append_dir_rec(iso, pos, 19u, kSec, 0x02u, std::string(1, '\1'));
+        if (include_boot) {
+            append_dir_rec(iso, pos, 21u, static_cast<uint32_t>(eboot_bytes.size()), 0x00u, "EBOOT.BIN;1");
+            std::memcpy(&iso[21u * kSec], eboot_bytes.data(), eboot_bytes.size());
+        }
+        return iso;
+    };
+
+    // Build minimal valid PPC64 BE ELF64 with 1 PT_LOAD segment containing `li r3, 0x42`
+    std::vector<uint8_t> elf(256u, 0u);
+    elf[0] = 0x7Fu; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+    elf[4] = 2u; // ELFCLASS64
+    elf[5] = 2u; // ELFDATA2MSB
+    elf[6] = 1u; // EV_CURRENT
+    write_be16(&elf[16], 2u);     // ET_EXEC
+    write_be16(&elf[18], 21u);    // EM_PPC64
+    write_be32(&elf[20], 1u);     // e_version
+    write_be64(&elf[24], 0x10000ULL); // e_entry
+    write_be64(&elf[32], 64ULL);      // e_phoff
+    write_be16(&elf[52], 64u);        // e_ehsize
+    write_be16(&elf[54], 56u);        // e_phentsize
+    write_be16(&elf[56], 1u);         // e_phnum
+
+    // Program header 0: PT_LOAD at offset 128, vaddr 0x10000, size 4
+    write_be32(&elf[64], 1u);          // PT_LOAD
+    write_be32(&elf[68], 5u);          // PF_R | PF_X
+    write_be64(&elf[72], 128ULL);      // p_offset
+    write_be64(&elf[80], 0x10000ULL);  // p_vaddr
+    write_be64(&elf[88], 0x10000ULL);  // p_paddr
+    write_be64(&elf[96], 4ULL);        // p_filesz
+    write_be64(&elf[104], 4ULL);       // p_memsz
+    write_be32(&elf[128], (14u << 26) | (3u << 21) | 0x42u); // li r3, 0x42
+
+    // 1. Valid unencrypted homebrew ISO9660
+    {
+        const auto iso = make_minimal_iso(elf, true);
+        CHECK(Iso9660Reader::IsIso9660(iso.data(), iso.size()), "P205 IsIso9660 detects valid PVD");
+
+        Iso9660Reader reader;
+        std::string err;
+        CHECK(reader.Parse(iso.data(), iso.size(), &err), "P205 Parse succeeds on valid ISO");
+        CHECK(reader.VolumeId() == "HOMEBREW_ISO", "P205 VolumeId parsed and trimmed");
+
+        IsoFileEntry eboot;
+        CHECK(reader.FindFile("ps3_game/usrdir/eboot.bin", eboot),
+              "P205 case-insensitive FindFile strips ';1' suffix");
+        CHECK(eboot.size == elf.size(), "P205 EBOOT.BIN size matches");
+
+        PpuInterpreter ppu(0x20000u);
+        const IsoLoadResult res = Iso9660Reader::LoadBootElfIntoPpu(ppu, iso.data(), iso.size());
+        CHECK(res.success && !res.is_encrypted_self, "P205 unencrypted ISO EBOOT.BIN loads cleanly");
+        CHECK(res.boot_path == "PS3_GAME/USRDIR/EBOOT.BIN", "P205 boot_path exact");
+        CHECK(ppu.Step() && ppu.State().gpr[3] == 0x42ULL, "P205 booted instruction executes li r3, 0x42");
+    }
+
+    // 2. ISO containing encrypted SCE\0 EBOOT.BIN must ALWAYS be rejected (no DRM bypass)
+    {
+        const std::vector<uint8_t> fake_self = {'S', 'C', 'E', 0u, 0u, 0u, 0u, 2u, 0u, 0u, 0u, 0u};
+        const auto iso = make_minimal_iso(fake_self, true);
+        PpuInterpreter ppu(0x20000u);
+        const IsoLoadResult res = Iso9660Reader::LoadBootElfIntoPpu(ppu, iso.data(), iso.size());
+        CHECK(!res.success && res.is_encrypted_self,
+              "P205 ISO containing encrypted SCE\\0 EBOOT.BIN rejected (no DRM bypass)");
+    }
+
+    // 3. Invalid / truncated / missing boot executable
+    {
+        const uint8_t garbage[64] = {'N', 'O', 'T', 'I', 'S', 'O'};
+        CHECK(!Iso9660Reader::IsIso9660(garbage, sizeof(garbage)), "P205 rejects truncated buffer");
+
+        const auto empty_iso = make_minimal_iso({}, false);
+        PpuInterpreter ppu(0x20000u);
+        const IsoLoadResult res = Iso9660Reader::LoadBootElfIntoPpu(ppu, empty_iso.data(), empty_iso.size());
+        CHECK(!res.success && res.boot_file_not_found && !res.is_encrypted_self,
+              "P205 ISO without EBOOT.BIN or *.elf reports boot_file_not_found");
+    }
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -5973,6 +6131,7 @@ int main() {
     test_phase180_audio_volume_and_lru_eviction();
     test_phase190_input_and_pipeline_cache_conformance();
     test_phase200_final_architecture_audit();
+    test_phase205_iso9660_loader();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);

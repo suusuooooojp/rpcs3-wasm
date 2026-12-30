@@ -132,6 +132,29 @@ export class EmulatorHost {
         return { ok: true };
     }
 
+    loadIso(uint8Bytes) {
+        if (!this.initialized || !this.module._malloc || !this.module._free || !this.module._rpcs3_wasm_load_iso) {
+            return { ok: false, error: 'WASM ISO loader unavailable or not initialized' };
+        }
+        const ptr = this.module._malloc(uint8Bytes.byteLength);
+        if (!ptr) {
+            return { ok: false, error: 'WASM memory allocation failed for ISO buffer' };
+        }
+        this.module.HEAPU8.set(uint8Bytes, ptr);
+        const rc = this.module._rpcs3_wasm_load_iso(ptr, uint8Bytes.byteLength);
+        this.module._free(ptr);
+        if (rc !== 0) {
+            return {
+                ok: false,
+                code: rc,
+                isEncryptedSelf: rc === -2,
+                bootNotFound: rc === -3,
+                error: this.getString(this.module._rpcs3_wasm_get_last_error())
+            };
+        }
+        return { ok: true, code: 0 };
+    }
+
     loadPrx(uint8Bytes, loadBase = 0x00100000) {
         if (!this.initialized || !this.module._malloc || !this.module._free) {
             return { ok: false, error: 'WASM module not initialized or malloc/free unavailable' };

@@ -4,6 +4,7 @@
 #include "graphics/rsx_webgpu/rsx_webgpu.h"
 #include "input/input_bridge.h"
 #include "loader/elf_loader.h"
+#include "loader/iso9660_loader.h"
 #include "loader/prx_loader.h"
 #include "lv2/lv2_bridge.h"
 #include "platform/memory_budget.h"
@@ -229,6 +230,45 @@ WASM_EXPORT int rpcs3_wasm_load_elf(const uint8_t* data, uint32_t size) {
     if (!res.success) {
         inst.last_error = res.error;
         return res.is_encrypted_self ? -2 : -1;
+    }
+    return 0;
+}
+
+WASM_EXPORT int rpcs3_wasm_load_iso(const uint8_t* data, uint32_t size) {
+    auto& inst = GetInstance();
+    if (!inst.initialized) {
+        inst.last_error = "Emulator not initialized.";
+        return -1;
+    }
+    inst.last_error.clear();
+    inst.ppu->Reset();
+    inst.lv2->Reset();
+
+    rpcs3_wasm::Iso9660Reader reader;
+    if (!reader.Parse(data, size, &inst.last_error)) {
+        return -1;
+    }
+
+    // Mount small files from the ISO under /dev_bdvd/ (capped for browser memory safety)
+    constexpr size_t kMaxAutoMountFileBytes = 16u * 1024u * 1024u;
+    constexpr size_t kMaxAutoMountTotalBytes = 64u * 1024u * 1024u;
+    size_t mounted_bytes = 0;
+    std::vector<uint8_t> buf;
+    for (const auto& entry : reader.Entries()) {
+        if (entry.is_dir || entry.size > kMaxAutoMountFileBytes) continue;
+        if (mounted_bytes + entry.size > kMaxAutoMountTotalBytes) break;
+        if (reader.ReadFile(entry, buf, kMaxAutoMountFileBytes)) {
+            inst.lv2->MountFile("/dev_bdvd/" + entry.path, buf);
+            mounted_bytes += buf.size();
+        }
+    }
+
+    const auto res = rpcs3_wasm::Iso9660Reader::LoadBootElfIntoPpu(*inst.ppu, data, size);
+    if (!res.success) {
+        inst.last_error = res.error;
+        if (res.is_encrypted_self) return -2;
+        if (res.boot_file_not_found) return -3;
+        return -1;
     }
     return 0;
 }

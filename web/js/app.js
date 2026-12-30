@@ -281,14 +281,22 @@ el('game-search').addEventListener('input', renderGames);
 el('file-picker').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const lowerName = file.name.toLowerCase();
+    const isElf = lowerName.endsWith('.elf') || lowerName.endsWith('.self');
+    const isIso = lowerName.endsWith('.iso') || lowerName.endsWith('.iso.dec');
+    const MAX_ISO_BYTES = 512 * 1024 * 1024;
+    if (isIso && file.size > MAX_ISO_BYTES) {
+        log(`ISO image too large for in-browser loading (${formatMB(file.size)} > 512 MB cap). Commercial disc images are not supported.`, 'warn');
+        e.target.value = '';
+        return;
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const isElf = file.name.toLowerCase().endsWith('.elf') || file.name.toLowerCase().endsWith('.self');
-    await storage.saveFile(file.name, bytes, { type: 'User File', category: isElf ? 'ELF' : 'Disc/PKG' });
+    await storage.saveFile(file.name, bytes, { type: 'User File', category: isElf ? 'ELF' : (isIso ? 'ISO' : 'Disc/PKG') });
     games = await storage.listFiles();
     renderGames();
     log(`Mounted user file into ${storage.backend}: ${file.name} (${formatMB(file.size)})`, 'ok');
 
-    if (host.initialized) {
+    if (host.initialized && !isIso) {
         host.mountVfsFile(`/dev_hdd0/${file.name}`, bytes);
     }
 
@@ -300,6 +308,15 @@ el('file-picker').addEventListener('change', async (e) => {
             log(`ELF64 loaded into PPU memory: ${file.name}. Press Play to execute.`, 'ok');
         } else {
             log(`ELF load failed: ${res.error}`, res.isEncryptedSelf ? 'warn' : 'err');
+        }
+    } else if (isIso && host.initialized) {
+        host.clearTty();
+        el('tty-pane').textContent = '';
+        const res = host.loadIso(bytes);
+        if (res.ok) {
+            log(`Unencrypted ISO9660 loaded into /dev_bdvd and PPU memory: ${file.name}. Press Play to execute.`, 'ok');
+        } else {
+            log(`ISO load failed: ${res.error}`, res.isEncryptedSelf ? 'warn' : 'err');
         }
     }
     e.target.value = '';

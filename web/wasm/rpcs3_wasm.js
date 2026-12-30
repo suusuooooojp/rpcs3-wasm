@@ -1206,7 +1206,7 @@ async function createWasm() {
   
       // Only cache full string reads (when maxBytesToRead is omitted).
       // We use `== null` here since its shorter than `=== undefined`
-      var useCache = maxBytesToRead == null && ptr >= 65536 && ptr < 130069;
+      var useCache = maxBytesToRead == null && ptr >= 65536 && ptr < 130517;
       if (useCache) {
         var rtn = UTF8ToString_cache[ptr];
         if (rtn != null) {
@@ -1792,6 +1792,7 @@ var _rpcs3_wasm_get_default_vertex_wgsl = Module['_rpcs3_wasm_get_default_vertex
 var _rpcs3_wasm_get_default_fragment_wgsl = Module['_rpcs3_wasm_get_default_fragment_wgsl'] = makeInvalidEarlyAccess('_rpcs3_wasm_get_default_fragment_wgsl');
 var _rpcs3_wasm_rsx_end_frame = Module['_rpcs3_wasm_rsx_end_frame'] = makeInvalidEarlyAccess('_rpcs3_wasm_rsx_end_frame');
 var _rpcs3_wasm_load_elf = Module['_rpcs3_wasm_load_elf'] = makeInvalidEarlyAccess('_rpcs3_wasm_load_elf');
+var _rpcs3_wasm_load_iso = Module['_rpcs3_wasm_load_iso'] = makeInvalidEarlyAccess('_rpcs3_wasm_load_iso');
 var _rpcs3_wasm_load_prx = Module['_rpcs3_wasm_load_prx'] = makeInvalidEarlyAccess('_rpcs3_wasm_load_prx');
 var _rpcs3_wasm_unload_prx = Module['_rpcs3_wasm_unload_prx'] = makeInvalidEarlyAccess('_rpcs3_wasm_unload_prx');
 var _rpcs3_wasm_prx_get_loaded_count = Module['_rpcs3_wasm_prx_get_loaded_count'] = makeInvalidEarlyAccess('_rpcs3_wasm_prx_get_loaded_count');
@@ -1853,6 +1854,7 @@ function assignWasmExports(wasmExports) {
   assert(typeof wasmExports['rpcs3_wasm_get_default_fragment_wgsl'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_get_default_fragment_wgsl');
   assert(typeof wasmExports['rpcs3_wasm_rsx_end_frame'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_rsx_end_frame');
   assert(typeof wasmExports['rpcs3_wasm_load_elf'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_load_elf');
+  assert(typeof wasmExports['rpcs3_wasm_load_iso'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_load_iso');
   assert(typeof wasmExports['rpcs3_wasm_load_prx'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_load_prx');
   assert(typeof wasmExports['rpcs3_wasm_unload_prx'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_unload_prx');
   assert(typeof wasmExports['rpcs3_wasm_prx_get_loaded_count'] !== 'undefined', 'missing Wasm export: rpcs3_wasm_prx_get_loaded_count');
@@ -1911,6 +1913,7 @@ function assignWasmExports(wasmExports) {
   _rpcs3_wasm_get_default_fragment_wgsl = Module['_rpcs3_wasm_get_default_fragment_wgsl'] = createExportWrapper('rpcs3_wasm_get_default_fragment_wgsl', wasmExports['rpcs3_wasm_get_default_fragment_wgsl'], 0);
   _rpcs3_wasm_rsx_end_frame = Module['_rpcs3_wasm_rsx_end_frame'] = createExportWrapper('rpcs3_wasm_rsx_end_frame', wasmExports['rpcs3_wasm_rsx_end_frame'], 0);
   _rpcs3_wasm_load_elf = Module['_rpcs3_wasm_load_elf'] = createExportWrapper('rpcs3_wasm_load_elf', wasmExports['rpcs3_wasm_load_elf'], 2);
+  _rpcs3_wasm_load_iso = Module['_rpcs3_wasm_load_iso'] = createExportWrapper('rpcs3_wasm_load_iso', wasmExports['rpcs3_wasm_load_iso'], 2);
   _rpcs3_wasm_load_prx = Module['_rpcs3_wasm_load_prx'] = createExportWrapper('rpcs3_wasm_load_prx', wasmExports['rpcs3_wasm_load_prx'], 3);
   _rpcs3_wasm_unload_prx = Module['_rpcs3_wasm_unload_prx'] = createExportWrapper('rpcs3_wasm_unload_prx', wasmExports['rpcs3_wasm_unload_prx'], 1);
   _rpcs3_wasm_prx_get_loaded_count = Module['_rpcs3_wasm_prx_get_loaded_count'] = createExportWrapper('rpcs3_wasm_prx_get_loaded_count', wasmExports['rpcs3_wasm_prx_get_loaded_count'], 0);
