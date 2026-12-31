@@ -64,7 +64,8 @@ export class WebGpuRenderer {
                     this.context.configure({
                         device: this.device,
                         format: this.format,
-                        alphaMode: 'opaque'
+                        alphaMode: 'opaque',
+                        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
                     });
                 }
             }
@@ -114,6 +115,27 @@ export class WebGpuRenderer {
         this.vsModule = vs.module;
         this.fsModule = fs.module;
         this.pipelineCache = this.pipelineCache || new Map();
+
+        const hasTexSampler = Boolean(
+            state.useTextureLayout ||
+            (/@group\s*\(\s*0\s*\)\s*@binding\s*\(\s*0\s*\)\s*var\s+\w+\s*:\s*texture_2d/.test(fsWgsl) &&
+             /@group\s*\(\s*0\s*\)\s*@binding\s*\(\s*1\s*\)\s*var\s+\w+\s*:\s*sampler/.test(fsWgsl))
+        );
+        if (hasTexSampler) {
+            this.textureBindGroupLayout = this.device.createBindGroupLayout({
+                entries: [
+                    { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+                    { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } }
+                ]
+            });
+            this.sharedPipelineLayout = this.device.createPipelineLayout({
+                bindGroupLayouts: [this.textureBindGroupLayout]
+            });
+        } else {
+            this.textureBindGroupLayout = null;
+            this.sharedPipelineLayout = null;
+        }
+
         const res = this.getOrCreatePipeline(state);
         if (res.ok) this.pipeline = res.pipeline;
         return res;
@@ -140,7 +162,7 @@ export class WebGpuRenderer {
                 };
             }
             const desc = {
-                layout: 'auto',
+                layout: this.sharedPipelineLayout || 'auto',
                 vertex: {
                     module: this.vsModule,
                     entryPoint: 'vs_main',
@@ -205,9 +227,13 @@ export class WebGpuRenderer {
     }
 
     createTextureBindGroup(texture, sampler, groupIndex = 0) {
-        if (!this.device || !this.pipeline || !texture || !sampler) return null;
+        if (!this.device || !texture || !sampler) return null;
+        const layout = (groupIndex === 0 && this.textureBindGroupLayout)
+            ? this.textureBindGroupLayout
+            : (this.pipeline ? this.pipeline.getBindGroupLayout(groupIndex) : null);
+        if (!layout) return null;
         return this.device.createBindGroup({
-            layout: this.pipeline.getBindGroupLayout(groupIndex),
+            layout,
             entries: [
                 { binding: 0, resource: texture.createView() },
                 { binding: 1, resource: sampler }
@@ -330,8 +356,13 @@ export class WebGpuRenderer {
 
     renderDraws(draws = [], clear = { r: 0.06, g: 0.09, b: 0.14, a: 1.0 }) {
         if (!this.device || !this.context) return false;
-        const encoder = this.device.createCommandEncoder();
         const tex = this.context.getCurrentTexture();
+        return this.renderDrawsToTarget(tex, draws, clear);
+    }
+
+    renderDrawsToTarget(tex, draws = [], clear = { r: 0.06, g: 0.09, b: 0.14, a: 1.0 }) {
+        if (!this.device || !tex) return false;
+        const encoder = this.device.createCommandEncoder();
         const view = tex.createView();
         const needsDepth = draws.some((d) => d.depthTest || d.stencilTest);
         const passDesc = {
@@ -362,7 +393,13 @@ export class WebGpuRenderer {
             const pr = this.getOrCreatePipeline({
                 depthTest: Boolean(d.depthTest && passDesc.depthStencilAttachment),
                 depthWrite: d.depthWrite,
-                blendEnable: d.blendEnable
+                blendEnable: d.blendEnable,
+                stencilTest: Boolean(d.stencilTest && passDesc.depthStencilAttachment),
+                topology: d.topology,
+                cullMode: d.cullMode,
+                frontFace: d.frontFace,
+                depthCompare: d.depthCompare,
+                colorWriteMask: d.colorWriteMask
             });
             const pipe = pr.ok ? pr.pipeline : this.pipeline;
             if (!pipe) continue;

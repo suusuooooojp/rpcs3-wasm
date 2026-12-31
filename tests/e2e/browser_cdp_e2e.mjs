@@ -295,6 +295,138 @@ async function main() {
         console.log('WebGpuRenderer Result:', JSON.stringify(rendererResult));
         check(rendererResult.ok === true, `WebGpuRenderer.renderDraws() executed cleanly (gpuBytes=${rendererResult.gpuBytes})`);
 
+        // 3b-2. Real 3D Frame WebGPU E2E: indexed geometry + texture/sampler bindGroup +
+        //       depth24plus-stencil8 Z-buffer occlusion + alpha blending + GPU pixel readback
+        const frame3dResult = await cdp.eval(`(async () => {
+            try {
+                const { WebGpuRenderer } = await import('/js/webgpu_renderer.js');
+                const c = document.createElement('canvas');
+                c.width = 256;
+                c.height = 256;
+                const r = new WebGpuRenderer(c);
+                const caps = await r.init();
+                if (!caps.available) return { ok: false, reason: 'WebGPU unavailable' };
+
+                // Match rgba8unorm offscreen target for deterministic pixel readback
+                r.format = 'rgba8unorm';
+                r.device.pushErrorScope('validation');
+
+                const vsWgsl = \`
+                    struct VsIn {
+                        @location(0) pos: vec4<f32>,
+                        @location(1) col: vec4<f32>,
+                        @location(2) uv:  vec4<f32>,
+                    };
+                    struct VsOut {
+                        @builtin(position) pos: vec4<f32>,
+                        @location(0) col: vec4<f32>,
+                        @location(1) uv:  vec2<f32>,
+                    };
+                    @vertex fn vs_main(in: VsIn) -> VsOut {
+                        var out: VsOut;
+                        out.pos = vec4<f32>(in.pos.xyz, 1.0);
+                        out.col = in.col;
+                        out.uv = in.uv.xy;
+                        return out;
+                    }
+                \`;
+                const fsWgsl = \`
+                    @group(0) @binding(0) var tex0: texture_2d<f32>;
+                    @group(0) @binding(1) var samp0: sampler;
+                    struct FsIn {
+                        @location(0) col: vec4<f32>,
+                        @location(1) uv:  vec2<f32>,
+                    };
+                    @fragment fn fs_main(in: FsIn) -> @location(0) vec4<f32> {
+                        let t = textureSample(tex0, samp0, in.uv);
+                        return vec4<f32>(in.col.rgb * t.rgb, in.col.a * t.a);
+                    }
+                \`;
+
+                const pipeRes = r.initPipeline(vsWgsl, fsWgsl, { depthTest: true, depthWrite: true });
+                if (!pipeRes.ok) return { ok: false, reason: 'initPipeline failed: ' + pipeRes.error };
+
+                // 2x2 RGBA8 white texture (exact color pass-through verifying textureSample + sampler + bindGroup)
+                const texBytes = new Uint8Array([
+                    255, 255, 255, 255,  255, 255, 255, 255,
+                    255, 255, 255, 255,  255, 255, 255, 255,
+                ]);
+                const tex = r.createRgbaTexture(2, 2, texBytes);
+                const sampler = r.createSampler({ magFilter: 'nearest', minFilter: 'nearest' });
+                const bindGroup = r.createTextureBindGroup(tex, sampler, 0);
+
+                // Helper: 48-byte stride (pos vec4, col vec4, uv vec4) indexed quad
+                const makeQuad = (x0, y0, x1, y1, z, col) => new Float32Array([
+                    x0, y0, z, 1,  col[0], col[1], col[2], col[3],  0, 0, 0, 0,
+                    x1, y0, z, 1,  col[0], col[1], col[2], col[3],  1, 0, 0, 0,
+                    x1, y1, z, 1,  col[0], col[1], col[2], col[3],  1, 1, 0, 0,
+                    x0, y1, z, 1,  col[0], col[1], col[2], col[3],  0, 1, 0, 0,
+                ]);
+                const indices = new Uint16Array([0, 1, 2, 0, 2, 3]);
+                const ibuf = r.createIndexBuffer(indices);
+
+                // Quad 1 (drawn FIRST, FRONT z=0.2): GREEN
+                const vFront = r.createVertexBuffer(makeQuad(-0.35, -0.35, 0.35, 0.35, 0.2, [0.0, 1.0, 0.0, 1.0]));
+                // Quad 2 (drawn SECOND, BACK z=0.7): MAGENTA (must be occluded at center by depth test!)
+                const vBack = r.createVertexBuffer(makeQuad(-0.65, -0.65, 0.65, 0.65, 0.7, [1.0, 0.0, 1.0, 1.0]));
+                // Quad 3 (drawn THIRD, ALPHA BLEND z=0.1, bottom-left): 50% WHITE over clear (0x10,0x20,0x30)
+                const vBlend = r.createVertexBuffer(makeQuad(-0.95, -0.95, -0.55, -0.55, 0.1, [1.0, 1.0, 1.0, 0.5]));
+
+                const target = r.device.createTexture({
+                    size: { width: 256, height: 256, depthOrArrayLayers: 1 },
+                    format: 'rgba8unorm',
+                    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+                });
+
+                const clear = { r: 0x10 / 255, g: 0x20 / 255, b: 0x30 / 255, a: 1.0 };
+                const okRender = r.renderDrawsToTarget(target, [
+                    { vertexBuffer: vFront, indexBuffer: ibuf, indexCount: 6, bindGroup, depthTest: true, depthWrite: true },
+                    { vertexBuffer: vBack,  indexBuffer: ibuf, indexCount: 6, bindGroup, depthTest: true, depthWrite: true },
+                    { vertexBuffer: vBlend, indexBuffer: ibuf, indexCount: 6, bindGroup, depthTest: true, depthWrite: false, blendEnable: true },
+                ], clear);
+
+                const readAt = async (x, y) => {
+                    const rb = r.device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+                    const enc = r.device.createCommandEncoder();
+                    enc.copyTextureToBuffer({ texture: target, origin: { x, y } }, { buffer: rb, bytesPerRow: 256 }, { width: 1, height: 1 });
+                    r.device.queue.submit([enc.finish()]);
+                    await rb.mapAsync(GPUMapMode.READ);
+                    const px = Array.from(new Uint8Array(rb.getMappedRange()).slice(0, 4));
+                    rb.unmap();
+                    rb.destroy();
+                    return px;
+                };
+
+                const pxCorner = await readAt(8, 8);     // clear color (0x10, 0x20, 0x30)
+                const pxCenter = await readAt(128, 128); // front GREEN wins depth test
+                const pxRing   = await readAt(64, 128);  // back MAGENTA visible outside front quad
+                const pxBlend  = await readAt(32, 224);  // 50% alpha WHITE blended over clear (NDC y=-0.75 -> canvas y=224)
+
+                const valErr = await r.device.popErrorScope();
+                const gpuBytes = r.getEstimatedGpuBytes();
+                target.destroy();
+                r.destroy();
+
+                const near = (a, b, tol = 12) => Math.abs(a - b) <= tol;
+                const clearOk = near(pxCorner[0], 0x10) && near(pxCorner[1], 0x20) && near(pxCorner[2], 0x30);
+                const depthOk = pxCenter[1] > 230 && pxCenter[0] < 20 && pxCenter[2] < 20;
+                const backOk  = pxRing[0] > 230 && pxRing[2] > 230 && pxRing[1] < 20;
+                const blendOk = pxBlend[0] > 100 && pxBlend[0] < 180 && pxBlend[1] > 110 && pxBlend[1] < 190 && pxBlend[2] > 120 && pxBlend[2] < 200;
+
+                return {
+                    ok: Boolean(okRender && !valErr && clearOk && depthOk && backOk && blendOk),
+                    validationError: valErr ? valErr.message : null,
+                    pxCorner, pxCenter, pxRing, pxBlend,
+                    clearOk, depthOk, backOk, blendOk, gpuBytes,
+                };
+            } catch (e) {
+                return { ok: false, reason: String(e) };
+            }
+        })()`);
+        console.log('3D Frame WebGPU Result:', JSON.stringify(frame3dResult));
+        check(frame3dResult.ok === true && frame3dResult.validationError === null,
+            `Real 3D Frame WebGPU E2E passed (clear=${frame3dResult.clearOk}, depthOcclusion=${frame3dResult.depthOk}, backQuad=${frame3dResult.backOk}, alphaBlend=${frame3dResult.blendOk}, valErr=${frame3dResult.validationError})`);
+
         // 3c. Full-stack WASM Homebrew PPC64 ELF64 boot + encrypted SELF rejection + RSX NV4097 clear-color
         const wasmBootResult = await cdp.eval(`(async () => {
             try {
