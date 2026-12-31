@@ -60,6 +60,13 @@ enum class RsxShaderOp : uint32_t {
     IF,
     ELSE,
     ENDIF,
+    LOOP,
+    ENDLOOP,
+    REP,
+    ENDREP,
+    BRK,
+    CONT,
+    RET,
     UNSUPPORTED
 };
 

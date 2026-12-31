@@ -226,11 +226,119 @@ WgslTranslationResult RsxShaderTranslator::TranslateIR(
     result.program_hash = hash;
     result.instruction_count = static_cast<uint32_t>(instructions.size());
 
+    enum class CfKind : uint8_t { If, Else, Loop, Rep };
+    std::vector<CfKind> cf_stack;
+    uint32_t loop_counter = 0;
+
+    auto make_indent = [](size_t depth) -> std::string {
+        return std::string((depth + 1u) * 4u, ' ');
+    };
+    auto in_loop = [&cf_stack]() -> bool {
+        for (auto it = cf_stack.rbegin(); it != cf_stack.rend(); ++it) {
+            if (*it == CfKind::Loop || *it == CfKind::Rep) return true;
+        }
+        return false;
+    };
+
     bool uses_const = false;
     std::ostringstream body;
     for (const auto& insn : instructions) {
-        body << EmitInstruction(insn, stage, uses_const, result.used_textures, result.errors);
+        switch (insn.op) {
+            case RsxShaderOp::IF: {
+                body << make_indent(cf_stack.size())
+                     << "if ((" << FormatSrc(insn.src[0], stage, uses_const) << ").x != 0.0) {\n";
+                cf_stack.push_back(CfKind::If);
+                break;
+            }
+            case RsxShaderOp::ELSE: {
+                if (cf_stack.empty() || cf_stack.back() != CfKind::If) {
+                    result.errors.push_back("NV4097 ELSE without matching IF");
+                } else {
+                    cf_stack.back() = CfKind::Else;
+                    body << make_indent(cf_stack.size() - 1u) << "} else {\n";
+                }
+                break;
+            }
+            case RsxShaderOp::ENDIF: {
+                if (cf_stack.empty() || (cf_stack.back() != CfKind::If && cf_stack.back() != CfKind::Else)) {
+                    result.errors.push_back("NV4097 ENDIF without matching IF/ELSE");
+                } else {
+                    cf_stack.pop_back();
+                    body << make_indent(cf_stack.size()) << "}\n";
+                }
+                break;
+            }
+            case RsxShaderOp::LOOP: {
+                const uint32_t id = loop_counter++;
+                const std::string cnt = FormatSrc(insn.src[0], stage, uses_const);
+                body << make_indent(cf_stack.size())
+                     << "for (var _loop_" << id << ": u32 = 0u; _loop_" << id
+                     << " < max(u32((" << cnt << ").x), 1u); _loop_" << id
+                     << " = _loop_" << id << " + 1u) {\n";
+                cf_stack.push_back(CfKind::Loop);
+                break;
+            }
+            case RsxShaderOp::ENDLOOP: {
+                if (cf_stack.empty() || cf_stack.back() != CfKind::Loop) {
+                    result.errors.push_back("NV4097 ENDLOOP without matching LOOP");
+                } else {
+                    cf_stack.pop_back();
+                    body << make_indent(cf_stack.size()) << "}\n";
+                }
+                break;
+            }
+            case RsxShaderOp::REP: {
+                const uint32_t id = loop_counter++;
+                const std::string cnt = FormatSrc(insn.src[0], stage, uses_const);
+                body << make_indent(cf_stack.size())
+                     << "for (var _rep_" << id << ": u32 = 0u; _rep_" << id
+                     << " < u32(max((" << cnt << ").x, 0.0)); _rep_" << id
+                     << " = _rep_" << id << " + 1u) {\n";
+                cf_stack.push_back(CfKind::Rep);
+                break;
+            }
+            case RsxShaderOp::ENDREP: {
+                if (cf_stack.empty() || cf_stack.back() != CfKind::Rep) {
+                    result.errors.push_back("NV4097 ENDREP without matching REP");
+                } else {
+                    cf_stack.pop_back();
+                    body << make_indent(cf_stack.size()) << "}\n";
+                }
+                break;
+            }
+            case RsxShaderOp::BRK: {
+                if (!in_loop()) {
+                    result.errors.push_back("NV4097 BRK outside LOOP/REP");
+                } else {
+                    body << make_indent(cf_stack.size()) << "break;\n";
+                }
+                break;
+            }
+            case RsxShaderOp::CONT: {
+                if (!in_loop()) {
+                    result.errors.push_back("NV4097 CONT outside LOOP/REP");
+                } else {
+                    body << make_indent(cf_stack.size()) << "continue;\n";
+                }
+                break;
+            }
+            case RsxShaderOp::RET: {
+                body << make_indent(cf_stack.size()) << "return out;\n";
+                break;
+            }
+            default: {
+                std::string line = EmitInstruction(insn, stage, uses_const, result.used_textures, result.errors);
+                if (!line.empty() && !cf_stack.empty() && line.size() >= 4u && line.substr(0, 4) == "    ") {
+                    line = make_indent(cf_stack.size()) + line.substr(4);
+                }
+                body << line;
+                break;
+            }
+        }
         if (insn.is_end) break;
+    }
+    if (!cf_stack.empty()) {
+        result.errors.push_back("Unclosed NV4097 control-flow block(s): " + std::to_string(cf_stack.size()));
     }
 
     std::ostringstream out;
@@ -440,6 +548,13 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawVertexProgram(const std::
                 case 0x0A: insn.op = RsxShaderOp::LIT; insn.num_src = 1; break;
                 case 0x0B: insn.op = RsxShaderOp::ABS; insn.num_src = 1; break;
                 case 0x0C: insn.op = RsxShaderOp::SSG; insn.num_src = 1; break;
+                case 0x0D: insn.op = RsxShaderOp::IF; insn.num_src = 1; break;
+                case 0x0E: insn.op = RsxShaderOp::ELSE; insn.num_src = 0; break;
+                case 0x0F: insn.op = RsxShaderOp::ENDIF; insn.num_src = 0; break;
+                case 0x10: insn.op = RsxShaderOp::LOOP; insn.num_src = 1; break;
+                case 0x11: insn.op = RsxShaderOp::ENDLOOP; insn.num_src = 0; break;
+                case 0x12: insn.op = RsxShaderOp::BRK; insn.num_src = 0; break;
+                case 0x13: insn.op = RsxShaderOp::RET; insn.num_src = 0; break;
                 default:   insn.op = RsxShaderOp::UNSUPPORTED; break;
             }
             ir.push_back(insn);
@@ -544,6 +659,16 @@ WgslTranslationResult RsxShaderTranslator::TranslateRawFragmentProgram(const std
             case 0x31: insn.op = RsxShaderOp::NRM; insn.num_src = 1; break;
             case 0x32: insn.op = RsxShaderOp::ABS; insn.num_src = 1; break;
             case 0x33: insn.op = RsxShaderOp::SSG; insn.num_src = 1; break;
+            case 0x34: insn.op = RsxShaderOp::IF; insn.num_src = 1; break;
+            case 0x35: insn.op = RsxShaderOp::ELSE; insn.num_src = 0; break;
+            case 0x36: insn.op = RsxShaderOp::ENDIF; insn.num_src = 0; break;
+            case 0x37: insn.op = RsxShaderOp::LOOP; insn.num_src = 1; break;
+            case 0x38: insn.op = RsxShaderOp::ENDLOOP; insn.num_src = 0; break;
+            case 0x39: insn.op = RsxShaderOp::REP; insn.num_src = 1; break;
+            case 0x3A: insn.op = RsxShaderOp::ENDREP; insn.num_src = 0; break;
+            case 0x3B: insn.op = RsxShaderOp::BRK; insn.num_src = 0; break;
+            case 0x3C: insn.op = RsxShaderOp::CONT; insn.num_src = 0; break;
+            case 0x3D: insn.op = RsxShaderOp::RET; insn.num_src = 0; break;
             default:
                 insn.op = RsxShaderOp::UNSUPPORTED;
                 break;

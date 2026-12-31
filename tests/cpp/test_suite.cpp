@@ -6411,6 +6411,55 @@ static void test_phase230_five_pillars() {
     }
 }
 
+static void test_phase235_nv4097_control_flow() {
+    rsx::RsxShaderTranslator tr;
+    auto push_fp = [](std::vector<uint32_t>& fp, uint32_t op, uint32_t dst, bool end) {
+        fp.push_back((op << 24) | ((dst & 0x3Fu) << 1) | (0xFu << 9) | (end ? 1u : 0u));
+        fp.push_back((1u << 0) | (0u << 2) | (0xE4u << 9)); // input 0 .xyzw
+        fp.push_back((1u << 0) | (1u << 2) | (0xE4u << 9)); // input 1 .xyzw
+        fp.push_back(0u);
+    };
+
+    // 1. Valid nested LOOP -> IF -> BRK -> ELSE -> CONT -> ENDIF -> ENDLOOP -> RET
+    std::vector<uint32_t> fp;
+    push_fp(fp, 0x37u, 0u, false); // LOOP
+    push_fp(fp, 0x34u, 0u, false); //   IF
+    push_fp(fp, 0x3Bu, 0u, false); //     BRK
+    push_fp(fp, 0x35u, 0u, false); //   ELSE
+    push_fp(fp, 0x3Cu, 0u, false); //     CONT
+    push_fp(fp, 0x36u, 0u, false); //   ENDIF
+    push_fp(fp, 0x38u, 0u, false); // ENDLOOP
+    push_fp(fp, 0x39u, 0u, false); // REP
+    push_fp(fp, 0x01u, 0u, false); //   MOV out, in0
+    push_fp(fp, 0x3Au, 0u, false); // ENDREP
+    push_fp(fp, 0x3Du, 0u, true);  // RET
+    const auto ok_res = tr.TranslateRawFragmentProgram(fp);
+    CHECK(ok_res.errors.empty() &&
+              ok_res.wgsl.find("for (var _loop_0") != std::string::npos &&
+              ok_res.wgsl.find("for (var _rep_1") != std::string::npos &&
+              ok_res.wgsl.find("break;") != std::string::npos &&
+              ok_res.wgsl.find("continue;") != std::string::npos &&
+              ok_res.wgsl.find("} else {") != std::string::npos &&
+              ok_res.wgsl.find("return out;") != std::string::npos,
+          "P235 nested NV4097 FP control flow translates cleanly to structured WGSL");
+
+    // 2. Malformed control flow reports errors instead of emitting broken WGSL
+    std::vector<uint32_t> bad_brk;
+    push_fp(bad_brk, 0x3Bu, 0u, true); // BRK outside loop
+    CHECK(!tr.TranslateRawFragmentProgram(bad_brk).errors.empty(),
+          "P235 BRK outside LOOP/REP reports error");
+
+    std::vector<uint32_t> bad_unclosed;
+    push_fp(bad_unclosed, 0x34u, 0u, true); // unclosed IF
+    CHECK(!tr.TranslateRawFragmentProgram(bad_unclosed).errors.empty(),
+          "P235 unclosed IF reports error");
+
+    std::vector<uint32_t> bad_endif;
+    push_fp(bad_endif, 0x36u, 0u, true); // stray ENDIF
+    CHECK(!tr.TranslateRawFragmentProgram(bad_endif).errors.empty(),
+          "P235 stray ENDIF reports error");
+}
+
 int main() {
     auto caps = QueryRuntimeCapabilities();
     std::printf("=== rpcs3-wasm C++ Unit Tests ===\n");
@@ -6542,6 +6591,7 @@ int main() {
     test_phase220_audit_fixes();
     test_phase225_prx_stubs_and_multithread_sched();
     test_phase230_five_pillars();
+    test_phase235_nv4097_control_flow();
     run_cpu_benchmarks();
 
     std::printf("Results: %d passed, %d failed\n", g_passed, g_failed);
