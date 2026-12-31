@@ -186,7 +186,10 @@ export class WebGpuRenderer {
                 primitive: {
                     topology: state.topology || 'triangle-list',
                     cullMode: state.cullMode || 'none',
-                    frontFace: state.frontFace || 'ccw'
+                    frontFace: state.frontFace || 'ccw',
+                    ...((state.topology === 'triangle-strip' || state.topology === 'line-strip')
+                        ? { stripIndexFormat: state.stripIndexFormat || 'uint16' }
+                        : {})
                 }
             };
             if (depthTest || state.stencilTest) {
